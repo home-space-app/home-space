@@ -17,6 +17,7 @@ Future improvements. Each item links to its write-up in [`todo/`](todo/).
 | Medium | L | [Server manager: status, updates, settings schema and `config`, tenant commands, adopt](todo/server-manager.md) |
 | Medium | L | [Disk health (SMART): host collector, assessment, alerts and notifications](todo/disk-health.md) |
 | Medium | L | [Desktop automation: local opt-in control API for AI agents (MCP) and end-to-end tests, headless iced tests](todo/desktop-automation.md) |
+| Medium | L | [Desktop backup: per-computer backup of local folders with retention and point-in-time restore](todo/desktop-backup.md) |
 | Medium | M | [Mobile native file provider: Android edit, delete, rename and move; iOS Recover; sign-out warning](todo/mobile-file-provider.md) |
 | Medium | M | [Multi-tenancy: tenant CLI, per-tenant storage roots and deletion, admin status scoping, operator docs](todo/multi-tenancy.md) |
 | Medium | M | [Local accounts: second-factor policy, provider MFA check, 1.0.0 password-form removal](todo/local-accounts.md) |
