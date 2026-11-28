@@ -2,9 +2,7 @@ package app.homespace.android
 
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +45,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -92,7 +91,7 @@ fun TrashScreen(
     var working by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
-    var reload by remember { mutableStateOf(0) }
+    var reload by remember { mutableIntStateOf(0) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val selecting = selected.isNotEmpty()
@@ -265,27 +264,25 @@ fun TrashScreen(
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             )
             ListItem(
-                leadingContent = { Icon(painterResource(R.drawable.ic_restore_from_trash), contentDescription = null) },
-                headlineContent = { Text("Restore") },
-                supportingContent = { Text("To Lost & Found") },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.clickable(onClick = {
+                onClick = {
                     sheetFor = null
                     restore(listOf(entry), MoveMode.ABORT)
-                }),
-            )
+                },
+                leadingContent = { Icon(painterResource(R.drawable.ic_restore_from_trash), contentDescription = null) },
+                supportingContent = { Text("To Lost & Found") },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            ) { Text("Restore") }
             val error = MaterialTheme.colorScheme.error
             ListItem(
+                onClick = {
+                    sheetFor = null
+                    confirming = TrashAction.DeleteForever(listOf(entry))
+                },
                 leadingContent = {
                     Icon(painterResource(R.drawable.ic_delete_forever), contentDescription = null, tint = error)
                 },
-                headlineContent = { Text("Delete forever", color = error) },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.clickable(onClick = {
-                    sheetFor = null
-                    confirming = TrashAction.DeleteForever(listOf(entry))
-                }),
-            )
+            ) { Text("Delete forever", color = error) }
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
@@ -359,7 +356,6 @@ fun TrashScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TrashRow(
     entry: TrashEntry,

@@ -22,7 +22,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,7 +60,6 @@ private const val COVER_PIXELS = 192
  * A full-screen dialog to choose which albums of the phone upload, such as Camera, Screenshots or
  * WhatsApp Images. Each one goes into a folder of its own on the server.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlbumPickerDialog(
     title: String,
@@ -144,9 +142,6 @@ fun AlbumPickerDialog(
                             val on = album.id in chosen
                             ListItem(
                                 leadingContent = { AlbumCover(album.cover) },
-                                headlineContent = {
-                                    Text(album.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                },
                                 supportingContent = { Text(itemCount(album.count)) },
                                 trailingContent = { Checkbox(checked = on, onCheckedChange = null) },
                                 modifier = Modifier.toggleable(
@@ -154,7 +149,9 @@ fun AlbumPickerDialog(
                                     role = Role.Checkbox,
                                     onValueChange = { picked = if (it) chosen + album.id else chosen - album.id },
                                 ),
-                            )
+                            ) {
+                                Text(album.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }

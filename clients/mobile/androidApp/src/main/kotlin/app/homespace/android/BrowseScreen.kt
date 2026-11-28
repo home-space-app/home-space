@@ -59,7 +59,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -97,7 +96,6 @@ import uniffi.homespace_core.CoreException
 import uniffi.homespace_core.LockKind
 import uniffi.homespace_core.ProtectedInfo
 import uniffi.homespace_core.ProtectionStage
-import uniffi.homespace_core.ViewerKind
 import uniffi.homespace_core.Entry
 import uniffi.homespace_core.EntryIcon
 import uniffi.homespace_core.EntryKind
@@ -106,6 +104,7 @@ import uniffi.homespace_core.OfflineState
 import uniffi.homespace_core.QueuedUpload
 import uniffi.homespace_core.QueuedUploadState
 import uniffi.homespace_core.viewerFor
+import kotlin.time.Duration.Companion.milliseconds
 
 private val BADGE_SIZE = 14.dp
 private val BADGE_PADDING = 1.dp
@@ -290,7 +289,7 @@ fun BrowseScreen(
     // Folders unused for too long lock, as on the desktop.
     LaunchedEffect(session.client) {
         while (true) {
-            delay(LOCK_CHECK_MILLIS)
+            delay(LOCK_CHECK_MILLIS.milliseconds)
             if (session.client.lockIdleFolders().isNotEmpty()) model.reload()
         }
     }
@@ -646,7 +645,6 @@ fun BrowseScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FolderTopBar(
     title: String,
@@ -686,7 +684,6 @@ private fun FolderTopBar(
 }
 
 /** The bar while rows are selected. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SelectionTopBar(count: Int, canSelectMore: Boolean, onClose: () -> Unit, onSelectAll: () -> Unit) {
     TopAppBar(
@@ -1079,7 +1076,7 @@ private fun RowMenu(
     // Fully open, because a half-open sheet runs under the navigation bar.
     ModalBottomSheet(
         onDismissRequest = { expanded = false },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberExpandedSheetState(),
     ) {
         Column(modifier = Modifier.navigationBarsPadding().verticalScroll(rememberScrollState())) {
             ActionsHeader(entry)

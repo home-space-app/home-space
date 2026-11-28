@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -69,6 +70,7 @@ import uniffi.homespace_core.CoreException
 import uniffi.homespace_core.Entry
 import uniffi.homespace_core.ViewerKind
 import uniffi.homespace_core.addViewerTypes
+import androidx.compose.ui.platform.LocalResources
 
 private const val NOT_DECODED = "This image cannot be shown on this phone."
 private val PAGE_PADDING = 16.dp
@@ -92,7 +94,7 @@ class ImageViewerState(override val entry: Entry) : OpenViewer {
     /** The pictures to step through; just [entry] until the folder is listed. */
     var entries by mutableStateOf(listOf(entry))
         private set
-    var start by mutableStateOf(0)
+    var start by mutableIntStateOf(0)
         private set
     var error by mutableStateOf<String?>(null)
         private set
@@ -192,7 +194,7 @@ private sealed interface Picture {
 /** One picture, read with `load` whenever `key` changes, fitted to the page. */
 @Composable
 internal fun ImagePage(key: Any, name: String, load: suspend () -> ByteArray, onSessionEnded: () -> Unit) {
-    val metrics = LocalContext.current.resources.displayMetrics
+    val metrics = LocalResources.current.displayMetrics
     val maxSide = maxOf(metrics.widthPixels, metrics.heightPixels)
     val picture by produceState<Picture>(Picture.Loading, key) {
         value = try {

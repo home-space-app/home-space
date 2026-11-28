@@ -27,6 +27,7 @@ import uniffi.homespace_core.LocalItem
 import uniffi.homespace_core.LocalSources
 import uniffi.homespace_core.PickedFiles
 import uniffi.homespace_core.SourceKind
+import androidx.core.net.toUri
 
 /** Reads the files picked to upload, by their content URIs. */
 class AndroidPickedFiles(context: Context) : PickedFiles {
@@ -34,7 +35,7 @@ class AndroidPickedFiles(context: Context) : PickedFiles {
 
     override fun copyFile(source: String, dest: String) {
         try {
-            val input = resolver.openInputStream(Uri.parse(source)) ?: throw FileNotFoundException(source)
+            val input = resolver.openInputStream(source.toUri()) ?: throw FileNotFoundException(source)
             input.use { from -> File(dest).outputStream().use { to -> from.copyTo(to) } }
         } catch (_: SecurityException) {
             throw CoreException.Failed("file", "Home Space can no longer read this file. Pick it again.")
@@ -52,7 +53,7 @@ class AndroidPickedFiles(context: Context) : PickedFiles {
 
     override fun release(source: String) {
         try {
-            resolver.releasePersistableUriPermission(Uri.parse(source), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            resolver.releasePersistableUriPermission(source.toUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: SecurityException) {
             // It was never kept, since not every provider offers it.
         }
@@ -137,7 +138,6 @@ private fun folderOf(path: String): String =
 private const val CAMERA_FOLDER = "DCIM/"
 private const val IMAGE_PREFIX = "image:"
 private const val VIDEO_PREFIX = "video:"
-private const val MILLIS_PER_SECOND = 1000L
 private const val TOKEN_VERSION = "version"
 private const val TOKEN_GENERATION = "generation"
 
@@ -156,7 +156,7 @@ class AndroidSources(context: Context) : LocalSources {
 
     override fun list(kind: SourceKind, handle: String): List<LocalItem> = guarded {
         when (kind) {
-            SourceKind.FOLDER -> listTree(Uri.parse(handle))
+            SourceKind.FOLDER -> listTree(handle.toUri())
             SourceKind.PHOTOS -> listCamera(handle)
         }
     }
@@ -171,7 +171,7 @@ class AndroidSources(context: Context) : LocalSources {
 
     override fun stat(kind: SourceKind, handle: String, key: String): LocalItem? = guarded {
         when (kind) {
-            SourceKind.FOLDER -> statDocument(Uri.parse(handle), key)
+            SourceKind.FOLDER -> statDocument(handle.toUri(), key)
             SourceKind.PHOTOS -> statMedia(handle, key)
         }
     }
@@ -184,7 +184,7 @@ class AndroidSources(context: Context) : LocalSources {
         len: ULong,
     ): ByteArray = guarded {
         val uri = when (kind) {
-            SourceKind.FOLDER -> DocumentsContract.buildDocumentUriUsingTree(Uri.parse(handle), key)
+            SourceKind.FOLDER -> DocumentsContract.buildDocumentUriUsingTree(handle.toUri(), key)
             SourceKind.PHOTOS -> originalOf(mediaUri(key))
         }
         val descriptor = resolver.openFileDescriptor(uri, "r")

@@ -16,7 +16,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,7 +68,6 @@ internal fun SendToDeviceDialog(
  * Picks the device that gets what `summary` names: the user's own devices first, then those of
  * other users that are visible to them. `send` does the sending once the user confirms.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SendToDevice(
     summary: String,

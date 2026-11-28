@@ -1,24 +1,31 @@
 package app.homespace.android
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SearchBar
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.SearchBarDefaults
+import androidx.compose.material3.SearchBarValue
+import androidx.compose.material3.Surface
+import androidx.compose.material3.rememberSearchBarState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -30,12 +37,12 @@ import uniffi.homespace_core.CoreException
 import uniffi.homespace_core.Entry
 import uniffi.homespace_core.EntryKind
 import uniffi.homespace_core.SearchResult
+import kotlin.time.Duration.Companion.milliseconds
 
 /** How long typing must pause before the query is sent, as in the desktop client. */
 private const val DEBOUNCE_MILLIS = 250L
 
 /** Searches all of the user's files and folders by name, wherever they are. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SearchScreen(
     session: Session.SignedIn,
@@ -44,7 +51,11 @@ internal fun SearchScreen(
     onOpenFolder: (Entry) -> Unit,
     onAction: (Entry, RowAction) -> Unit,
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
+    val queryState = rememberTextFieldState()
+    val query = queryState.text.toString()
+    // Always open: this screen is the expanded search bar, closed by its back button.
+    val searchBar = rememberSearchBarState(initialValue = SearchBarValue.Expanded)
+    val colors = SearchBarDefaults.colors()
     // The last answer stays up until the next one comes, so the list doesn't flicker.
     var results by remember { mutableStateOf<List<SearchResult>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -58,7 +69,7 @@ internal fun SearchScreen(
             results = null
             return@LaunchedEffect
         }
-        delay(DEBOUNCE_MILLIS)
+        delay(DEBOUNCE_MILLIS.milliseconds)
         try {
             results = session.client.search(query.trim())
         } catch (_: CoreException.Unauthorized) {
@@ -68,33 +79,32 @@ internal fun SearchScreen(
         }
     }
 
-    SearchBar(
-        inputField = {
-            SearchBarDefaults.InputField(
-                query = query,
-                onQueryChange = { query = it },
-                onSearch = {},
-                expanded = true,
-                onExpandedChange = { if (!it) onClose() },
-                placeholder = { Text("Search files and folders") },
-                modifier = Modifier.focusRequester(focus),
-                leadingIcon = {
-                    IconButton(onClick = onClose) {
-                        Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back")
+    BackHandler(onBack = onClose)
+    // Laid out here rather than in ExpandedFullScreenSearchBar, which opens a dialog window: the
+    // viewer a result opens draws in this window, and would be hidden behind it.
+    Surface(color = colors.containerColor, modifier = Modifier.fillMaxSize()) {
+      Column(modifier = Modifier.windowInsetsPadding(SearchBarDefaults.fullScreenWindowInsets)) {
+        SearchBarDefaults.InputField(
+            textFieldState = queryState,
+            searchBarState = searchBar,
+            onSearch = {},
+            placeholder = { Text("Search files and folders") },
+            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            leadingIcon = {
+                IconButton(onClick = onClose) {
+                    Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back")
+                }
+            },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { queryState.clearText() }) {
+                        Icon(painterResource(R.drawable.ic_close), contentDescription = "Clear search")
                     }
-                },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(painterResource(R.drawable.ic_close), contentDescription = "Clear search")
-                        }
-                    }
-                },
-            )
-        },
-        expanded = true,
-        onExpandedChange = { if (!it) onClose() },
-    ) {
+                }
+            },
+            colors = colors.inputFieldColors,
+        )
+        HorizontalDivider(color = colors.dividerColor)
         val found = results.orEmpty()
         val notice = when {
             error != null -> error
@@ -134,5 +144,6 @@ internal fun SearchScreen(
                 )
             }
         }
+      }
     }
 }

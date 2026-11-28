@@ -40,6 +40,7 @@ import uniffi.homespace_core.TransferRow
 import uniffi.homespace_core.normalizeServerUrl
 import uniffi.homespace_core.ViewerKind
 import uniffi.homespace_core.viewerFor
+import kotlin.time.Duration.Companion.milliseconds
 
 /** An example address, shown as the empty server field's hint. Never contacted. */
 const val EXAMPLE_SERVER = "https://files.example.com"
@@ -242,7 +243,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
         probe = Probe.Checking
         // Asks once typing pauses, not on every keystroke.
         probeJob = viewModelScope.launch {
-            delay(PROBE_DELAY_MILLIS)
+            delay(PROBE_DELAY_MILLIS.milliseconds)
             check()
         }
     }
@@ -375,7 +376,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     fun reloadSoon() {
         if (pendingReload?.isActive == true) return
         pendingReload = viewModelScope.launch {
-            delay(LIVE_RELOAD_DELAY_MILLIS)
+            delay(LIVE_RELOAD_DELAY_MILLIS.milliseconds)
             reload()
         }
     }

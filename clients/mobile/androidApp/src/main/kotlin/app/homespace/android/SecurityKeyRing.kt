@@ -43,6 +43,7 @@ import kotlinx.coroutines.withTimeout
 import uniffi.homespace_core.EncryptionKey
 import uniffi.homespace_core.KeyFailure
 import uniffi.homespace_core.SecurityKeys
+import kotlin.time.Duration.Companion.milliseconds
 
 /** How long a step waits for a key to be plugged in or held to the phone, as on the desktop. */
 private const val PLUG_IN_MILLIS = 120_000L
@@ -363,7 +364,7 @@ class KeyRing(
      * not, and opens it.
      */
     private suspend fun find(ask: String, wrong: String, fits: (Ctap2Session) -> Boolean): Opened =
-        withTimeout(PLUG_IN_MILLIS) {
+        withTimeout(PLUG_IN_MILLIS.milliseconds) {
             prompt.tell(ask)
             finder.plugged?.let(::open)?.let { opened ->
                 if (fits(opened.session)) return@withTimeout opened
@@ -400,7 +401,7 @@ class KeyRing(
                     prompt.tell("Hold ${if (name == NEW_KEY) name else "“$name”"} to the phone again.")
                     key.close()
                     finder.forgetSeen()
-                    key = withTimeout(PLUG_IN_MILLIS) { nextOpened() }
+                    key = withTimeout(PLUG_IN_MILLIS.milliseconds) { nextOpened() }
                 }
                 try {
                     val done = action(pin, key)
@@ -472,7 +473,7 @@ private fun secret(session: Ctap2Session, credentialId: ByteArray, rpId: String,
     val protocol = clientPin.pinUvAuth
     val shared = clientPin.sharedSecret
     val encrypted = protocol.encrypt(shared.second, salt)
-    val extension = mutableMapOf<Int, Any>(
+    val extension = mutableMapOf(
         1 to shared.first,
         2 to encrypted,
         3 to protocol.authenticate(shared.second, encrypted),

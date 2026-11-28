@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.homespace_core.CoreException
 import uniffi.homespace_core.SyncSettings
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val PERIODIC = "auto-upload-periodic"
 private const val ON_NEW_MEDIA = "auto-upload-new-media"
@@ -60,7 +61,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     for (attempt in 1..SETTLE_PASSES) {
                         val summary = auto.runPass(false)
                         if (summary.pending == 0uL || summary.outage || summary.stopped) break
-                        delay(SETTLE_MILLIS)
+                        delay(SETTLE_MILLIS.milliseconds)
                     }
                     session.client.offlinePass()
                     // No socket is open in the background, so this is how a transfer gets noticed.

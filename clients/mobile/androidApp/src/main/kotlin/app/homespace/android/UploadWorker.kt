@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import uniffi.homespace_core.CoreException
 import uniffi.homespace_core.QueuedUpload
 import uniffi.homespace_core.QueuedUploadState
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val WORK = "picked-uploads"
 private const val CHANNEL = "uploads"
@@ -55,7 +56,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 val updates = launch {
                     ClientHolder.uploadChanges.collectLatest {
                         showProgress(queue.items())
-                        delay(NOTIFICATION_MILLIS)
+                        delay(NOTIFICATION_MILLIS.milliseconds)
                     }
                 }
                 try {
