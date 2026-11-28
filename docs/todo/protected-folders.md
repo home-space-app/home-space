@@ -689,7 +689,9 @@ dialog says so.
   a thread that may block. Adding a key first finds which of the user's keys is offered, without a
   PIN, then asks its PIN, then the new key's; over NFC the PIN is asked before the key is held up.
   The key work is prepared apart from sending it (`prepare_encryption_key`, `send_unlocker`), so
-  confirming it is the user resends it without asking the keys again. Not yet: replacing the vault
+  confirming it is the user resends it without asking the keys again. Keys are made for the host
+  name the app signed in to; signed in by an IP address, the dialog says so before asking the key.
+  Tried 2026-11-28 on a Pixel 9 Pro XL with a YubiKey 5 over NFC and USB-C. Not yet: replacing the vault
   key after losing a key, and signing in with a code in the app (the browser sign-in does it).
 - **Android, step 2:** protected folders themselves: browsing and unlocking with a password or a
   key, the Protect dialog with its explanation and the PIN step, conversion with progress, opening

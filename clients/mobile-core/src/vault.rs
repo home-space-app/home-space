@@ -23,6 +23,14 @@ use crate::{CoreClient, CoreError, off_ui_thread};
 const KEY_CODE: &str = "security-key";
 const VAULT_CODE: &str = "vault";
 const NO_HOST: &str = "This server's address has no host name for a security key.";
+
+/// Why no encryption key can be made when signed in by the IP address `address`.
+fn ip_host(address: &str) -> String {
+    format!(
+        "Security keys need the server's name, not an IP address like {address}. \
+         Sign in again with its name, such as localhost for 127.0.0.1."
+    )
+}
 const OPEN_FIRST: &str = "Open your encryption keys with one of them or the recovery key first.";
 const NO_KEYS: &str = "You have no encryption keys yet.";
 const UNKNOWN_KEY: &str = "This encryption key is not registered any more. Reload and try again.";
@@ -203,10 +211,19 @@ impl CoreClient {
             }))
     }
 
-    /// What new encryption keys are made for: the host of the server's address.
+    /// What new encryption keys are made for: the host name of the server's address. A
+    /// security key makes no credential for an IP address, so signing in by one fails here,
+    /// before the key is asked anything.
     pub fn encryption_key_site(&self) -> Result<String, CoreError> {
-        self.host()
-            .ok_or_else(|| failed(VAULT_CODE, NO_HOST.to_owned()))
+        match url::Url::parse(self.inner.base_url())
+            .ok()
+            .as_ref()
+            .and_then(url::Url::host)
+        {
+            Some(url::Host::Domain(name)) => Ok(name.to_owned()),
+            Some(address) => Err(failed(VAULT_CODE, ip_host(&address.to_string()))),
+            None => Err(failed(VAULT_CODE, NO_HOST.to_owned())),
+        }
     }
 
     /// Prepares a new encryption key called `name`: [`SecurityKeys::make_credential`] makes it,
@@ -400,7 +417,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-    use crate::tests::signed_in;
+    use crate::tests::{signed_in, signed_in_by_name};
 
     /// A key that answers `SHA-256(credential || salt)`, and makes `new` as its credential.
     struct FakeKey {
@@ -521,7 +538,7 @@ mod tests {
         let server = MockServer::start().await;
         no_vault(&server).await;
         accept_unlockers(&server).await;
-        let client = signed_in(&server).await;
+        let client = signed_in_by_name(&server).await;
         let key = FakeKey::new(b"first");
         let prepared = client
             .prepare_encryption_key("  YubiKey ".into(), None, key.clone())
@@ -537,7 +554,7 @@ mod tests {
         let sent = first_key().await;
         assert_eq!(sent["kind"], "security_key");
         assert_eq!(sent["name"], "YubiKey");
-        assert_eq!(sent["rp_id"], "127.0.0.1");
+        assert_eq!(sent["rp_id"], "localhost");
         assert_eq!(sent["epoch"], 1);
     }
 
@@ -547,7 +564,7 @@ mod tests {
         let server = MockServer::start().await;
         vault_with(&server, &first).await;
         accept_unlockers(&server).await;
-        let client = signed_in(&server).await;
+        let client = signed_in_by_name(&server).await;
         let key = FakeKey::new(b"second");
         let opener = VaultOpener::Key {
             id: UNLOCKER.into(),
@@ -576,7 +593,7 @@ mod tests {
         let first = first_key().await;
         let server = MockServer::start().await;
         vault_with(&server, &first).await;
-        let client = signed_in(&server).await;
+        let client = signed_in_by_name(&server).await;
         let err = client
             .prepare_encryption_key("Spare".into(), None, FakeKey::new(b"second"))
             .await
@@ -590,7 +607,7 @@ mod tests {
         let server = MockServer::start().await;
         vault_with(&server, &first).await;
         accept_unlockers(&server).await;
-        let client = signed_in(&server).await;
+        let client = signed_in_by_name(&server).await;
         let opener = VaultOpener::Key {
             id: UNLOCKER.into(),
         };
@@ -613,7 +630,7 @@ mod tests {
         first["credential_id"] = "b3RoZXI".into();
         let server = MockServer::start().await;
         vault_with(&server, &first).await;
-        let client = signed_in(&server).await;
+        let client = signed_in_by_name(&server).await;
         let opener = VaultOpener::Key {
             id: UNLOCKER.into(),
         };
@@ -628,7 +645,7 @@ mod tests {
     async fn the_apps_failure_is_what_fails() {
         let server = MockServer::start().await;
         no_vault(&server).await;
-        let client = signed_in(&server).await;
+        let client = signed_in_by_name(&server).await;
         let cancelled = client
             .prepare_encryption_key("Key".into(), None, FakeKey::failing(KeyFailure::Cancelled))
             .await
@@ -642,5 +659,23 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(failed.to_string(), "Wrong PIN. 7 tries left.");
+    }
+
+    #[tokio::test]
+    async fn an_ip_address_makes_no_encryption_key() {
+        let server = MockServer::start().await;
+        let client = signed_in(&server).await;
+        let key = FakeKey::new(b"new");
+
+        let err = client
+            .prepare_encryption_key("YubiKey".into(), None, key.clone())
+            .await
+            .unwrap_err();
+
+        assert!(
+            err.to_string().contains("not an IP address like 127.0.0.1"),
+            "{err}"
+        );
+        assert!(key.asked().is_empty());
     }
 }
