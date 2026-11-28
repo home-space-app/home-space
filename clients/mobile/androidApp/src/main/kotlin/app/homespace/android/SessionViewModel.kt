@@ -38,6 +38,7 @@ import uniffi.homespace_core.SignedInUser
 import uniffi.homespace_core.SsoRequest
 import uniffi.homespace_core.TransferRow
 import uniffi.homespace_core.normalizeServerUrl
+import uniffi.homespace_core.ViewerKind
 import uniffi.homespace_core.viewerFor
 
 /** An example address, shown as the empty server field's hint. Never contacted. */
@@ -400,6 +401,20 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
             viewer = OpenViewer.of(entry, info).also {
                 it.load(viewModelScope, session.client, ::onSessionEnded)
             }
+        }
+    }
+
+    /** Opens a text file just created in the editor, so that the user can write it at once. */
+    fun editNewText(session: Session.SignedIn, entry: Entry) {
+        val info = viewerFor(entry.mime, entry.size)
+        if (info?.kind != ViewerKind.TEXT || !info.editable) {
+            // Its name made it some other type, so it opens as tapping it would.
+            openFile(session, entry)
+            return
+        }
+        lastTapped = entry.id
+        viewer = TextViewerState(entry, info.editable, editOnLoad = true).also {
+            it.load(viewModelScope, session.client, ::onSessionEnded)
         }
     }
 

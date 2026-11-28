@@ -34,6 +34,7 @@ use crate::{CoreClient, CoreError, off_ui_thread, parse_id};
 mod files;
 
 pub use files::PickedUpload;
+pub(crate) use files::adding_to;
 
 const CODE: &str = "protected";
 const LOCKED: &str = "This folder is locked. Unlock it first.";

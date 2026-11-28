@@ -154,14 +154,34 @@ async fn adding_inside(
     protection: &Shared,
     parent: NodeId,
 ) -> Result<Inside, CoreError> {
-    let folder = enclosing(inner, protection, parent)
+    adding_to(inner, protection, Some(parent))
         .await?
-        .ok_or_else(|| failed(CODE, NOT_INSIDE.to_owned()))?;
+        .ok_or_else(|| failed(CODE, NOT_INSIDE.to_owned()))
+}
+
+/// The keys for adding to `parent`, or Home when `None`: `Ok(None)` outside every protected
+/// folder, refused inside one that is locked or being unprotected.
+pub(crate) async fn adding_to(
+    inner: &api_client::Client,
+    protection: &Shared,
+    parent: Option<NodeId>,
+) -> Result<Option<Inside>, CoreError> {
+    let Some(parent) = parent else {
+        return Ok(None);
+    };
+    // Saves looking up the folder's place when there is no protected folder at all.
+    if !super::any(inner, protection).await? {
+        return Ok(None);
+    }
+    let Some(folder) = enclosing(inner, protection, parent).await? else {
+        return Ok(None);
+    };
     if folder.state == ProtectionState::Unprotecting {
         return Err(failed(CODE, FROZEN.to_owned()));
     }
     state(protection)
         .inside(folder.node_id)
+        .map(Some)
         .ok_or_else(|| failed(CODE, LOCKED.to_owned()))
 }
 
@@ -293,7 +313,9 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-    use super::super::tests::{FILE, PASSWORD, ROOT, protected_server, root, sealed};
+    use super::super::tests::{
+        FILE, PASSWORD, ROOT, mount_listing, protected_server, root, sealed,
+    };
     use super::*;
     use crate::tests::{node, signed_in};
 
@@ -419,6 +441,53 @@ mod tests {
             *heard.steps.lock().unwrap(),
             [ConversionStep::Converting, ConversionStep::Uploading]
         );
+    }
+
+    #[tokio::test]
+    async fn a_new_text_file_inside_goes_up_sealed_and_encrypted() {
+        let (server, new) = protected_server().await;
+        mount_listing(
+            &server,
+            vec![sealed(&new.keys, FILE, NodeKind::File, "taken.txt")],
+        )
+        .await;
+        mount_upload(&server).await;
+        let client = signed_in(&server).await;
+        let create = |name: &str| client.create_text_file(Some(ROOT.into()), name.into());
+
+        let locked = create("notes.txt").await.unwrap_err();
+        client
+            .unlock_with_password(ROOT.into(), PASSWORD.into())
+            .await
+            .unwrap();
+        let taken = create("taken.txt").await.unwrap_err();
+        let entry = create("notes.txt").await.unwrap();
+
+        assert_eq!(locked.to_string(), LOCKED);
+        assert!(
+            matches!(&taken, CoreError::Failed { code, .. } if code == "name-taken"),
+            "{taken:?}"
+        );
+        assert_eq!(entry.name, "notes.txt");
+        assert_eq!(entry.mime, "text/plain");
+        let created = sent(&server, wiremock::http::Method::POST).await;
+        assert_eq!(created.len(), 1);
+        let created: serde_json::Value = created[0].body_json().unwrap();
+        assert_eq!(created["mime"], ENCRYPTED_MIME);
+        let mut probe: protocol::Node = serde_json::from_value(node("x", "file", 0)).unwrap();
+        probe.parent_id = Some(root());
+        probe.name = created["name"].as_str().unwrap().to_owned();
+        assert_eq!(open_name(&new.keys, &probe).as_deref(), Some("notes.txt"));
+        let body = sent(&server, wiremock::http::Method::PATCH).await[0]
+            .body
+            .clone();
+        let mut plain = Vec::new();
+        std::io::Read::read_to_end(
+            &mut content::decrypt(new.keys.identity(), body.as_slice()).unwrap(),
+            &mut plain,
+        )
+        .unwrap();
+        assert!(plain.is_empty());
     }
 
     #[tokio::test]

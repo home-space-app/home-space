@@ -4,18 +4,22 @@
 
 use std::sync::{LazyLock, PoisonError, RwLock};
 
+use client_core::protected::ENCRYPTED_MIME;
 use client_core::{
     gallery,
     listing::Sort,
     text::{LineEnding, TextDoc},
     viewers::{self, Editing, Viewers},
 };
-use protocol::{Node, TicketRequest};
+use protocol::{CreateUpload, Node, NodeKind, TicketRequest};
 
 use crate::{CoreClient, CoreError, Entry, files, off_ui_thread, parse_id, protected};
 
 /// The viewers of the app: the shared ones and video, which the phone's player plays, plus the
 /// types the phone decodes, which the app adds with [`add_viewer_types`] when it starts.
+/// The code of [`CoreClient::create_text_file`]'s refusal of a name that is taken.
+const NAME_TAKEN: &str = "name-taken";
+
 static VIEWERS: LazyLock<RwLock<Viewers>> =
     LazyLock::new(|| RwLock::new(Viewers::shared().with_video()));
 
@@ -228,6 +232,61 @@ impl CoreClient {
         })
         .await
     }
+
+    /// Creates an empty file called `name` in `parent_id`, or Home when `None`, for the text
+    /// editor to fill, and returns it. Refused when the folder has a file of that name already,
+    /// which would otherwise get an empty new version. Inside a protected folder it is encrypted
+    /// like any file added there.
+    pub async fn create_text_file(
+        &self,
+        parent_id: Option<String>,
+        name: String,
+    ) -> Result<Entry, CoreError> {
+        let parent = parent_id.as_deref().map(parse_id).transpose()?;
+        let client = self.inner.clone();
+        let protection = self.protection.clone();
+        off_ui_thread(async move {
+            let inside = protected::adding_to(&client, &protection, parent).await?;
+            let listing = client.list(parent).await?;
+            let listing = match &inside {
+                Some(inside) => inside.open_listing(listing),
+                None => listing,
+            };
+            if listing
+                .iter()
+                .any(|node| node.kind == NodeKind::File && node.name == name)
+            {
+                return Err(CoreError::Failed {
+                    code: NAME_TAKEN.to_owned(),
+                    detail: format!("A file named “{name}” is already here."),
+                });
+            }
+            let (sent, bytes, mime) = match inside.as_ref().zip(parent) {
+                Some((inside, parent)) => (
+                    inside.seal(parent, NodeKind::File, &name)?,
+                    inside.encrypt(&[])?,
+                    Some(ENCRYPTED_MIME.to_owned()),
+                ),
+                // The server tells the type from the name.
+                None => (name.clone(), Vec::new(), None),
+            };
+            let request = CreateUpload {
+                parent_id: parent,
+                name: sent,
+                size: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                modified_at: None,
+                mime,
+                node_id: None,
+                keep_both: false,
+                version_of: None,
+                auto_upload: false,
+                transfer_item_id: None,
+            };
+            let node = client.upload_bytes(&request, &bytes).await?;
+            Ok(Entry::from(protected::Named(node, name).into_node()))
+        })
+        .await
+    }
 }
 
 impl CoreClient {
@@ -359,7 +418,7 @@ pub(crate) fn transport(err: reqwest::Error) -> CoreError {
 
 #[cfg(test)]
 mod tests {
-    use wiremock::matchers::{body_bytes, body_json, header, method, path};
+    use wiremock::matchers::{body_bytes, body_json, body_partial_json, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -556,6 +615,74 @@ mod tests {
         let err = client.read_text(FILE_ID.into()).await.unwrap_err();
 
         assert!(matches!(err, CoreError::Failed { code, .. } if code == "no_viewer"));
+    }
+
+    const UPLOAD_ID: &str = "00000000-0000-0000-0000-0000000000ee";
+
+    async fn mount_home(server: &MockServer, children: Vec<serde_json::Value>) {
+        Mock::given(method("GET"))
+            .and(path(protocol::paths::NODES))
+            .respond_with(ResponseTemplate::new(200).set_body_json(children))
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_new_text_file_goes_up_empty_under_its_name() {
+        let server = MockServer::start().await;
+        let client = signed_in(&server).await;
+        mount_home(&server, vec![node("other.txt", "file", 3)]).await;
+        Mock::given(method("POST"))
+            .and(path(protocol::paths::UPLOADS))
+            .and(body_partial_json(serde_json::json!({
+                "name": "notes.txt", "size": 0,
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": UPLOAD_ID, "offset": 0, "size": 0, "chunk_size": 1_048_576,
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path(format!("{}/{UPLOAD_ID}", protocol::paths::UPLOADS)))
+            .and(body_bytes(Vec::new()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "offset": 0, "node": text_node("text/plain", 0),
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let entry = client
+            .create_text_file(None, "notes.txt".into())
+            .await
+            .unwrap();
+
+        assert_eq!(entry.name, "notes.txt");
+    }
+
+    #[tokio::test]
+    async fn a_new_text_file_refuses_the_name_of_a_file_there() {
+        let server = MockServer::start().await;
+        let client = signed_in(&server).await;
+        mount_home(&server, vec![node("notes.txt", "file", 3)]).await;
+        Mock::given(method("POST"))
+            .and(path(protocol::paths::UPLOADS))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let err = client
+            .create_text_file(None, "notes.txt".into())
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&err, CoreError::Failed { code, .. } if code == NAME_TAKEN),
+            "{err:?}"
+        );
+        assert_eq!(err.to_string(), "A file named “notes.txt” is already here.");
     }
 
     #[tokio::test]
