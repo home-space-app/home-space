@@ -454,8 +454,25 @@ private fun DeleteDialog(
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val title = entries.singleOrNull()?.let { "Move “${it.name}” to recycle bin?" }
-        ?: "Move ${entries.size} items to recycle bin?"
+    // What is in, holds or is a protected folder skips the recycle bin; null until known.
+    var forGood by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(entries) {
+        forGood = try {
+            client.deletesForGood(entries.map { it.id })
+        } catch (_: CoreException.Unauthorized) {
+            onSessionEnded()
+            return@LaunchedEffect
+        } catch (e: CoreException) {
+            error = e.fileMessage()
+            return@LaunchedEffect
+        }
+    }
+    val title = when (forGood) {
+        true -> entries.singleOrNull()?.let { "Delete “${it.name}” for good?" }
+            ?: "Delete ${entries.size} items for good?"
+        else -> entries.singleOrNull()?.let { "Move “${it.name}” to recycle bin?" }
+            ?: "Move ${entries.size} items to recycle bin?"
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(painterResource(R.drawable.ic_delete), contentDescription = null) },
@@ -464,6 +481,10 @@ private fun DeleteDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     when {
+                        forGood == null -> "…"
+                        forGood == true ->
+                            "What is in a protected folder is deleted for good, with its old versions: " +
+                                "it does not go to the recycle bin. This cannot be undone."
                         entries.any { it.kind == EntryKind.FOLDER } ->
                             "Files inside folders are moved too. You can restore them from the recycle bin."
                         entries.size == 1 -> "You can restore it from the recycle bin."
@@ -475,7 +496,7 @@ private fun DeleteDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = !saving,
+                enabled = !saving && forGood != null,
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 onClick = {
                     saving = true
@@ -492,7 +513,7 @@ private fun DeleteDialog(
                         }
                     }
                 },
-            ) { Text(if (saving) WORKING else "Move to bin") }
+            ) { Text(if (saving) WORKING else if (forGood == true) "Delete for good" else "Move to bin") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
@@ -619,13 +640,17 @@ private fun FolderPickerDialog(
     var creating by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     val destination = trail.lastOrNull()?.id
+    // Protected folders are left out: nothing is moved or uploaded into one from here.
+    var protectedIds by remember { mutableStateOf<Set<String>?>(null) }
 
     LaunchedEffect(destination, refresh) {
         folders = null
         listError = null
         try {
+            val leftOut = protectedIds ?: runCatching { client.protectedFolders() }.getOrDefault(emptyList())
+                .map { it.id }.toSet().also { protectedIds = it }
             folders = client.list(destination)
-                .filter { it.kind == EntryKind.FOLDER && it.id !in hidden }
+                .filter { it.kind == EntryKind.FOLDER && it.id !in hidden && it.id !in leftOut }
         } catch (_: CoreException.Unauthorized) {
             onSessionEnded()
         } catch (e: CoreException) {

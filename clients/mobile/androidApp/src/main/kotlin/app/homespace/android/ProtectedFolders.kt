@@ -1,7 +1,10 @@
 package app.homespace.android
 
+import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,8 +52,10 @@ import uniffi.homespace_core.CoreException
 import uniffi.homespace_core.EncryptionKeys
 import uniffi.homespace_core.KeyFailure
 import uniffi.homespace_core.LockKind
+import uniffi.homespace_core.PickedUpload
 import uniffi.homespace_core.PreparedProtection
 import uniffi.homespace_core.ProtectedInfo
+import uniffi.homespace_core.ProtectionStage
 import uniffi.homespace_core.VaultOpener
 import uniffi.homespace_core.folderPasswordProblem
 
@@ -74,6 +79,8 @@ private const val KEEP_OPEN = "Keep the app open until it is done. If it stops, 
 private const val KEEP_OPEN_UNPROTECTING = "Keep the app open until it is done. If it stops, " +
     "Finish unprotecting goes on where it stopped."
 private const val SHOWN_BINNED = 10
+private const val KEEP_OPEN_UPLOADING = "Keep the app open until it is done: the files are " +
+    "encrypted with the folder's keys, which are on this phone only while it is unlocked."
 
 /** The folder on screen, or one of its rows, as far as protection goes. */
 internal data class Protection(
@@ -84,6 +91,8 @@ internal data class Protection(
 ) {
     val inside: Boolean get() = folder != null
     val locked: Boolean get() = folder?.unlocked == false
+    /** Being unprotected: nothing may change in it until that is done. */
+    val frozen: Boolean get() = folder?.stage == ProtectionStage.UNPROTECTING
 
     companion object {
         val NONE = Protection(null, emptyMap())
@@ -364,6 +373,8 @@ internal fun UnlockDialog(
     onUnlocked: () -> Unit,
     onDismiss: () -> Unit,
     onSessionEnded: () -> Unit,
+    /** A forgotten password is replaced, with the folder's recovery key, as on the desktop. */
+    onForgotPassword: (() -> Unit)? = null,
 ) {
     val keyed = info.lock == LockKind.SECURITY_KEY
     val context = LocalContext.current
@@ -505,9 +516,13 @@ internal fun UnlockDialog(
                     else -> {
                         PasswordField("Password", secret) { secret = it }
                         TextButton(onClick = {
-                            byRecovery = true
-                            secret = ""
-                            error = null
+                            if (onForgotPassword != null) {
+                                onForgotPassword()
+                            } else {
+                                byRecovery = true
+                                secret = ""
+                                error = null
+                            }
                         }) { Text("Forgot the password?") }
                     }
                 }
@@ -571,6 +586,12 @@ private class ConversionProgress(private val decrypting: Boolean) : ConversionLi
     override fun moved(bytes: ULong) {
         main.post { moved = bytes.toLong() }
     }
+
+    /** Set by Stop: the core ends the work before its next file or chunk. */
+    @Volatile
+    var stop = false
+
+    override fun stopped(): Boolean = stop
 }
 
 /**
@@ -593,7 +614,11 @@ internal fun ConversionDialog(
     val view = LocalView.current
     DisposableEffect(view) {
         view.keepScreenOn = true
-        onDispose { view.keepScreenOn = false }
+        onDispose {
+            view.keepScreenOn = false
+            // The core runs on without the screen's coroutine, so it is told to stop.
+            progress.stop = true
+        }
     }
     val scope = rememberCoroutineScope()
     var job by remember { mutableStateOf<Job?>(null) }
@@ -649,6 +674,7 @@ internal fun ConversionDialog(
         confirmButton = {},
         dismissButton = {
             TextButton(onClick = {
+                progress.stop = true
                 job?.cancel()
                 onStopped(null)
             }) { Text("Stop") }
@@ -803,4 +829,257 @@ internal fun BinnedDialog(
         },
         dismissButton = { TextButton(onClick = { onDone(null) }) { Text("Keep them") } },
     )
+}
+
+/**
+ * Encrypts the picked [files] on this phone and uploads them into [folder], inside an unlocked
+ * protected folder, with the progress on screen. Unlike other uploads they go now and not in the
+ * background: the keys that encrypt them are in memory only while the folder is unlocked.
+ * [onDone] gets what to tell the user.
+ */
+@Composable
+internal fun ProtectedUploadDialog(
+    client: CoreClient,
+    folder: Crumb,
+    files: List<Uri>,
+    onDone: (String) -> Unit,
+    onSessionEnded: () -> Unit,
+) {
+    val context = LocalContext.current
+    val progress = remember { ConversionProgress(decrypting = false) }
+    var stopping by remember { mutableStateOf(false) }
+    val view = LocalView.current
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose {
+            view.keepScreenOn = false
+            progress.stop = true
+        }
+    }
+    LaunchedEffect(files) {
+        val parent = folder.id ?: return@LaunchedEffect onDone(NOT_INSIDE_PROTECTED)
+        val picked = withContext(Dispatchers.IO) { files.map { pickedUpload(context, it) } }
+        try {
+            val sent = client.uploadProtected(parent, picked, AndroidPickedFiles(context), progress)
+            onDone(
+                if (sent == 1u) "“${picked[0].name}” is uploaded, encrypted." else "$sent files are uploaded, encrypted.",
+            )
+        } catch (_: CoreException.Cancelled) {
+            onDone("Stopped. The files uploaded before it are in the folder.")
+        } catch (_: CoreException.Unauthorized) {
+            onSessionEnded()
+        } catch (e: CoreException) {
+            onDone(e.sentence())
+        }
+    }
+    AlertDialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = false),
+        title = { Text("Uploading to “${folder.name}”") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Encrypting the files on this phone and uploading them.")
+                // Each file counts twice: copied here, then uploaded.
+                val total = progress.bytes * 2
+                if (total > 0) {
+                    LinearProgressIndicator(
+                        progress = { (progress.moved.toFloat() / total).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+                progress.line?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                Text(
+                    KEEP_OPEN_UPLOADING,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            // The file on its way finishes first.
+            TextButton(enabled = !stopping, onClick = {
+                stopping = true
+                progress.stop = true
+            }) { Text(if (stopping) "Stopping…" else "Stop") }
+        },
+    )
+}
+
+private const val NOT_INSIDE_PROTECTED = "Files go encrypted only into a protected folder."
+
+/** The name and size of the picked file [uri], for the upload and its progress. */
+private fun pickedUpload(context: Context, uri: Uri): PickedUpload {
+    var name: String? = null
+    var size = 0L
+    try {
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null,
+            null,
+            null,
+        )?.use {
+            if (it.moveToFirst()) {
+                name = it.getString(0)
+                if (!it.isNull(1)) size = it.getLong(1)
+            }
+        }
+    } catch (_: RuntimeException) {
+        // Some providers can't say; the name then comes from the address.
+    }
+    val shown = name?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+    return PickedUpload(shown, uri.toString(), size.coerceAtLeast(0).toULong())
+}
+
+/**
+ * Gives the password folder [info], named [name], a new password, proven with its current one
+ * or, [recovering], with its recovery key, which is then replaced by a new one shown once. The
+ * folder is unlocked afterwards ([onChanged]). The server may want the user to confirm it is them.
+ */
+@Composable
+internal fun ChangePasswordDialog(
+    client: CoreClient,
+    info: ProtectedInfo,
+    name: String,
+    recovering: Boolean,
+    onChanged: () -> Unit,
+    onDismiss: () -> Unit,
+    onSessionEnded: () -> Unit,
+    tell: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var current by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var repeat by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var confirming by remember { mutableStateOf<Confirming?>(null) }
+    var newKey by remember { mutableStateOf<String?>(null) }
+
+    fun change() {
+        folderPasswordProblem(password, repeat)?.let {
+            error = it
+            return
+        }
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val key = client.changeFolderPassword(info.id, current, recovering, password)
+                if (key != null) {
+                    newKey = key
+                } else {
+                    tell("The password of “${name}” is changed.")
+                    onChanged()
+                }
+            } catch (e: CoreException.ReauthenticationRequired) {
+                confirming = Confirming(e.detail, e.methods) { change() }
+            } catch (_: CoreException.Unauthorized) {
+                onSessionEnded()
+            } catch (e: CoreException) {
+                error = e.sentence()
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    newKey?.let { key ->
+        SecretDialog(
+            title = "Save the recovery key",
+            note = "If you forget the password, this key is the only way to open “${name}”. Keep it " +
+                "somewhere safe, away from this phone. It is shown only now, and the one from before " +
+                "no longer works.",
+            secret = key,
+            fileName = FOLDER_KEY_FILE,
+            fileText = "Home Space recovery key of the folder “${name}”\n\n${key}\n",
+            done = "I saved it",
+            tell = tell,
+            onDone = onChanged,
+        )
+        return
+    }
+
+    AlertDialog(
+        onDismissRequest = {},
+        properties = KeepOpen,
+        title = { Text(if (recovering) "Set a new password for “${name}”" else "Change the password of “${name}”") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
+                if (recovering) {
+                    Text(
+                        "Type the folder's recovery key, then choose a new password. You get a new " +
+                            "recovery key, and the old one stops working.",
+                    )
+                }
+                PasswordField(if (recovering) "Recovery key" else "Current password", current) { current = it }
+                PasswordField("New password", password) { password = it }
+                PasswordField("Repeat the new password", repeat) { repeat = it }
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !busy && current.isNotEmpty() && password.isNotEmpty(),
+                onClick = ::change,
+            ) { Text(if (recovering) "Set password" else "Change password") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") } },
+    )
+    confirming?.let { asked ->
+        ConfirmItsYouDialog(
+            client = client,
+            confirming = asked,
+            onConfirmed = {
+                confirming = null
+                asked.retry()
+            },
+            onOpenWeb = { openLink(context, client.webSettingsUrl()) },
+            onDismiss = { confirming = null },
+        )
+    }
+}
+
+/**
+ * How far the decrypted copy of a file for a player has come, as [ConversionListener] tells it,
+ * kept on the main thread: [fraction] of the download, null while it decrypts.
+ */
+internal class DecryptProgress : ConversionListener {
+    private val main = Handler(Looper.getMainLooper())
+    private var total = 0L
+
+    /** Whether a copy is being made: the file is in a protected folder. */
+    var active by mutableStateOf(false)
+        private set
+    var fraction by mutableStateOf<Float?>(0f)
+        private set
+
+    override fun planned(files: UInt, bytes: ULong) {
+        main.post {
+            total = bytes.toLong()
+            active = true
+        }
+    }
+
+    override fun file(name: String, index: UInt, step: ConversionStep) {
+        if (step == ConversionStep.CONVERTING) main.post { fraction = null }
+    }
+
+    override fun moved(bytes: ULong) {
+        main.post { if (total > 0) fraction = (bytes.toFloat() / total).coerceIn(0f, 1f) }
+    }
+
+    /** Set when the player goes: the core ends the download at its next chunk. */
+    @Volatile
+    var stop = false
+
+    override fun stopped(): Boolean = stop
 }

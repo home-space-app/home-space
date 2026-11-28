@@ -15,9 +15,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use client_core::protected::{
-    ENCRYPTED_MIME, PasswordProof, ProtectedError, UnlockedFolders, folder_keys, open_listing,
-    open_name, open_with_vault, protect_with_password, protect_with_vault, seal_name, shown_mime,
-    unlock_password_folder,
+    ENCRYPTED_MIME, PasswordProof, ProtectedError, UnlockedFolders, change_folder_password,
+    folder_keys, open_listing, open_name, open_with_vault, protect_with_password,
+    protect_with_vault, seal_name, shown_mime, unlock_password_folder,
 };
 use protocol::{
     CreateUpload, FolderLock, Node, NodeId, NodeKind, ProtectFolder, ProtectedFolder,
@@ -30,6 +30,10 @@ use zeroize::Zeroizing;
 use crate::files::storage;
 use crate::vault::{Asked, SecurityKeys, VaultOpener, blocking, failed, open};
 use crate::{CoreClient, CoreError, off_ui_thread, parse_id};
+
+mod files;
+
+pub use files::PickedUpload;
 
 const CODE: &str = "protected";
 const LOCKED: &str = "This folder is locked. Unlock it first.";
@@ -91,6 +95,17 @@ pub trait ConversionListener: Send + Sync {
     fn file(&self, name: String, index: u32, step: ConversionStep);
     /// The bytes downloaded and uploaded so far: each file counts twice, down and then up.
     fn moved(&self, bytes: u64);
+    /// Whether the user asked to stop: the work ends before its next file or chunk.
+    fn stopped(&self) -> bool;
+}
+
+/// [`CoreError::Cancelled`] once `listener` asks to stop.
+fn not_stopped(listener: &dyn ConversionListener) -> Result<(), CoreError> {
+    if listener.stopped() {
+        Err(CoreError::Cancelled)
+    } else {
+        Ok(())
+    }
 }
 
 /// A file deleted from a folder before it was protected: still plain in the recycle bin.
@@ -551,28 +566,125 @@ impl CoreClient {
         .await
     }
 
-    /// Locks folder `id`, wiping its keys; whether it was unlocked.
+    /// Locks folder `id`, wiping its keys and its decrypted copies; whether it was unlocked.
     pub fn lock_folder(&self, id: String) -> Result<bool, CoreError> {
         let id = parse_id(&id)?;
-        Ok(state(&self.protection).unlocked.lock(id))
+        let locked = state(&self.protection).unlocked.lock(id);
+        self.forget_opened(Some(id));
+        Ok(locked)
     }
 
-    /// Locks every folder; how many were unlocked.
+    /// Locks every folder, wiping the decrypted copies; how many were unlocked.
     pub fn lock_all_folders(&self) -> u32 {
         let locked = state(&self.protection).unlocked.lock_all();
+        self.forget_opened(None);
         u32::try_from(locked.len()).unwrap_or(u32::MAX)
     }
 
-    /// Locks the folders unused for longer than the auto-lock allows; the ones it locked.
+    /// Locks the folders unused for longer than the auto-lock allows, wiping their decrypted
+    /// copies; the ones it locked.
     pub fn lock_idle_folders(&self) -> Vec<String> {
-        let mut state = state(&self.protection);
-        let now = state.now();
-        state
-            .unlocked
-            .lock_idle(now)
+        let locked = {
+            let mut state = state(&self.protection);
+            let now = state.now();
+            state.unlocked.lock_idle(now)
+        };
+        locked
             .into_iter()
-            .map(|id| id.to_string())
+            .map(|id| {
+                self.forget_opened(Some(id));
+                id.to_string()
+            })
             .collect()
+    }
+
+    /// Gives the password folder `id` the password `new_password`, proven with its current
+    /// password or, `recovering`, with its recovery key as typed. Then the folder is unlocked.
+    /// Returns the new recovery key when the old one was used, which it replaces, to show once.
+    /// Takes two seconds. It may need the user to confirm it is them first
+    /// ([`CoreError::ReauthenticationRequired`]); then call it again.
+    pub async fn change_folder_password(
+        &self,
+        id: String,
+        current: String,
+        recovering: bool,
+        new_password: String,
+    ) -> Result<Option<String>, CoreError> {
+        let id = parse_id(&id)?;
+        let (current, new_password) = (Zeroizing::new(current), Zeroizing::new(new_password));
+        let inner = self.inner.clone();
+        let protection = self.protection.clone();
+        off_ui_thread(async move {
+            let folder = listed(&inner, &protection, id).await?;
+            let opening = folder.clone();
+            let (keys, change) = blocking(move || {
+                let proof = if recovering {
+                    PasswordProof::RecoveryKey(&current)
+                } else {
+                    PasswordProof::Password(&current)
+                };
+                let keys = unlock_password_folder(&opening, proof).map_err(refused)?;
+                let change =
+                    change_folder_password(&opening, proof, &new_password).map_err(refused)?;
+                Ok((keys, change))
+            })
+            .await?;
+            let folder = inner.change_folder_password(id, &change.request).await?;
+            let mut state = state(&protection);
+            state.remember(folder.clone());
+            state.keep(&folder, Arc::new(keys))?;
+            Ok(change
+                .recovery_key
+                .map(|key| key.to_display().to_string()))
+        })
+        .await
+    }
+
+    /// Whether deleting `ids` deletes something for good, past the recycle bin: what is inside
+    /// a protected folder, one itself, or a folder that holds one.
+    pub async fn deletes_for_good(&self, ids: Vec<String>) -> Result<bool, CoreError> {
+        let ids = ids
+            .iter()
+            .map(|id| parse_id(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let inner = self.inner.clone();
+        let protection = self.protection.clone();
+        off_ui_thread(async move {
+            if !any(&inner, &protection).await? {
+                return Ok(false);
+            }
+            let roots: Vec<NodeId> = state(&protection)
+                .folders
+                .iter()
+                .flatten()
+                .map(|folder| folder.node_id)
+                .collect();
+            if ids.iter().any(|id| roots.contains(id)) {
+                return Ok(true);
+            }
+            for id in &ids {
+                if inner
+                    .ancestors(*id)
+                    .await?
+                    .iter()
+                    .any(|node| roots.contains(&node.id))
+                {
+                    return Ok(true);
+                }
+            }
+            for root in roots {
+                if inner
+                    .ancestors(root)
+                    .await?
+                    .iter()
+                    .any(|node| ids.contains(&node.id))
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        })
+        .await
     }
 
     /// Makes what protects folder `id` with `password`: a new folder secret wrapped by it,
@@ -863,6 +975,7 @@ impl Conversion<'_> {
             let children = self.inner.list(Some(folder)).await?;
             let names = taken(&children);
             for child in children {
+                not_stopped(self.listener)?;
                 match (child.kind, self.converted_name(folder, &child)?) {
                     (NodeKind::Folder, Some(name)) => {
                         self.inner.rename(child.id, &name).await?;
@@ -950,6 +1063,7 @@ impl Conversion<'_> {
             let mut response = self.inner.download(node.id).await?;
             let mut out = tokio::fs::File::create(&source).await.map_err(storage)?;
             while let Some(chunk) = response.chunk().await.map_err(crate::viewers::transport)? {
+                not_stopped(self.listener)?;
                 out.write_all(&chunk).await.map_err(storage)?;
                 add(u64::try_from(chunk.len()).unwrap_or(0));
             }
@@ -1064,16 +1178,16 @@ mod tests {
     use super::*;
     use crate::tests::{node, signed_in};
 
-    const ROOT: &str = "00000000-0000-0000-0000-0000000000c1";
-    const FILE: &str = "00000000-0000-0000-0000-0000000000c2";
-    const PASSWORD: &str = "a long folder password";
+    pub(super) const ROOT: &str = "00000000-0000-0000-0000-0000000000c1";
+    pub(super) const FILE: &str = "00000000-0000-0000-0000-0000000000c2";
+    pub(super) const PASSWORD: &str = "a long folder password";
 
-    fn root() -> NodeId {
+    pub(super) fn root() -> NodeId {
         ROOT.parse().unwrap()
     }
 
     /// A server that has protected folders, with folder `ROOT` protected by `PASSWORD`.
-    async fn protected_server() -> (MockServer, NewPasswordFolder) {
+    pub(super) async fn protected_server() -> (MockServer, NewPasswordFolder) {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path(protocol::paths::CAPABILITIES))
@@ -1084,7 +1198,18 @@ mod tests {
             .mount(&server)
             .await;
         let new = protect_with_password(root(), PASSWORD).unwrap();
-        let folder = ProtectedFolder {
+        let folder = listed_folder(&new);
+        Mock::given(method("GET"))
+            .and(path(protocol::paths::PROTECTED))
+            .respond_with(ResponseTemplate::new(200).set_body_json(vec![folder]))
+            .mount(&server)
+            .await;
+        (server, new)
+    }
+
+    /// `ROOT` as the server lists it, protected as `new` says.
+    fn listed_folder(new: &NewPasswordFolder) -> ProtectedFolder {
+        ProtectedFolder {
             node_id: root(),
             lock: FolderLock::Password,
             wrapped_secret: new.request.wrapped_secret.clone(),
@@ -1095,17 +1220,11 @@ mod tests {
             format: 1,
             state: ProtectionState::Protected,
             created_at: time::OffsetDateTime::UNIX_EPOCH,
-        };
-        Mock::given(method("GET"))
-            .and(path(protocol::paths::PROTECTED))
-            .respond_with(ResponseTemplate::new(200).set_body_json(vec![folder]))
-            .mount(&server)
-            .await;
-        (server, new)
+        }
     }
 
     /// A child of `ROOT` called `name`, sealed with `keys`.
-    fn sealed(keys: &FolderKeys, id: &str, kind: NodeKind, name: &str) -> serde_json::Value {
+    pub(super) fn sealed(keys: &FolderKeys, id: &str, kind: NodeKind, name: &str) -> serde_json::Value {
         let mut json = node(
             "x",
             if kind == NodeKind::File {
@@ -1121,7 +1240,7 @@ mod tests {
         json
     }
 
-    async fn mount_listing(server: &MockServer, children: Vec<serde_json::Value>) {
+    pub(super) async fn mount_listing(server: &MockServer, children: Vec<serde_json::Value>) {
         Mock::given(method("GET"))
             .and(path(protocol::paths::NODES))
             .respond_with(ResponseTemplate::new(200).set_body_json(children))
@@ -1239,6 +1358,88 @@ mod tests {
         probe.parent_id = Some(root());
         probe.name = name.to_owned();
         assert_eq!(open_name(&new.keys, &probe).as_deref(), Some("Plans"));
+    }
+
+    #[tokio::test]
+    async fn a_recovery_key_sets_a_new_password_and_is_replaced() {
+        let (server, new) = protected_server().await;
+        let before = listed_folder(&new);
+        Mock::given(method("POST"))
+            .and(path(protocol::paths::protected_password(root())))
+            .respond_with(move |request: &wiremock::Request| {
+                let change: protocol::ChangeFolderPassword = request.body_json().unwrap();
+                let mut folder = before.clone();
+                folder.wrapped_secret = change.wrapped_secret;
+                folder.kdf = Some(change.kdf);
+                if let Some(recovery) = change.recovery_wrapped_secret {
+                    folder.recovery_wrapped_secret = Some(recovery);
+                }
+                ResponseTemplate::new(200).set_body_json(folder)
+            })
+            .mount(&server)
+            .await;
+        let client = signed_in(&server).await;
+        let old_key = new.recovery_key.to_display().to_string();
+
+        let wrong = client
+            .change_folder_password(ROOT.into(), "not it".into(), true, "new one".into())
+            .await
+            .unwrap_err();
+        let shown = client
+            .change_folder_password(ROOT.into(), old_key.clone(), true, "new one".into())
+            .await
+            .unwrap()
+            .expect("a new recovery key");
+
+        assert_eq!(wrong.to_string(), "This recovery key does not open the folder.");
+        assert_ne!(shown, old_key);
+        assert!(client.protection_of(ROOT.into()).await.unwrap().unwrap().unlocked);
+        let sent = server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .rfind(|request| request.url.path() == protocol::paths::protected_password(root()))
+            .unwrap();
+        let change: protocol::ChangeFolderPassword = sent.body_json().unwrap();
+        let mut after = listed_folder(&new);
+        after.wrapped_secret = change.wrapped_secret;
+        after.kdf = Some(change.kdf);
+        after.recovery_wrapped_secret = change.recovery_wrapped_secret;
+        assert!(unlock_password_folder(&after, PasswordProof::Password("new one")).is_ok());
+        assert!(unlock_password_folder(&after, PasswordProof::RecoveryKey(&shown)).is_ok());
+        assert!(unlock_password_folder(&after, PasswordProof::RecoveryKey(&old_key)).is_err());
+    }
+
+    #[tokio::test]
+    async fn deleting_in_holding_or_being_a_protected_folder_is_for_good() {
+        const PLAIN: &str = "00000000-0000-0000-0000-0000000000c3";
+        const HOLDER: &str = "00000000-0000-0000-0000-0000000000c4";
+        let (server, _) = protected_server().await;
+        let folder = |id: &str| {
+            let mut json = node("x", "folder", 0);
+            json["id"] = id.into();
+            json
+        };
+        for (id, above) in [
+            (FILE, vec![folder(ROOT)]),
+            (ROOT, vec![folder(HOLDER)]),
+            (PLAIN, Vec::new()),
+            (HOLDER, Vec::new()),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(protocol::paths::ancestors(id.parse().unwrap())))
+                .respond_with(ResponseTemplate::new(200).set_body_json(above))
+                .mount(&server)
+                .await;
+        }
+        let client = signed_in(&server).await;
+        let for_good = |id: &str| client.deletes_for_good(vec![id.to_owned()]);
+
+        assert!(for_good(ROOT).await.unwrap());
+        assert!(for_good(FILE).await.unwrap());
+        assert!(for_good(HOLDER).await.unwrap());
+        assert!(!for_good(PLAIN).await.unwrap());
     }
 
     #[test]

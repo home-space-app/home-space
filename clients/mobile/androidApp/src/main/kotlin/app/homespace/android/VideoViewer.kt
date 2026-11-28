@@ -1,9 +1,12 @@
 package app.homespace.android
 
+import android.net.Uri
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,6 +35,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -52,12 +56,23 @@ class VideoViewerState(override val entry: Entry) : OpenViewer {
 
 @Composable
 internal fun VideoViewerScreen(session: Session.SignedIn, model: SessionViewModel, state: VideoViewerState) {
+    val decrypting = remember(state.entry.id) { DecryptProgress() }
+    DisposableEffect(decrypting) {
+        // The core makes the copy without the screen's coroutine, so it is told to stop.
+        onDispose { decrypting.stop = true }
+    }
     VideoScreen(
         key = state.entry.id,
         title = state.entry.name,
         onBack = model::closeViewer,
-        streamUrl = { session.client.streamUrl(state.entry.id) },
+        // A video in a protected folder plays from a copy decrypted on this phone, which goes
+        // when the folder locks; any other streams from the server.
+        streamUrl = {
+            session.client.decryptedCopy(state.entry.id, decrypting)?.let { Uri.fromFile(File(it)).toString() }
+                ?: session.client.streamUrl(state.entry.id)
+        },
         onSessionEnded = model::onSessionEnded,
+        decrypting = decrypting.takeIf { it.active },
     )
 }
 
@@ -74,6 +89,8 @@ internal fun VideoScreen(
     onBack: () -> Unit,
     streamUrl: suspend () -> String,
     onSessionEnded: () -> Unit,
+    /** How far its decrypted copy has come, for a video in a protected folder. */
+    decrypting: DecryptProgress? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -155,6 +172,24 @@ internal fun VideoScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.align(Alignment.Center).padding(24.dp),
                 )
+                !started && decrypting != null -> Column(
+                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    val fraction = decrypting.fraction
+                    if (fraction == null) {
+                        CircularProgressIndicator()
+                    } else {
+                        CircularProgressIndicator(progress = { fraction })
+                    }
+                    Text(
+                        if (fraction == null) "Decrypting on this phone…" else "Downloading the encrypted video…",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 !started -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 else -> AndroidView(
                     factory = { PlayerView(it).apply { this.player = player } },

@@ -705,8 +705,20 @@ dialog says so.
   desktop; then the offer to delete for good its plain files in the bin. Unprotect… (needs it
   unlocked; "Finish unprotecting" goes on). Protected folders are hidden from the system file
   picker, and their files are not opened in, saved to, shared with or sent to other apps.
-- **Android, step 2b:** uploading and deleting inside a protected folder, changing a folder's
-  password, videos inside one, and keeping protected folders out of the auto-upload picker.
+- **Android, step 2b** (done 2026-11-28):
+  - **Upload:** picked files are encrypted on the phone and uploaded at once, with a progress
+    dialog and Stop, not through the background upload queue: the folder's keys are in memory
+    only while it is unlocked, and the queue would keep plain names on disk.
+  - **Delete:** a file or folder inside a protected folder, the folder itself or a folder that
+    holds one asks "Delete for good?", as on the desktop; the server skips the recycle bin.
+  - **Change password…** on an unlocked password folder; "Forgot the password?" sets a new one with
+    the recovery key, which is replaced by a new one shown once.
+  - **Videos** play from a copy decrypted into the app's storage, wiped when the folder locks,
+    on sign-out and at the first use after the app restarts.
+  - **Folder pickers** (Move, auto-upload, share to Home Space) leave protected folders out.
+  - Stop now really stops a conversion, before its next file or chunk.
+  - **Not yet:** moving inside a protected folder, selecting several rows inside one, sharing or
+    opening a decrypted file in another app.
 - **Android, step 3: this phone as an encryption key** (decided 2026-11-28). A key in the phone's
   secure hardware (StrongBox on a Pixel, the Keystore's TEE elsewhere) that works only right after
   a fingerprint or face check, so daily unlocking needs no YubiKey or PIN.

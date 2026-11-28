@@ -47,8 +47,8 @@ pub use events::{EventStream, EventsListener, LiveEvent};
 pub use files::DownloadListener;
 pub use offline::{OfflineProblem, OfflineState, OfflineStatus};
 pub use protected::{
-    BinnedFile, ConversionListener, ConversionStep, Converted, LockKind, PreparedProtection,
-    ProtectedInfo, ProtectionStage,
+    BinnedFile, ConversionListener, ConversionStep, Converted, LockKind, PickedUpload,
+    PreparedProtection, ProtectedInfo, ProtectionStage,
 };
 pub use shares::{ShareExpiry, ShareForm, ShareFormState, ShareSaved};
 pub use transfers::{SendFile, SendTarget, TransferLists, TransferRow, TransferStatus};
@@ -728,6 +728,7 @@ impl CoreClient {
         let files = self.files.clone();
         self.transfers.cancel_all();
         protected::sign_out(&self.protection);
+        self.forget_opened(None);
         off_ui_thread(async move {
             files.cancel_all();
             let unfinished = files.wipe().await;

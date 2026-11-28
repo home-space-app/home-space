@@ -130,13 +130,13 @@ private const val ANY_FILE = "*/*"
 internal enum class RowAction {
     OPEN, OPEN_WITH, SHOW_IN_FOLDER, SAVE, SEND, SHARE, EDIT, KEEP_OFFLINE, DETAILS, RENAME, MOVE, DELETE, REMOVE_OFFLINE, CANCEL_DOWNLOAD,
     PROTECT_WITH_KEY, PROTECT_WITH_PASSWORD, UNLOCK, LOCK, FINISH_PROTECTING, UNPROTECT, FINISH_UNPROTECTING,
+    CHANGE_PASSWORD,
 }
 
 /** How often the folders unused for too long are locked. */
 private const val LOCK_CHECK_MILLIS = 15_000L
 private const val NOT_IN_PROTECTED =
     "Files in a protected folder open only in the app's own viewers, for now."
-
 /** A dialog about a protected folder. */
 private sealed interface ProtectedStep {
     /** Unlocks, then goes on with [then], or else with the conversion the folder is in. */
@@ -145,6 +145,14 @@ private sealed interface ProtectedStep {
     data class Unprotect(val info: ProtectedInfo, val name: String) : ProtectedStep
     data class Convert(val id: String, val name: String, val unprotect: Boolean = false) : ProtectedStep
     data class Binned(val name: String, val items: List<BinnedFile>) : ProtectedStep
+    /** A new password, proven with the current one or with the recovery key; then [then]. */
+    data class ChangePassword(
+        val info: ProtectedInfo,
+        val name: String,
+        val recovering: Boolean = false,
+        val then: ProtectedStep? = null,
+    ) : ProtectedStep
+    data class Upload(val folder: Crumb, val files: List<Uri>) : ProtectedStep
 }
 
 /** Folder browsing through the Rust client (`clients/mobile-core`). */
@@ -178,7 +186,10 @@ fun BrowseScreen(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { files ->
         val folder = path.lastOrNull()
-        if (files.isNotEmpty() && folder != null) {
+        if (files.isNotEmpty() && folder != null && protection.inside) {
+            // Encrypted now, while the folder's keys are here, and not queued.
+            protectedStep = ProtectedStep.Upload(folder, files)
+        } else if (files.isNotEmpty() && folder != null) {
             model.uploadFiles(files, folder)
             if (needsNotificationPermission(context)) {
                 askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -287,7 +298,7 @@ fun BrowseScreen(
     /** Opens a file, inside a protected folder only in a viewer of the app's own. */
     fun open(entry: Entry) {
         val viewer = viewerFor(entry.mime, entry.size)
-        if (protection.inside && (viewer == null || viewer.kind == ViewerKind.VIDEO)) {
+        if (protection.inside && viewer == null) {
             Toast.makeText(context, NOT_IN_PROTECTED, Toast.LENGTH_LONG).show()
         } else {
             model.openFile(session, entry)
@@ -309,6 +320,7 @@ fun BrowseScreen(
                 protectedStep = if (it.unlocked) convert else ProtectedStep.Unlock(it, entry.name, convert)
             }
             // Its files are decrypted on this phone, so it needs its keys first.
+            RowAction.CHANGE_PASSWORD -> root?.let { protectedStep = ProtectedStep.ChangePassword(it, entry.name) }
             RowAction.UNPROTECT -> root?.let {
                 val unprotect = ProtectedStep.Unprotect(it, entry.name)
                 protectedStep = if (it.unlocked) unprotect else ProtectedStep.Unlock(it, entry.name, unprotect)
@@ -399,7 +411,7 @@ fun BrowseScreen(
                 },
                 floatingActionButton = {
                     // The menu has its own button in this place.
-                    if (!selecting && !adding && !protection.locked) {
+                    if (!selecting && !adding && !protection.locked && !protection.frozen) {
                         ExtendedFloatingActionButton(
                             onClick = { adding = true },
                             icon = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
@@ -470,6 +482,8 @@ fun BrowseScreen(
                                     inside = protection.inside,
                                     root = protection.roots[entry.id],
                                     canProtect = !protection.inside && entry.id != session.user.lostAndFoundId,
+                                    frozen = protection.frozen ||
+                                        protection.roots[entry.id]?.stage == ProtectionStage.UNPROTECTING,
                                 ),
                                 onAction = { handle(entry, it) },
                             )
@@ -480,7 +494,8 @@ fun BrowseScreen(
 
             AddMenu(
                 visible = adding && !selecting,
-                canUpload = !protection.inside,
+                canUpload = !protection.frozen,
+                canSend = !protection.inside,
                 onDismiss = { adding = false },
                 onNewFolder = {
                     adding = false
@@ -515,6 +530,33 @@ fun BrowseScreen(
                     model.reload()
                 },
                 onDismiss = close,
+                onSessionEnded = model::onSessionEnded,
+                onForgotPassword = {
+                    protectedStep = ProtectedStep.ChangePassword(step.info, step.name, recovering = true, then = step.then)
+                },
+            )
+            is ProtectedStep.ChangePassword -> ChangePasswordDialog(
+                client = session.client,
+                info = step.info,
+                name = step.name,
+                recovering = step.recovering,
+                onChanged = {
+                    protectedStep = step.then
+                    model.reload()
+                },
+                onDismiss = close,
+                onSessionEnded = model::onSessionEnded,
+                tell = tell,
+            )
+            is ProtectedStep.Upload -> ProtectedUploadDialog(
+                client = session.client,
+                folder = step.folder,
+                files = step.files,
+                onDone = { said ->
+                    tell(said)
+                    close()
+                    model.reload()
+                },
                 onSessionEnded = model::onSessionEnded,
             )
             is ProtectedStep.Protect -> ProtectDialog(
@@ -762,8 +804,10 @@ internal fun ToolbarItem(label: String, icon: Int, enabled: Boolean, modifier: M
 @Composable
 private fun AddMenu(
     visible: Boolean,
-    /** Uploading and sending, which a protected folder does not take yet. */
+    /** Uploading: a folder being unprotected takes nothing. */
     canUpload: Boolean,
+    /** Sending to a device, which does not keep files encrypted. */
+    canSend: Boolean,
     onDismiss: () -> Unit,
     onNewFolder: () -> Unit,
     onUpload: () -> Unit,
@@ -785,7 +829,7 @@ private fun AddMenu(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (canUpload) {
+                if (canSend) {
                     ExtendedFloatingActionButton(
                         onClick = onSend,
                         icon = { Icon(painterResource(R.drawable.ic_send), contentDescription = null) },
@@ -793,6 +837,8 @@ private fun AddMenu(
                         modifier = Modifier.semantics { contentDescription = "Send files to a device" },
                         shape = CircleShape,
                     )
+                }
+                if (canUpload) {
                     ExtendedFloatingActionButton(
                         onClick = onUpload,
                         icon = { Icon(painterResource(R.drawable.ic_upload_file), contentDescription = null) },
@@ -1043,11 +1089,24 @@ private fun RowMenu(
                         item("Unlock…", R.drawable.ic_lock_open, RowAction.UNLOCK)
                     }
                     if (root.stage == ProtectionStage.PROTECTED) {
+                        if (root.unlocked && root.lock == LockKind.PASSWORD) {
+                            item("Change password…", R.drawable.ic_key, RowAction.CHANGE_PASSWORD)
+                        }
                         item("Unprotect…", R.drawable.ic_lock_open, RowAction.UNPROTECT)
                     }
                 }
                 item("Details", R.drawable.ic_info, RowAction.DETAILS)
-                item("Rename", R.drawable.ic_edit, RowAction.RENAME)
+                // A folder being unprotected takes no change until it is done.
+                if (!protected.frozen) {
+                    item("Rename", R.drawable.ic_edit, RowAction.RENAME)
+                    if (canDelete) {
+                        HorizontalDivider()
+                        // It skips the recycle bin, as the dialog says.
+                        ActionItem("Delete for good", R.drawable.ic_delete, MaterialTheme.colorScheme.error) {
+                            choose(RowAction.DELETE)
+                        }
+                    }
+                }
                 return@Column
             }
             if (downloading) item("Cancel download", R.drawable.ic_close, RowAction.CANCEL_DOWNLOAD)
@@ -1232,6 +1291,8 @@ internal data class RowProtection(
     val root: ProtectedInfo?,
     /** The row is a folder that may be protected. */
     val canProtect: Boolean,
+    /** The row is, or is in, a folder being unprotected, which takes no change meanwhile. */
+    val frozen: Boolean = false,
 ) {
     companion object {
         val NONE = RowProtection(inside = false, root = null, canProtect = false)
