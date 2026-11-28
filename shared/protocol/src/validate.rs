@@ -301,6 +301,7 @@ shape_only!(
     crate::ProtectFolder,
     crate::RotateVault,
     crate::ChangeFolderPassword,
+    crate::VaultQuery,
     BrowserLoginDecision,
     BrowserLoginExchangeRequest,
     BrowserLoginStartQuery,

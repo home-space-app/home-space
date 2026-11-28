@@ -4,6 +4,7 @@ import android.app.Activity
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -141,7 +142,7 @@ private class HidKeys : DeviceFilter() {
  * The security keys plugged in or held to the phone while a step that needs one is shown.
  * Start it when the step shows and stop it when it closes: NFC is read only while it runs.
  */
-class KeyFinder(private val activity: Activity) {
+class KeyFinder(val activity: Activity) {
     private val manager = YubiKitManager(activity)
     private val found = Channel<YubiKeyDevice>(Channel.UNLIMITED)
 
@@ -213,16 +214,27 @@ private fun random(size: Int) = ByteArray(size).also { SecureRandom().nextBytes(
 private fun descriptor(id: ByteArray) = mapOf("type" to "public-key", "id" to id)
 
 /**
- * The user's security keys, as `mobile-core` asks for them while it adds an encryption key or
- * makes a recovery key. Every call blocks the thread it runs on until the key answered,
- * saying in [prompt] what to do: plug in or hold up which key, its PIN, a touch.
+ * The user's security keys, and this phone's own key, as `mobile-core` asks for them while it
+ * adds an encryption key or makes a recovery key. Every call blocks the thread it runs on until
+ * the key answered, saying in [prompt] what to do: plug in or hold up which key, its PIN, a
+ * touch; or the phone's fingerprint or face check.
  */
 class KeyRing(
     private val finder: KeyFinder,
     private val prompt: KeyPrompt,
     /** The user's encryption keys, to name them and to tell them from a new one. */
     private val keys: List<EncryptionKey>,
+    /** What the fingerprint or face check says it is for, such as Unlock “Taxes”. */
+    private val reason: String = "Open your encryption keys",
+    /** The check's button for another way; "Use a security key" when the user has one. */
+    private val otherWay: String? = null,
 ) : SecurityKeys {
+    /** The ones on security keys, which a plugged-in or held-up key is looked for among. */
+    private val securityKeys = keys.onSecurityKeys()
+
+    /** The key [makePhoneKey] made in this step, to delete it again if the step fails. */
+    @Volatile var madePhoneKey: ByteArray? = null
+        private set
     /** The PIN typed for each key in this step, by credential, so it is asked once. */
     private val pins = HashMap<String, String>()
     /** The credential made for the new key. */
@@ -233,7 +245,7 @@ class KeyRing(
      * no PIN, no touch. With several plugged in, the first that answers.
      */
     fun which(): EncryptionKey {
-        val theirs = keys.map { it.credentialId to it.rpId }
+        val theirs = securityKeys.map { it.credentialId to it.rpId }
         val ask = plugIn("one of your encryption keys", quoted = false)
         val credential = blocking {
             val opened = find(ask, "This security key is not one of your encryption keys. $ask") {
@@ -263,8 +275,24 @@ class KeyRing(
         }
     }
 
+    override fun phoneSecret(keyName: ByteArray, salt: ByteArray): ByteArray {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) throw KeyFailure.PhoneKeyGone()
+        val other = otherWay ?: if (securityKeys.isEmpty()) "Cancel" else "Use a security key"
+        return blocking {
+            prompt.tell("Confirm with your fingerprint or face.")
+            PhoneKeys.secret(finder.activity, keyName, salt, reason, other)
+        }
+    }
+
+    override fun makePhoneKey(): ByteArray {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            throw failed("This phone needs Android 11 or later to be an encryption key.")
+        }
+        return PhoneKeys.make(finder.activity).also { madePhoneKey = it }
+    }
+
     override fun makeCredential(rpId: String, existing: List<ByteArray>): ByteArray {
-        val theirs = keys.map { it.credentialId to it.rpId }
+        val theirs = securityKeys.map { it.credentialId to it.rpId }
         val credential = blocking {
             val holder = finder.plugged?.let(::open)?.let { opened ->
                 try {

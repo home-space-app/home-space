@@ -566,6 +566,55 @@ impl CoreClient {
         .await
     }
 
+    /// Unlocks every security-key folder with one opening of the user's encryption keys, such
+    /// as to unprotect them all: `opener` opens the keys, with `keys` asked for a key's secret
+    /// once. How many folders it unlocked.
+    pub async fn unlock_all_with_keys(
+        &self,
+        opener: VaultOpener,
+        keys: Arc<dyn SecurityKeys>,
+    ) -> Result<u32, CoreError> {
+        let inner = self.inner.clone();
+        let protection = self.protection.clone();
+        off_ui_thread(async move {
+            reload(&inner, &protection).await?;
+            let folders: Vec<ProtectedFolder> = state(&protection)
+                .folders
+                .iter()
+                .flatten()
+                .filter(|folder| folder.lock == FolderLock::SecurityKey)
+                .cloned()
+                .collect();
+            if folders.is_empty() {
+                return Ok(0);
+            }
+            let vault = inner
+                .vault()
+                .await?
+                .ok_or_else(|| failed(CODE, NO_KEYS_LEFT.to_owned()))?;
+            let user = inner.me().await?.id;
+            let opening = folders.clone();
+            let opened = blocking(move || {
+                let mut asked = Asked::new(keys);
+                let existing = folder_keys(&vault);
+                open(&vault, user, &opener, &existing, &mut asked, |vault_key| {
+                    opening
+                        .iter()
+                        .map(|folder| open_with_vault(&vault, vault_key, folder))
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .map_err(|error| asked.error(error))
+            })
+            .await?;
+            let mut state = state(&protection);
+            for (folder, keys) in folders.iter().zip(opened) {
+                state.keep(folder, Arc::new(keys))?;
+            }
+            Ok(u32::try_from(folders.len()).unwrap_or(u32::MAX))
+        })
+        .await
+    }
+
     /// Locks folder `id`, wiping its keys and its decrypted copies; whether it was unlocked.
     pub fn lock_folder(&self, id: String) -> Result<bool, CoreError> {
         let id = parse_id(&id)?;
@@ -633,9 +682,7 @@ impl CoreClient {
             let mut state = state(&protection);
             state.remember(folder.clone());
             state.keep(&folder, Arc::new(keys))?;
-            Ok(change
-                .recovery_key
-                .map(|key| key.to_display().to_string()))
+            Ok(change.recovery_key.map(|key| key.to_display().to_string()))
         })
         .await
     }
@@ -1224,7 +1271,12 @@ mod tests {
     }
 
     /// A child of `ROOT` called `name`, sealed with `keys`.
-    pub(super) fn sealed(keys: &FolderKeys, id: &str, kind: NodeKind, name: &str) -> serde_json::Value {
+    pub(super) fn sealed(
+        keys: &FolderKeys,
+        id: &str,
+        kind: NodeKind,
+        name: &str,
+    ) -> serde_json::Value {
         let mut json = node(
             "x",
             if kind == NodeKind::File {
@@ -1391,9 +1443,19 @@ mod tests {
             .unwrap()
             .expect("a new recovery key");
 
-        assert_eq!(wrong.to_string(), "This recovery key does not open the folder.");
+        assert_eq!(
+            wrong.to_string(),
+            "This recovery key does not open the folder."
+        );
         assert_ne!(shown, old_key);
-        assert!(client.protection_of(ROOT.into()).await.unwrap().unwrap().unlocked);
+        assert!(
+            client
+                .protection_of(ROOT.into())
+                .await
+                .unwrap()
+                .unwrap()
+                .unlocked
+        );
         let sent = server
             .received_requests()
             .await

@@ -546,6 +546,66 @@ mod security_keys {
         assert!(matches!(refused, Err(ProtectedError::VaultChanged)));
     }
 
+    #[test]
+    fn a_phone_opens_the_vault_it_was_added_to_and_goes_with_a_rotation() {
+        let mut key = SoftAuthenticator::new();
+        let mut vault = vault_with_key(&mut key);
+        let [first] = folder_keys(&vault).try_into().expect("one key");
+        // The phone answers as a security key would for a credential with no RP id.
+        let mut phone = SoftAuthenticator::new();
+        let alias = phone.register("");
+        let (added, (request, keys)) = with_vault(
+            &vault,
+            USER,
+            VaultProof::Key {
+                auth: &mut key,
+                key: &first,
+            },
+            |vault_key| {
+                let added =
+                    enable_device_key(&mut phone, &vault, vault_key, USER, " Pixel ", &alias)?;
+                Ok((added, protect_with_vault(&vault, vault_key, FOLDER)?))
+            },
+        )
+        .expect("added");
+        assert_eq!(added.kind, protocol::UnlockerKind::Device);
+        assert_eq!(added.rp_id, None);
+        assert_eq!(added.name.as_deref(), Some("Pixel"));
+        vault.unlockers.push(listed(added, 2));
+        assert_eq!(folder_keys(&vault).len(), 1, "a phone is no security key");
+        let [on_phone] = device_keys(&vault).try_into().expect("one phone");
+        assert!(on_phone.on_device);
+        assert_eq!(on_phone.rp_id, "");
+
+        let sealed = keys
+            .seal_name(&FOLDER.0, vault_core::NodeKind::File, "tax.pdf")
+            .expect("sealed");
+        let listed_folder = folder(&request);
+        let proof = VaultProof::Key {
+            auth: &mut phone,
+            key: &on_phone,
+        };
+        assert!(opens_tax_pdf(&vault, proof, &listed_folder, &sealed));
+
+        let rotation = rotate_vault(
+            &mut key,
+            &vault,
+            USER,
+            RotationProof::Key(&first),
+            std::slice::from_ref(&listed_folder),
+            &[],
+        )
+        .expect("rotated");
+        assert!(rotation.request.remove.contains(&on_phone.id));
+        assert!(
+            rotation
+                .request
+                .unlockers
+                .iter()
+                .all(|new| new.id != on_phone.id)
+        );
+    }
+
     /// Answers for the credentials of either key.
     struct Both<'a>(&'a mut SoftAuthenticator, &'a mut SoftAuthenticator);
 

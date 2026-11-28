@@ -2,7 +2,9 @@
 //! (`docs/todo/protected-folders.md`), for the Account screen.
 //!
 //! Talking to the key is the app's: it implements [`SecurityKeys`] with the platform's FIDO2
-//! library (yubikit on Android) and shows what the user has to do. The calls here run on a
+//! library (yubikit on Android) and shows what the user has to do. The phone itself can be an
+//! encryption key too, with a key in its secure hardware that answers after a fingerprint or
+//! face check (feature `device_unlockers`); the same implementation reaches it. The calls here run on a
 //! thread of their own and block on it, so the app's implementation may wait for a key to be
 //! plugged in or tapped.
 
@@ -10,10 +12,11 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use client_core::protected::{
-    FolderKey, ProtectedError, VaultProof, enable_folder_key, folder_keys, new_vault_recovery_key,
-    recovery_unlocker, with_vault,
+    FolderKey, ProtectedError, VaultProof, device_keys, enable_device_key, enable_folder_key,
+    folder_keys, new_vault_recovery_key, recovery_unlocker, start_vault_with_recovery_key,
+    with_vault,
 };
-use protocol::{AddUnlocker, UserId, Vault};
+use protocol::{AddUnlocker, UserId, Vault, features};
 use uuid::Uuid;
 use vault_core::{Authenticator, CredentialRef, PrfOutput, kdf::prf_salt_input};
 use zeroize::Zeroizing;
@@ -34,17 +37,29 @@ fn ip_host(address: &str) -> String {
 const OPEN_FIRST: &str = "Open your encryption keys with one of them or the recovery key first.";
 const NO_KEYS: &str = "You have no encryption keys yet.";
 const UNKNOWN_KEY: &str = "This encryption key is not registered any more. Reload and try again.";
+/// The code of [`KeyFailure::PhoneKeyGone`], for the app to offer adding the phone again.
+pub const PHONE_KEY_GONE_CODE: &str = "phone-key-gone";
+const PHONE_KEY_GONE: &str = "This phone's encryption key no longer works: a fingerprint or face \
+     was added or removed since. Remove this phone from your encryption keys and add it again.";
+const KEYS_STARTED: &str = "Your encryption keys were set up on another device meanwhile, so the \
+     recovery key you just saved does not open them. Close this and add this phone again.";
+const PHONE_NOT_FIRST: &str =
+    "Add a security key or a recovery key first: this phone opens your folders beside them.";
 
-/// One of the user's encryption keys: a credential on a security key that opens the vault.
+/// One of the user's encryption keys: a credential on a security key that opens the vault,
+/// or a phone's key.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct EncryptionKey {
     pub id: String,
-    /// What the user called the key.
+    /// What the user called the key; a phone's name for a phone.
     pub name: String,
     pub added_at: SystemTime,
-    /// The credential to ask the key for, with `rp_id`.
+    /// The credential to ask the key for, with `rp_id`; for a phone, its key's name on it.
     pub credential_id: Vec<u8>,
+    /// Empty for a phone.
     pub rp_id: String,
+    /// Whether it is a phone's key, which only that phone can use.
+    pub on_phone: bool,
 }
 
 /// The user's encryption keys and recovery key.
@@ -53,6 +68,8 @@ pub struct EncryptionKeys {
     pub keys: Vec<EncryptionKey>,
     /// When the recovery key was made; `None` without one.
     pub recovery_key_added_at: Option<SystemTime>,
+    /// Whether the server takes a phone as an encryption key (`device_unlockers`).
+    pub phones: bool,
 }
 
 /// How the user opens their encryption keys, to add another or make a recovery key.
@@ -82,19 +99,43 @@ pub enum KeyFailure {
     /// Anything else, as the user reads it, such as a wrong PIN.
     #[error("{detail}")]
     Failed { detail: String },
+    /// This phone's key is gone or no longer works, such as after a new fingerprint.
+    #[error("{PHONE_KEY_GONE}")]
+    PhoneKeyGone,
 }
 
 /// An encryption key or recovery key made on this phone, not sent to the server yet.
 #[derive(uniffi::Object)]
 pub struct PreparedUnlocker {
-    request: AddUnlocker,
+    /// What `POST /vault/unlockers` takes, in order: a first recovery key before the phone
+    /// it was made for.
+    requests: Vec<AddUnlocker>,
     recovery_key: Option<Zeroizing<String>>,
+    /// The new vault a first recovery key opens, and its key, to add this phone to it.
+    started: Option<(Vault, vault_core::VaultKey)>,
+}
+
+impl PreparedUnlocker {
+    fn one(request: AddUnlocker, recovery_key: Option<Zeroizing<String>>) -> Self {
+        Self {
+            requests: vec![request],
+            recovery_key,
+            started: None,
+        }
+    }
 }
 
 impl std::fmt::Debug for PreparedUnlocker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PreparedUnlocker")
-            .field("kind", &self.request.kind)
+            .field(
+                "kinds",
+                &self
+                    .requests
+                    .iter()
+                    .map(|request| request.kind.as_str())
+                    .collect::<Vec<_>>(),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -107,7 +148,8 @@ impl PreparedUnlocker {
     }
 }
 
-/// The security keys, as the app reaches them. Both calls block until the key answered.
+/// The security keys and this phone's own key, as the app reaches them. Every call blocks
+/// until the key answered.
 #[uniffi::export(with_foreign)]
 pub trait SecurityKeys: Send + Sync {
     /// The `hmac-secret` of the credential `credential_id` made for `rp_id`, for `salt`: 32
@@ -124,6 +166,15 @@ pub trait SecurityKeys: Send + Sync {
     /// `existing`, the user's other encryption keys: the new key. Returns its id.
     fn make_credential(&self, rp_id: String, existing: Vec<Vec<u8>>)
     -> Result<Vec<u8>, KeyFailure>;
+
+    /// HMAC-SHA256 of `salt` with this phone's key `key_name`, after the phone checked the
+    /// user's fingerprint or face: 32 bytes. [`KeyFailure::PhoneKeyGone`] when the key is not
+    /// on this phone or no longer works.
+    fn phone_secret(&self, key_name: Vec<u8>, salt: Vec<u8>) -> Result<Vec<u8>, KeyFailure>;
+
+    /// Makes a new key in this phone's secure hardware that answers only right after a strong
+    /// fingerprint or face check, and returns its name. Asks the user nothing.
+    fn make_phone_key(&self) -> Result<Vec<u8>, KeyFailure>;
 }
 
 /// [`SecurityKeys`] as `vault-core` asks for them. It keeps the app's failure, which a
@@ -167,6 +218,9 @@ impl Asked {
         match self.failure.lock().ok().and_then(|mut kept| kept.take()) {
             Some(KeyFailure::Cancelled) => CoreError::Cancelled,
             Some(KeyFailure::Failed { detail }) => failed(KEY_CODE, detail),
+            Some(KeyFailure::PhoneKeyGone) => {
+                failed(PHONE_KEY_GONE_CODE, PHONE_KEY_GONE.to_owned())
+            }
             None => failed(VAULT_CODE, error.to_string()),
         }
     }
@@ -179,14 +233,18 @@ impl Authenticator for Asked {
         input: &[u8; 32],
     ) -> vault_core::Result<PrfOutput> {
         let salt = prf_salt_input(input).to_vec();
-        let answer = self
-            .keys
-            .hmac_secret(
+        // A phone's key has no RP id; only a security key's credential has one.
+        let answer = if credential.rp_id.is_empty() {
+            self.keys
+                .phone_secret(credential.credential_id.to_vec(), salt)
+        } else {
+            self.keys.hmac_secret(
                 credential.credential_id.to_vec(),
                 credential.rp_id.to_owned(),
                 salt,
             )
-            .map_err(|failure| self.failed(failure))?;
+        }
+        .map_err(|failure| self.failed(failure))?;
         let secret: [u8; 32] = answer.try_into().map_err(|_| {
             self.failed(KeyFailure::Failed {
                 detail: "The security key gave an answer of the wrong length.".to_owned(),
@@ -201,14 +259,141 @@ impl CoreClient {
     /// The user's encryption keys and whether they have a recovery key.
     pub async fn encryption_keys(&self) -> Result<EncryptionKeys, CoreError> {
         let inner = self.inner.clone();
+        let phones = inner.supports(features::DEVICE_UNLOCKERS);
         let vault = off_ui_thread(async move { inner.vault().await }).await?;
         Ok(vault
             .as_ref()
-            .map(encryption_keys)
+            .map(|vault| encryption_keys(vault, phones))
             .unwrap_or(EncryptionKeys {
                 keys: Vec::new(),
                 recovery_key_added_at: None,
+                phones,
             }))
+    }
+
+    /// Prepares this phone as an encryption key called `name`, such as the phone's model:
+    /// `opener` opens the user's encryption keys (a security key or the recovery key), then
+    /// [`SecurityKeys::make_phone_key`] makes the phone's key and
+    /// [`SecurityKeys::phone_secret`] is asked for it, with one fingerprint. Refused before the
+    /// user has another encryption key or a recovery key. Nothing is sent yet:
+    /// [`send_unlocker`](Self::send_unlocker) sends it.
+    pub async fn prepare_phone_key(
+        &self,
+        name: String,
+        opener: VaultOpener,
+        keys: Arc<dyn SecurityKeys>,
+    ) -> Result<Arc<PreparedUnlocker>, CoreError> {
+        let name = crate::account::key_name(&name)?;
+        let inner = self.inner.clone();
+        off_ui_thread(async move {
+            let vault = inner
+                .vault()
+                .await?
+                .filter(|vault| !vault.unlockers.is_empty())
+                .ok_or_else(|| failed(VAULT_CODE, PHONE_NOT_FIRST.to_owned()))?;
+            let user = inner.me().await?.id;
+            let request = blocking(move || {
+                let mut asked = Asked::new(keys.clone());
+                let mut adding = Asked {
+                    keys,
+                    failure: asked.failure.clone(),
+                };
+                let existing = folder_keys(&vault);
+                open(&vault, user, &opener, &existing, &mut asked, |vault_key| {
+                    let made = adding
+                        .keys
+                        .make_phone_key()
+                        .map_err(|failure| ProtectedError::from(adding.failed(failure)))?;
+                    enable_device_key(&mut adding, &vault, vault_key, user, &name, &made)
+                })
+                .map_err(|error| asked.error(error))
+            })
+            .await?;
+            Ok(Arc::new(PreparedUnlocker::one(request, None)))
+        })
+        .await
+    }
+
+    /// Prepares the first recovery key, which starts the user's encryption keys, so that this
+    /// phone can be added beside it with [`prepare_phone_key_after`](Self::prepare_phone_key_after):
+    /// a phone never starts them, since losing it would lose every folder. Refused once the
+    /// user has encryption keys. Asks no key, and nothing is sent yet;
+    /// [`PreparedUnlocker::recovery_key`] is the key to show the user before the phone is asked.
+    pub async fn prepare_first_recovery_key(&self) -> Result<Arc<PreparedUnlocker>, CoreError> {
+        let inner = self.inner.clone();
+        off_ui_thread(async move {
+            if inner
+                .vault()
+                .await?
+                .is_some_and(|vault| !vault.unlockers.is_empty())
+            {
+                return Err(failed(VAULT_CODE, OPEN_FIRST.to_owned()));
+            }
+            let user = inner.me().await?.id;
+            let (vault, vault_key, request, key) = start_vault_with_recovery_key(user)
+                .map_err(|error| failed(VAULT_CODE, error.to_string()))?;
+            Ok(Arc::new(PreparedUnlocker {
+                requests: vec![request],
+                recovery_key: Some(key.to_display()),
+                started: Some((vault, vault_key)),
+            }))
+        })
+        .await
+    }
+
+    /// Prepares this phone as the encryption key `name` beside `recovery_key`, the first
+    /// recovery key [`prepare_first_recovery_key`](Self::prepare_first_recovery_key) made and
+    /// the user saved: [`SecurityKeys::make_phone_key`] makes the phone's key and one
+    /// fingerprint wraps the new vault's key for it. [`send_unlocker`](Self::send_unlocker)
+    /// then sends both, the recovery key first.
+    pub async fn prepare_phone_key_after(
+        &self,
+        name: String,
+        recovery_key: Arc<PreparedUnlocker>,
+        keys: Arc<dyn SecurityKeys>,
+    ) -> Result<Arc<PreparedUnlocker>, CoreError> {
+        let name = crate::account::key_name(&name)?;
+        let inner = self.inner.clone();
+        off_ui_thread(async move {
+            // Another device may have set up the encryption keys meanwhile; only this recovery
+            // key may be there, sent by an attempt that failed after it.
+            let ours = |unlocker: &protocol::VaultUnlocker| {
+                recovery_key.requests.iter().any(|request| {
+                    request.kind == unlocker.kind
+                        && request.wrapped_vault_key == unlocker.wrapped_vault_key
+                })
+            };
+            if inner
+                .vault()
+                .await?
+                .is_some_and(|vault| !vault.unlockers.iter().all(ours))
+            {
+                return Err(failed(VAULT_CODE, KEYS_STARTED.to_owned()));
+            }
+            let user = inner.me().await?.id;
+            blocking(move || {
+                let (vault, vault_key) = recovery_key
+                    .started
+                    .as_ref()
+                    .ok_or_else(|| failed(VAULT_CODE, PHONE_NOT_FIRST.to_owned()))?;
+                let mut asked = Asked::new(keys);
+                let made = asked
+                    .keys
+                    .make_phone_key()
+                    .map_err(|failure| asked.error(asked.failed(failure).into()))?;
+                let phone = enable_device_key(&mut asked, vault, vault_key, user, &name, &made)
+                    .map_err(|error| asked.error(error))?;
+                let mut requests = recovery_key.requests.clone();
+                requests.push(phone);
+                Ok(Arc::new(PreparedUnlocker {
+                    requests,
+                    recovery_key: None,
+                    started: None,
+                }))
+            })
+            .await
+        })
+        .await
     }
 
     /// What new encryption keys are made for: the host name of the server's address. A
@@ -278,10 +463,7 @@ impl CoreClient {
                 made.map_err(|error| asked.error(error))
             })
             .await?;
-            Ok(Arc::new(PreparedUnlocker {
-                request,
-                recovery_key: None,
-            }))
+            Ok(Arc::new(PreparedUnlocker::one(request, None)))
         })
         .await
     }
@@ -306,10 +488,10 @@ impl CoreClient {
                 let existing = folder_keys(&vault);
                 open(&vault, user, &opener, &existing, &mut asked, |vault_key| {
                     let (request, key) = new_vault_recovery_key(&vault, vault_key, user)?;
-                    Ok(Arc::new(PreparedUnlocker {
+                    Ok(Arc::new(PreparedUnlocker::one(
                         request,
-                        recovery_key: Some(key.to_display()),
-                    }))
+                        Some(key.to_display()),
+                    )))
                 })
                 .map_err(|error| asked.error(error))
             })
@@ -321,9 +503,17 @@ impl CoreClient {
     /// Sends an encryption key or recovery key [`prepare_encryption_key`](Self::prepare_encryption_key)
     /// or [`prepare_recovery_key`](Self::prepare_recovery_key) made. It may need the user to
     /// confirm it is them first ([`CoreError::ReauthenticationRequired`]); then send it again.
+    /// A first recovery key and the phone after it go one after the other; sending the
+    /// recovery key again replaces it with itself.
     pub async fn send_unlocker(&self, prepared: Arc<PreparedUnlocker>) -> Result<(), CoreError> {
         let inner = self.inner.clone();
-        off_ui_thread(async move { inner.add_unlocker(&prepared.request).await }).await?;
+        off_ui_thread(async move {
+            for request in &prepared.requests {
+                inner.add_unlocker(request).await?;
+            }
+            Ok::<_, CoreError>(())
+        })
+        .await?;
         Ok(())
     }
 
@@ -347,7 +537,7 @@ impl CoreClient {
     }
 }
 
-fn encryption_keys(vault: &Vault) -> EncryptionKeys {
+fn encryption_keys(vault: &Vault, phones: bool) -> EncryptionKeys {
     let added = |id: Uuid| {
         vault
             .unlockers
@@ -360,19 +550,23 @@ fn encryption_keys(vault: &Vault) -> EncryptionKeys {
     EncryptionKeys {
         keys: folder_keys(vault)
             .into_iter()
+            .chain(device_keys(vault))
             .map(|key| EncryptionKey {
                 id: key.id.to_string(),
                 added_at: added(key.id),
                 name: key.name,
                 credential_id: key.credential_id,
                 rp_id: key.rp_id,
+                on_phone: key.on_device,
             })
             .collect(),
         recovery_key_added_at: recovery_unlocker(vault).map(|unlocker| unlocker.created_at.into()),
+        phones,
     }
 }
 
-/// Opens `vault` with `opener` and runs `action` with its key.
+/// Opens `vault` with `opener` and runs `action` with its key: one of `existing` or one of
+/// the vault's phones' keys.
 pub(crate) fn open<T>(
     vault: &Vault,
     user: UserId,
@@ -381,10 +575,13 @@ pub(crate) fn open<T>(
     asked: &mut Asked,
     action: impl FnOnce(&vault_core::VaultKey) -> Result<T, ProtectedError>,
 ) -> Result<T, ProtectedError> {
+    let phones;
     let proof = match opener {
         VaultOpener::Key { id } => {
+            phones = device_keys(vault);
             let key = existing
                 .iter()
+                .chain(&phones)
                 .find(|key| key.id.to_string() == *id)
                 .ok_or_else(|| ProtectedError::SecurityKey(UNKNOWN_KEY.to_owned()))?;
             VaultProof::Key { auth: asked, key }
@@ -481,6 +678,26 @@ mod tests {
                 return Err(failure.clone());
             }
             Ok(self.new.clone())
+        }
+
+        fn phone_secret(&self, key_name: Vec<u8>, salt: Vec<u8>) -> Result<Vec<u8>, KeyFailure> {
+            self.asked.lock().unwrap().push(format!(
+                "fingerprint {}",
+                String::from_utf8_lossy(&key_name)
+            ));
+            if let Some(failure) = &self.fail {
+                return Err(failure.clone());
+            }
+            let mut hash = Sha256::new();
+            hash.update(b"phone");
+            hash.update(&key_name);
+            hash.update(&salt);
+            Ok(hash.finalize().to_vec())
+        }
+
+        fn make_phone_key(&self) -> Result<Vec<u8>, KeyFailure> {
+            self.asked.lock().unwrap().push("make phone key".to_owned());
+            Ok(b"homespace-phone".to_vec())
         }
     }
 
@@ -586,6 +803,203 @@ mod tests {
         assert_eq!(listed.keys[0].name, "YubiKey");
         assert_eq!(listed.keys[0].credential_id, b"first");
         assert_eq!(listed.recovery_key_added_at, None);
+    }
+
+    #[tokio::test]
+    async fn this_phone_is_added_with_a_key_and_then_opens_the_vault_alone() {
+        let first = first_key().await;
+        let server = MockServer::start().await;
+        vault_with(&server, &first).await;
+        accept_unlockers(&server).await;
+        let client = signed_in_by_name(&server).await;
+        let key = FakeKey::new(b"");
+        let opener = VaultOpener::Key {
+            id: UNLOCKER.into(),
+        };
+        let prepared = client
+            .prepare_phone_key("Pixel 9 Pro XL".into(), opener, key.clone())
+            .await
+            .unwrap();
+        client.send_unlocker(prepared).await.unwrap();
+        assert_eq!(
+            key.asked(),
+            [
+                "secret first",
+                "make phone key",
+                "fingerprint homespace-phone"
+            ]
+        );
+        let mut phone = sent_unlocker(&server).await;
+        assert_eq!(phone["kind"], "device");
+        assert_eq!(phone["name"], "Pixel 9 Pro XL");
+        assert!(phone.get("rp_id").is_none(), "{phone}");
+
+        // The vault lists it; it opens the vault with one fingerprint and no security key.
+        let phone_id = "00000000-0000-0000-0000-0000000000c2";
+        phone["id"] = phone_id.into();
+        phone["created_at"] = "2026-11-28T11:00:00Z".into();
+        let mut key_one = first.clone();
+        key_one["id"] = UNLOCKER.into();
+        key_one["created_at"] = "2026-11-28T10:00:00Z".into();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(protocol::paths::VAULT))
+            .and(wiremock::matchers::query_param("devices", "true"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "epoch": 1, "unlockers": [key_one, phone],
+            })))
+            .mount(&server)
+            .await;
+        accept_unlockers(&server).await;
+        let client = signed_in_by_name(&server).await;
+        let listed = client.encryption_keys().await.unwrap();
+        assert_eq!(listed.keys.len(), 2);
+        assert!(listed.keys[1].on_phone);
+        assert_eq!(listed.keys[1].credential_id, b"homespace-phone");
+        let key = FakeKey::new(b"");
+        let opener = VaultOpener::Key {
+            id: phone_id.into(),
+        };
+        client
+            .prepare_recovery_key(opener, key.clone())
+            .await
+            .unwrap();
+        assert_eq!(key.asked(), ["fingerprint homespace-phone"]);
+    }
+
+    #[tokio::test]
+    async fn a_phone_is_never_the_first_encryption_key_and_says_when_its_key_is_gone() {
+        let server = MockServer::start().await;
+        no_vault(&server).await;
+        let client = signed_in_by_name(&server).await;
+        let opener = VaultOpener::RecoveryKey { text: "x".into() };
+        let err = client
+            .prepare_phone_key("Pixel".into(), opener, FakeKey::new(b""))
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), PHONE_NOT_FIRST);
+
+        let first = first_key().await;
+        let server = MockServer::start().await;
+        vault_with(&server, &first).await;
+        let client = signed_in_by_name(&server).await;
+        let opener = VaultOpener::Key {
+            id: UNLOCKER.into(),
+        };
+        let gone = client
+            .prepare_phone_key(
+                "Pixel".into(),
+                opener,
+                FakeKey::failing(KeyFailure::PhoneKeyGone),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&gone, CoreError::Failed { code, .. } if code == PHONE_KEY_GONE_CODE),
+            "{gone:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_first_phone_comes_after_a_recovery_key_that_opens_the_vault_too() {
+        let server = MockServer::start().await;
+        no_vault(&server).await;
+        accept_unlockers(&server).await;
+        let client = signed_in_by_name(&server).await;
+        let first = client.prepare_first_recovery_key().await.unwrap();
+        let text = first.recovery_key().unwrap();
+        let key = FakeKey::new(b"");
+        let prepared = client
+            .prepare_phone_key_after("Pixel".into(), first, key.clone())
+            .await
+            .unwrap();
+        assert_eq!(prepared.recovery_key(), None);
+        assert_eq!(
+            key.asked(),
+            ["make phone key", "fingerprint homespace-phone"]
+        );
+        client.send_unlocker(prepared).await.unwrap();
+        let sent: Vec<serde_json::Value> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path() == protocol::paths::VAULT_UNLOCKERS)
+            .map(|request| serde_json::from_slice(&request.body).unwrap())
+            .collect();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0]["kind"], "recovery");
+        assert_eq!(sent[1]["kind"], "device");
+        assert_eq!(sent[0]["epoch"], 1);
+        assert_eq!(sent[1]["epoch"], 1);
+
+        // Both open the vault the server then keeps.
+        let unlockers: Vec<serde_json::Value> = sent
+            .into_iter()
+            .enumerate()
+            .map(|(i, mut unlocker)| {
+                unlocker["id"] = format!("00000000-0000-0000-0000-0000000000d{i}").into();
+                unlocker["created_at"] = "2026-11-28T10:00:00Z".into();
+                unlocker
+            })
+            .collect();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(protocol::paths::VAULT))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "epoch": 1, "unlockers": unlockers,
+            })))
+            .mount(&server)
+            .await;
+        let client = signed_in_by_name(&server).await;
+        let key = FakeKey::new(b"");
+        let phone = VaultOpener::Key {
+            id: "00000000-0000-0000-0000-0000000000d1".into(),
+        };
+        client
+            .prepare_recovery_key(phone, key.clone())
+            .await
+            .unwrap();
+        assert_eq!(key.asked(), ["fingerprint homespace-phone"]);
+        let recovery = VaultOpener::RecoveryKey { text };
+        client
+            .prepare_recovery_key(recovery, FakeKey::new(b""))
+            .await
+            .unwrap();
+        // Set up already, they start no other vault.
+        let err = client.prepare_first_recovery_key().await.unwrap_err();
+        assert_eq!(err.to_string(), OPEN_FIRST);
+    }
+
+    #[tokio::test]
+    async fn a_phone_after_its_recovery_key_tries_again_but_not_over_other_keys() {
+        let server = MockServer::start().await;
+        no_vault(&server).await;
+        let client = signed_in_by_name(&server).await;
+        let first = client.prepare_first_recovery_key().await.unwrap();
+
+        // Only the recovery key reached the server: adding the phone again works.
+        let mut recovery = serde_json::to_value(&first.requests[0]).unwrap();
+        recovery["id"] = UNLOCKER.into();
+        recovery["created_at"] = "2026-11-28T10:00:00Z".into();
+        let server = MockServer::start().await;
+        vault_with(&server, &recovery).await;
+        let client = signed_in_by_name(&server).await;
+        client
+            .prepare_phone_key_after("Pixel".into(), first.clone(), FakeKey::new(b""))
+            .await
+            .unwrap();
+
+        // Someone else's key is there: the saved recovery key would not open it.
+        let other = first_key().await;
+        let server = MockServer::start().await;
+        vault_with(&server, &other).await;
+        let client = signed_in_by_name(&server).await;
+        let err = client
+            .prepare_phone_key_after("Pixel".into(), first, FakeKey::new(b""))
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), KEYS_STARTED);
     }
 
     #[tokio::test]

@@ -28,7 +28,7 @@ use client_core::{
 };
 use protocol::{
     AddUnlocker, AuthMethod, ChangeFolderPassword, FolderLock, Node, NodeId, ProtectFolder,
-    ProtectedFolder, RotateVault, TrashItem, UserId, Vault,
+    ProtectedFolder, ProtectionState, RotateVault, TrashItem, UserId, Vault,
 };
 use uuid::Uuid;
 
@@ -96,6 +96,12 @@ pub enum Message {
     VaultSent(Result<(), ApiError>),
     /// What the user is to do now, said by key work midway, such as which key to plug in.
     Told(String),
+    /// The user's protected folders, listed when removing an encryption key.
+    FoldersLoaded(Result<Vec<ProtectedFolder>, ApiError>),
+    /// Removes the protection of every folder before their last key goes.
+    UnprotectFirst,
+    /// The folders being unprotected now, before their last key goes.
+    AllUnprotecting(Result<Vec<ProtectedFolder>, ApiError>),
 }
 
 /// What a password opened or made, worked out in the background.
@@ -124,6 +130,11 @@ pub enum Derived {
         request: RotateVault,
         recovery: Option<(AddUnlocker, String)>,
     },
+    /// Every security-key folder opened, to unprotect before the encryption keys `remove` go.
+    UnprotectAll {
+        opened: Vec<(ProtectedFolder, Keys)>,
+        remove: Vec<Uuid>,
+    },
 }
 
 impl std::fmt::Debug for Derived {
@@ -134,6 +145,7 @@ impl std::fmt::Debug for Derived {
             Self::Change { .. } => "Derived::Change",
             Self::Unlocker { .. } => "Derived::Unlocker",
             Self::Rotation { .. } => "Derived::Rotation",
+            Self::UnprotectAll { .. } => "Derived::UnprotectAll",
         })
     }
 }
@@ -157,6 +169,12 @@ pub enum Outcome {
     Removed(NodeId),
     /// The user goes to the account settings to register an encryption key; the dialog closed.
     OpenAccount,
+    /// Every security-key folder is open and being unprotected: each is decrypted in turn, then
+    /// the encryption keys `remove` go. The dialog closed.
+    UnprotectAll {
+        folders: Vec<(ProtectedFolder, Keys)>,
+        remove: Vec<Uuid>,
+    },
 }
 
 enum Step {
@@ -235,6 +253,11 @@ enum Pending {
     Rotate {
         request: RotateVault,
         recovery: Option<(AddUnlocker, String)>,
+    },
+    /// Starts unprotecting each opened folder still protected, before the keys `remove` go.
+    UnprotectAll {
+        opened: Vec<(ProtectedFolder, Keys)>,
+        remove: Vec<Uuid>,
     },
 }
 
@@ -367,8 +390,15 @@ impl Dialog {
             Message::Derived(Ok(derived)) => self.derived(client, derived),
             Message::Derived(Err(err)) => self.fail(err),
             Message::Sent(Ok(folder)) => self.sent(folder),
+            Message::FoldersLoaded(loaded) => self.folders_loaded(loaded),
+            Message::UnprotectFirst => self.unprotect_first(),
+            Message::AllUnprotecting(Ok(folders)) => self.all_unprotecting(folders),
             Message::Sent(Err(ApiError::ReauthenticationRequired { message, methods }))
-            | Message::VaultSent(Err(ApiError::ReauthenticationRequired { message, methods })) => {
+            | Message::VaultSent(Err(ApiError::ReauthenticationRequired { message, methods }))
+            | Message::AllUnprotecting(Err(ApiError::ReauthenticationRequired {
+                message,
+                methods,
+            })) => {
                 self.busy = false;
                 let back = std::mem::replace(
                     &mut self.step,
@@ -385,7 +415,9 @@ impl Dialog {
                 };
                 Outcome::Task(operation::focus(FIRST_INPUT))
             }
-            Message::Sent(Err(err)) | Message::VaultSent(Err(err)) => {
+            Message::Sent(Err(err))
+            | Message::VaultSent(Err(err))
+            | Message::AllUnprotecting(Err(err)) => {
                 self.pending = None;
                 self.fail(err.to_string())
             }
@@ -602,6 +634,7 @@ impl Dialog {
             }
             Derived::Unlocker { request, recovery } => Pending::AddUnlocker { request, recovery },
             Derived::Rotation { request, recovery } => Pending::Rotate { request, recovery },
+            Derived::UnprotectAll { opened, remove } => Pending::UnprotectAll { opened, remove },
             Derived::Protect {
                 request,
                 keys,
@@ -683,11 +716,32 @@ impl Dialog {
             (Pending::Unprotect(_), Some(folder)) => Outcome::Unprotecting(folder),
             (Pending::Remove(id), _) => Outcome::Removed(id),
             (
-                Pending::AddUnlocker { .. } | Pending::RemoveUnlocker(_) | Pending::Rotate { .. },
+                Pending::AddUnlocker { .. }
+                | Pending::RemoveUnlocker(_)
+                | Pending::Rotate { .. }
+                | Pending::UnprotectAll { .. },
                 _,
             )
             | (_, None) => Outcome::Closed,
         }
+    }
+
+    /// Takes in that the opened folders are being unprotected: the browser decrypts them in
+    /// turn, then removes the keys.
+    fn all_unprotecting(&mut self, now: Vec<ProtectedFolder>) -> Outcome {
+        self.busy = false;
+        let Some(Pending::UnprotectAll { opened, remove }) = self.pending.take() else {
+            return Outcome::Task(Task::none());
+        };
+        let folders = opened
+            .into_iter()
+            .filter_map(|(folder, keys)| {
+                now.iter()
+                    .find(|known| known.node_id == folder.node_id)
+                    .map(|known| (known.clone(), keys))
+            })
+            .collect();
+        Outcome::UnprotectAll { folders, remove }
     }
 
     fn show_key(&mut self, name: String, key: String) {
@@ -1035,8 +1089,33 @@ fn send(client: &Client, pending: Pending) -> Task<Message> {
             Pending::Rotate { request, .. } => {
                 Message::VaultSent(client.rotate_vault(&request).await.map(|_| ()))
             }
+            Pending::UnprotectAll { opened, .. } => {
+                Message::AllUnprotecting(start_unprotecting(&client, &opened).await)
+            }
         }
     })
+}
+
+/// Starts unprotecting each of `opened` that is still protected, as the server lists them
+/// now, so that running it again after confirming it is the user goes on where it stopped.
+/// Those being unprotected already, as they are now.
+async fn start_unprotecting(
+    client: &Client,
+    opened: &[(ProtectedFolder, Keys)],
+) -> Result<Vec<ProtectedFolder>, ApiError> {
+    let listed = client.protected_folders().await?;
+    let mut started = Vec::new();
+    for (folder, _) in opened {
+        match listed.iter().find(|known| known.node_id == folder.node_id) {
+            Some(known) if known.state == ProtectionState::Protected => {
+                started.push(client.unprotect_folder(known.node_id).await?);
+            }
+            Some(known) => started.push(known.clone()),
+            // Gone meanwhile, such as unprotected on another device.
+            None => {}
+        }
+    }
+    Ok(started)
 }
 
 /// Asks where to save a recovery key, of the password folder `name` or, without one, of the

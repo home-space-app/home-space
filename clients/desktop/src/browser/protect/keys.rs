@@ -15,11 +15,13 @@ use zeroize::Zeroizing;
 
 use api_client::{ApiError, Client};
 use client_core::protected::{
-    FolderKey, ProtectedError, RotationProof, VaultProof, enable_folder_key, folder_keys,
-    new_vault_recovery_key, open_with_vault, protect_with_vault, recovery_unlocker, rotate_vault,
-    with_vault,
+    FolderKey, ProtectedError, RotationProof, VaultProof, device_keys, enable_folder_key,
+    folder_keys, new_vault_recovery_key, open_with_vault, protect_with_vault, recovery_unlocker,
+    rotate_vault, with_vault,
 };
-use protocol::{MAX_KEY_NAME_LEN, Node, ProtectedFolder, UserId, Vault};
+use protocol::{
+    FolderLock, MAX_KEY_NAME_LEN, Node, ProtectedFolder, ProtectionState, UserId, Vault,
+};
 use uuid::Uuid;
 
 use super::{
@@ -46,6 +48,44 @@ const LOADING: &str = "Loading your encryption keys…";
 const LOOKING: &str = "Looking for your encryption key…";
 const TOUCH: &str = "Touch your security key…";
 const LOOK_AGAIN: &str = "Look again";
+const LAST_KEY_TITLE: &str = "Remove your last encryption key?";
+const LAST_KEY_RECOVERY_LEFT: &str = "You have protected folders. Once this key is removed, only \
+     your recovery key can open them, so make sure you still have it.";
+const LAST_KEY_NOTHING_LEFT: &str = "You have protected folders, and this is the last key that \
+     opens them. Without it, nobody can ever open them again and their files cannot be recovered. \
+     Do you want to remove the protection from all your folders? The key is removed once that is \
+     done.";
+const PHONES_GO_TOO: &str = "Your phones go with it: a phone opens your folders only beside a \
+     security key or a recovery key.";
+const STILL_PROTECTING: &str = "A folder is still being protected. Choose Finish protecting on it \
+     first, then remove the key.";
+
+/// What removing an encryption key leaves to open the user's security-key folders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LastKey {
+    /// Only the recovery key opens them afterwards.
+    RecoveryLeft,
+    /// Nothing would open them, so the server refuses until they are unprotected.
+    NothingLeft,
+}
+
+/// Whether `key` is the last encryption key that opens the security-key folders among
+/// `folders`; `None` when another one still does, or there are none. A phone opens them only
+/// beside a security key or the recovery key, so without a recovery key only security keys count.
+fn last_key(vault: &Vault, key: &FolderKey, folders: &[ProtectedFolder]) -> Option<LastKey> {
+    if !folders
+        .iter()
+        .any(|folder| folder.lock == FolderLock::SecurityKey)
+    {
+        return None;
+    }
+    let keys_left = !staying(vault, key).is_empty();
+    let phones_left = device_keys(vault).iter().any(|phone| phone.id != key.id);
+    match recovery_unlocker(vault) {
+        Some(_) => (!keys_left && !phones_left).then_some(LastKey::RecoveryLeft),
+        None => (!keys_left).then_some(LastKey::NothingLeft),
+    }
+}
 
 /// The vault, once the server listed it: `None` before the user's first folder key.
 pub(super) enum Loaded {
@@ -95,13 +135,19 @@ pub(super) enum KeyStep {
         recovery: String,
     },
     /// Removing `key`; when it is `lost`, the vault key is replaced too, which needs every key
-    /// that stays (`pins`, in the order of [`staying`]) or, with none, the recovery key.
+    /// that stays (`pins`, in the order of [`staying`]) or, with none, the recovery key. As
+    /// the last key of protected folders with no recovery key, it goes only once their
+    /// protection is removed (`unprotect`), which its `pin` opens them for. `folders` are the
+    /// user's protected folders, once the server listed them.
     Remove {
         key: FolderKey,
         vault: Vault,
         lost: bool,
         pins: Vec<String>,
         recovery: String,
+        folders: Option<Vec<ProtectedFolder>>,
+        unprotect: bool,
+        pin: String,
     },
 }
 
@@ -129,7 +175,8 @@ impl KeyStep {
                     stage: Stage::Pin { pin, .. },
                     ..
                 }
-                | Self::Add { pin, .. },
+                | Self::Add { pin, .. }
+                | Self::Remove { pin, .. },
                 Field::Pin,
             ) => Some(pin),
             (Self::NewRecovery { pin, .. }, Field::ExistingPin) => Some(pin),
@@ -384,17 +431,54 @@ impl Dialog {
         (dialog, operation::focus(FIRST_INPUT))
     }
 
-    /// Asks to remove the encryption key `id`; `None` when the vault has no such key.
-    pub fn remove_key(vault: Vault, id: Uuid) -> Option<Self> {
-        let key = folder_keys(&vault).into_iter().find(|key| key.id == id)?;
+    /// Asks to remove the encryption key `id`, a phone's too; `None` when the vault has no
+    /// such key. The user's protected folders are loaded meanwhile: they decide whether it
+    /// warns that this is the last key.
+    pub fn remove_key(client: &Client, vault: Vault, id: Uuid) -> Option<(Self, Task<Message>)> {
+        let key = folder_keys(&vault)
+            .into_iter()
+            .chain(device_keys(&vault))
+            .find(|key| key.id == id)?;
         let pins = vec![String::new(); staying(&vault, &key).len()];
-        Some(Self::key(KeyStep::Remove {
+        let client = client.clone();
+        let load = Task::perform(
+            async move { client.protected_folders().await },
+            Message::FoldersLoaded,
+        );
+        let dialog = Self::key(KeyStep::Remove {
             key,
             vault,
             lost: false,
             pins,
             recovery: String::new(),
-        }))
+            folders: None,
+            unprotect: false,
+            pin: String::new(),
+        });
+        Some((dialog, load))
+    }
+
+    /// Takes in the user's protected folders, which decide whether removing the key warns.
+    pub(super) fn folders_loaded(
+        &mut self,
+        loaded: Result<Vec<ProtectedFolder>, ApiError>,
+    ) -> Outcome {
+        if let Step::Key(KeyStep::Remove { folders, .. }) = &mut self.step {
+            // Without the list, the server still refuses the last key of protected folders.
+            *folders = Some(loaded.unwrap_or_default());
+        }
+        Outcome::Task(Task::none())
+    }
+
+    /// Goes on to remove the protection of every folder before their last key goes: the key's
+    /// PIN is asked next.
+    pub(super) fn unprotect_first(&mut self) -> Outcome {
+        if let Step::Key(KeyStep::Remove { unprotect, .. }) = &mut self.step {
+            *unprotect = true;
+            self.error = None;
+            return Outcome::Task(operation::focus(FIRST_INPUT));
+        }
+        Outcome::Task(Task::none())
     }
 
     pub(super) fn vault_loaded(&mut self, loaded: Result<Option<Vault>, ApiError>) -> Outcome {
@@ -701,6 +785,64 @@ impl Dialog {
                 }))
             }
             KeyStep::Remove {
+                key,
+                vault,
+                folders: Some(folders),
+                unprotect: true,
+                pin: typed,
+                ..
+            } => {
+                if typed.is_empty() {
+                    return None;
+                }
+                let opening: Vec<ProtectedFolder> = folders
+                    .iter()
+                    .filter(|folder| folder.lock == FolderLock::SecurityKey)
+                    .cloned()
+                    .collect();
+                // Phones open nothing without a security key or a recovery key: they go first.
+                let remove: Vec<Uuid> = device_keys(vault)
+                    .into_iter()
+                    .map(|phone| phone.id)
+                    .filter(|id| *id != key.id)
+                    .chain([key.id])
+                    .collect();
+                let (key, vault, pin) = (key.clone(), vault.clone(), pin(typed));
+                if opening
+                    .iter()
+                    .any(|folder| folder.state == ProtectionState::Protecting)
+                {
+                    self.error = Some(STILL_PROTECTING.to_owned());
+                    return None;
+                }
+                Some(derive(move || {
+                    let mut auth = the_key(&key, pin)?;
+                    let proof = VaultProof::Key {
+                        auth: &mut auth,
+                        key: &key,
+                    };
+                    let opened = with_vault(&vault, user, proof, |vault_key| {
+                        opening
+                            .iter()
+                            .map(|folder| {
+                                open_with_vault(&vault, vault_key, folder)
+                                    .map(|keys| (folder.clone(), Arc::new(keys)))
+                            })
+                            .collect::<Result<Vec<_>, _>>()
+                    })
+                    .map_err(message)?;
+                    Ok(Derived::UnprotectAll { opened, remove })
+                }))
+            }
+            // The last key of protected folders goes only after their protection.
+            KeyStep::Remove {
+                key,
+                vault,
+                folders: Some(folders),
+                unprotect: false,
+                ..
+            } if last_key(vault, key, folders) == Some(LastKey::NothingLeft) => None,
+            KeyStep::Remove {
                 key, lost: false, ..
             } => {
                 let pending = Pending::RemoveUnlocker(key.id);
@@ -713,6 +855,7 @@ impl Dialog {
                 lost: true,
                 pins,
                 recovery,
+                ..
             } => {
                 let staying = staying(vault, key);
                 if staying.is_empty() && recovery.is_empty() || pins.iter().any(String::is_empty) {
@@ -1019,13 +1162,57 @@ impl Dialog {
                 lost,
                 pins,
                 recovery,
+                folders,
+                unprotect,
+                pin: typed,
             } => {
-                let mut lines = column![
+                let last = folders
+                    .as_deref()
+                    .and_then(|folders| last_key(vault, key, folders));
+                if last == Some(LastKey::NothingLeft) {
+                    let mut lines =
+                        column![parts::dialog_head(LAST_KEY_TITLE, LAST_KEY_NOTHING_LEFT)];
+                    if device_keys(vault).iter().any(|phone| phone.id != key.id) {
+                        lines = lines.push(note(PHONES_GO_TOO));
+                    }
+                    if !*unprotect {
+                        let go = parts::primary(
+                            None,
+                            "Remove folder protection",
+                            Some(Message::UnprotectFirst),
+                        );
+                        return (lines, vec![back(), go]);
+                    }
+                    lines = lines.push(said(format!(
+                        "Plug in “{}” and enter its PIN: it opens all your folders at once. Then \
+                         their files are decrypted on this computer and uploaded in plain, one \
+                         folder after another. Keep the app open until it is done.",
+                        key.name
+                    )));
+                    lines = lines.push(secret_field(
+                        format!("PIN of “{}”", key.name),
+                        typed,
+                        Field::Pin,
+                        true,
+                    ));
+                    let go = parts::primary(
+                        Some(Icon::Key),
+                        touching("Remove folder protection"),
+                        submit,
+                    );
+                    return (lines, vec![back(), go]);
+                }
+                let head = if last == Some(LastKey::RecoveryLeft) {
+                    parts::dialog_head(LAST_KEY_TITLE, LAST_KEY_RECOVERY_LEFT)
+                } else {
                     parts::dialog_head(
                         format!("Remove “{}”?", key.name),
                         "It no longer opens your protected folders. Someone who finds a lost \
                          key still needs its PIN.",
-                    ),
+                    )
+                };
+                let mut lines = column![
+                    head,
                     checkbox(*lost)
                         .label("It is lost, or someone else may have it")
                         .on_toggle_maybe((!self.busy).then_some(Message::Lost)),
@@ -1082,6 +1269,9 @@ impl Dialog {
                     }));
                 }
                 let label = match (*lost, staying.is_empty()) {
+                    (false, _) if last == Some(LastKey::RecoveryLeft) => {
+                        working("I have it, remove the key")
+                    }
                     (false, _) => working("Remove"),
                     (true, true) => working("Remove and replace the vault key"),
                     (true, false) => touching("Remove and replace the vault key"),

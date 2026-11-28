@@ -6,12 +6,13 @@ use protocol::UnlockerKind;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{NewUnlocker, Rewrapped, StoredUnlocker, StoredVault, UnlockerSource};
+use super::{FolderKey, NewUnlocker, Rewrapped, StoredUnlocker, StoredVault, UnlockerSource};
 use crate::{Db, DbError, NodeId, UserId};
 
 impl Db {
     /// The user's vault with its unlockers, oldest first; `None` before the first unlocker.
-    pub async fn vault(&self, user: UserId) -> Result<Option<StoredVault>, DbError> {
+    /// Device unlockers only with `devices`.
+    pub async fn vault(&self, user: UserId, devices: bool) -> Result<Option<StoredVault>, DbError> {
         let epoch: Option<i32> = sqlx::query_scalar("SELECT epoch FROM vaults WHERE user_id = $1")
             .bind(user)
             .fetch_optional(self.pool())
@@ -21,9 +22,11 @@ impl Db {
         };
         let unlockers = sqlx::query_as::<_, StoredUnlocker>(
             "SELECT id, kind, name, credential_id, rp_id, prf_salt, wrapped_vault_key, created_at \
-             FROM vault_unlockers WHERE user_id = $1 ORDER BY created_at, id",
+             FROM vault_unlockers WHERE user_id = $1 AND ($2 OR kind <> 'device') \
+             ORDER BY created_at, id",
         )
         .bind(user)
+        .bind(devices)
         .fetch_all(self.pool())
         .await?;
         Ok(Some(StoredVault { epoch, unlockers }))
@@ -31,7 +34,8 @@ impl Db {
 
     /// Adds an unlocker, creating the vault at epoch 1 when the user has none; a recovery key
     /// replaces the one before. `Stale` when `epoch` is not the vault's (or not 1 for a new
-    /// one), `Conflict` when the folder key's credential already unlocks the vault.
+    /// one), `Conflict` when the folder key's credential already unlocks the vault, `Invalid`
+    /// for a device as the first unlocker.
     pub async fn add_vault_unlocker(
         &self,
         user: UserId,
@@ -41,6 +45,9 @@ impl Db {
         match lock_vault(&mut tx, user).await? {
             Some(epoch) if epoch == new.epoch => {}
             Some(_) => return Err(DbError::Stale),
+            None if matches!(new.source, UnlockerSource::Device(_)) => {
+                return Err(DbError::Invalid);
+            }
             None if new.epoch == 1 => {
                 sqlx::query("INSERT INTO vaults (user_id) VALUES ($1)")
                     .bind(user)
@@ -51,6 +58,15 @@ impl Db {
         }
         let (kind, key) = match new.source {
             UnlockerSource::SecurityKey(key) => (UnlockerKind::SecurityKey, Some(key)),
+            UnlockerSource::Device(key) => (
+                UnlockerKind::Device,
+                Some(FolderKey {
+                    name: key.name,
+                    credential_id: key.credential_id,
+                    rp_id: "",
+                    prf_salt: key.prf_salt,
+                }),
+            ),
             UnlockerSource::Recovery => {
                 sqlx::query("DELETE FROM vault_unlockers WHERE user_id = $1 AND kind = $2")
                     .bind(user)
@@ -70,7 +86,7 @@ impl Db {
         .bind(kind)
         .bind(key.map(|key| key.name))
         .bind(key.map(|key| key.credential_id))
-        .bind(key.map(|key| key.rp_id))
+        .bind(key.map(|key| key.rp_id).filter(|rp_id| !rp_id.is_empty()))
         .bind(key.map(|key| key.prf_salt))
         .bind(new.wrapped_vault_key)
         .execute(&mut *tx)
@@ -118,15 +134,8 @@ impl Db {
             Some(_) => return Err(DbError::Stale),
             None => return Err(DbError::NotFound),
         }
-        let existing: Vec<Uuid> =
-            sqlx::query_scalar("SELECT id FROM vault_unlockers WHERE user_id = $1")
-                .bind(user)
-                .fetch_all(&mut *tx)
-                .await?;
-        let removing: HashSet<Uuid> = remove.iter().copied().collect();
-        if !removing.iter().all(|id| existing.contains(id)) {
-            return Err(DbError::NotFound);
-        }
+        let (existing, removing) = leaving(&mut tx, user, unlockers, remove).await?;
+        let remove: Vec<Uuid> = removing.iter().copied().collect();
         let staying: HashSet<Uuid> = existing
             .into_iter()
             .filter(|id| !removing.contains(id))
@@ -190,6 +199,33 @@ impl Db {
     }
 }
 
+/// The user's unlockers, and those a rotation removes: `remove`, which must be theirs, and
+/// every device `unlockers` leaves out, since only its phone could wrap the new key for it.
+async fn leaving(
+    conn: &mut PgConnection,
+    user: UserId,
+    unlockers: &[Rewrapped],
+    remove: &[Uuid],
+) -> Result<(Vec<Uuid>, HashSet<Uuid>), DbError> {
+    let existing: Vec<(Uuid, UnlockerKind)> =
+        sqlx::query_as("SELECT id, kind FROM vault_unlockers WHERE user_id = $1")
+            .bind(user)
+            .fetch_all(conn)
+            .await?;
+    let mut removing: HashSet<Uuid> = remove.iter().copied().collect();
+    if !removing
+        .iter()
+        .all(|id| existing.iter().any(|(known, _)| known == id))
+    {
+        return Err(DbError::NotFound);
+    }
+    removing.extend(existing.iter().filter_map(|(id, kind)| {
+        (*kind == UnlockerKind::Device && !unlockers.iter().any(|given| given.id == *id))
+            .then_some(*id)
+    }));
+    Ok((existing.into_iter().map(|(id, _)| id).collect(), removing))
+}
+
 /// Takes the user's vault row for the transaction; its epoch, or `None` without a vault.
 pub(super) async fn lock_vault(
     conn: &mut PgConnection,
@@ -202,16 +238,19 @@ pub(super) async fn lock_vault(
     Ok(epoch)
 }
 
-/// Removes the vault once it has no unlocker left; `Conflict` if folders still need it.
+/// Removes the vault once it has no unlocker left; `Conflict` if folders or devices still
+/// need it. A device does not count: it opens the vault only beside a security key or the
+/// recovery key.
 async fn drop_vault_if_unused(conn: &mut PgConnection, user: UserId) -> Result<(), DbError> {
-    let (unlockers, folders): (i64, i64) = sqlx::query_as(
-        "SELECT (SELECT COUNT(*) FROM vault_unlockers WHERE user_id = $1), \
-         (SELECT COUNT(*) FROM protected_folders WHERE owner_id = $1 AND lock = 'security_key')",
+    let (unlockers, needing): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM vault_unlockers WHERE user_id = $1 AND kind <> 'device'), \
+         (SELECT COUNT(*) FROM protected_folders WHERE owner_id = $1 AND lock = 'security_key') \
+         + (SELECT COUNT(*) FROM vault_unlockers WHERE user_id = $1 AND kind = 'device')",
     )
     .bind(user)
     .fetch_one(&mut *conn)
     .await?;
-    match (unlockers, folders) {
+    match (unlockers, needing) {
         (0, 0) => {
             sqlx::query("DELETE FROM vaults WHERE user_id = $1")
                 .bind(user)

@@ -76,7 +76,7 @@ private const val PASSWORD_NOTE = "Without the password and the recovery key you
 private const val FOLDER_KEY_FILE = "home-space-folder-recovery-key.txt"
 private const val KEEP_OPEN = "Keep the app open until it is done. If it stops, Finish protecting " +
     "goes on where it stopped."
-private const val KEEP_OPEN_UNPROTECTING = "Keep the app open until it is done. If it stops, " +
+internal const val KEEP_OPEN_UNPROTECTING = "Keep the app open until it is done. If it stops, " +
     "Finish unprotecting goes on where it stopped."
 private const val SHOWN_BINNED = 10
 private const val KEEP_OPEN_UPLOADING = "Keep the app open until it is done: the files are " +
@@ -206,10 +206,9 @@ internal fun ProtectDialog(
         val prepared: suspend () -> PreparedProtection
         if (keyed) {
             val registered = keys?.keys ?: return@start
-            val ring = finder?.let { KeyRing(it, prompt, registered) } ?: return@start
+            val ring = finder?.let { KeyRing(it, prompt, registered, reason = "Protect “$name”") } ?: return@start
             prepared = {
-                val which = withContext(Dispatchers.IO) { ring.which() }
-                client.prepareKeyProtection(id, VaultOpener.Key(which.id), ring)
+                withOpener(ring, registered) { opener -> client.prepareKeyProtection(id, opener, ring) }
             }
         } else {
             folderPasswordProblem(password, repeat)?.let {
@@ -287,11 +286,12 @@ internal fun ProtectDialog(
                                 Text(ONE_KEY, color = MaterialTheme.colorScheme.error)
                             }
                             Text(
-                                if (finder?.nfc == true) {
-                                    "Then plug in one of your keys or hold it to the back of the phone, " +
-                                        "enter its PIN and touch it."
-                                } else {
-                                    "Then plug in one of your keys, enter its PIN and touch it."
+                                when {
+                                    registered?.thisPhone() != null -> "Then confirm with your fingerprint or face."
+                                    finder?.nfc == true ->
+                                        "Then plug in one of your keys or hold it to the back of the phone, " +
+                                            "enter its PIN and touch it."
+                                    else -> "Then plug in one of your keys, enter its PIN and touch it."
                                 },
                             )
                             if (finder == null) {
@@ -422,13 +422,13 @@ internal fun UnlockDialog(
         prompt.attach(job)
     }
 
+    // This phone's key first, with a fingerprint or face check; a security key after.
     fun withKey() {
         val registered = keys?.keys.orEmpty()
-        val ring = finder?.let { KeyRing(it, prompt, registered) } ?: return
+        val ring = finder?.let { KeyRing(it, prompt, registered, reason = "Unlock “$name”") } ?: return
         if (registered.isEmpty()) return
         unlock {
-            val which = withContext(Dispatchers.IO) { ring.which() }
-            client.unlockWithKeys(info.id, VaultOpener.Key(which.id), ring)
+            withOpener(ring, registered) { opener -> client.unlockWithKeys(info.id, opener, ring) }
         }
     }
 
@@ -502,10 +502,12 @@ internal fun UnlockDialog(
                     }
                     keyed -> {
                         Text(
-                            if (finder?.nfc == true) {
-                                "Plug in one of your encryption keys or hold it to the back of the phone."
-                            } else {
-                                "Plug in one of your encryption keys."
+                            when {
+                                keys?.keys?.onSecurityKeys().isNullOrEmpty() ->
+                                    "Confirm with your fingerprint or face."
+                                finder?.nfc == true ->
+                                    "Plug in one of your encryption keys or hold it to the back of the phone."
+                                else -> "Plug in one of your encryption keys."
                             },
                         )
                         TextButton(onClick = {
@@ -560,7 +562,7 @@ internal fun UnlockDialog(
 }
 
 /** How a conversion goes, as [ConversionListener] tells it, kept on the main thread. */
-private class ConversionProgress(private val decrypting: Boolean) : ConversionListener {
+internal class ConversionProgress(private val decrypting: Boolean) : ConversionListener {
     private val main = Handler(Looper.getMainLooper())
     var files by mutableStateOf(0u)
     var bytes by mutableLongStateOf(0L)

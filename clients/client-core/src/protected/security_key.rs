@@ -21,7 +21,8 @@ use super::ProtectedError;
 /// The epoch a new vault starts at.
 const FIRST_EPOCH: i32 = 1;
 
-/// One of the user's folder keys: a credential on a security key that opens the vault.
+/// One of the user's folder keys: a credential on a security key that opens the vault, or a
+/// phone's key in its secure hardware ([`UnlockerKind::Device`]), which only that phone asks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FolderKey {
     /// The unlocker's id, to remove it.
@@ -30,23 +31,28 @@ pub struct FolderKey {
     pub name: String,
     /// The credential, to ask the key for.
     pub credential_id: Vec<u8>,
-    /// The RP id the credential was made for, passed to the key as it is.
+    /// The RP id the credential was made for, passed to the key as it is; empty for a phone.
     pub rp_id: String,
+    /// Whether it is a phone's key rather than a security key's.
+    pub on_device: bool,
     prf_salt: [u8; 32],
     wrapped_vault_key: Vec<u8>,
 }
 
 impl FolderKey {
-    /// The folder key `unlocker` is, when it is one and whole.
+    /// The folder key or phone's key `unlocker` is, when it is one and whole.
     pub fn from_unlocker(unlocker: &VaultUnlocker) -> Option<Self> {
-        if unlocker.kind != UnlockerKind::SecurityKey {
-            return None;
-        }
+        let rp_id = match unlocker.kind {
+            UnlockerKind::SecurityKey => unlocker.rp_id.clone()?,
+            UnlockerKind::Device => String::new(),
+            UnlockerKind::Recovery => return None,
+        };
         Some(Self {
             id: unlocker.id,
             name: unlocker.name.clone().unwrap_or_default(),
             credential_id: unlocker.credential_id.as_ref()?.as_bytes().to_vec(),
-            rp_id: unlocker.rp_id.clone()?,
+            rp_id,
+            on_device: unlocker.kind == UnlockerKind::Device,
             prf_salt: unlocker.prf_salt.as_ref()?.as_bytes().try_into().ok()?,
             wrapped_vault_key: unlocker.wrapped_vault_key.as_bytes().to_vec(),
         })
@@ -61,12 +67,23 @@ impl FolderKey {
     }
 }
 
-/// The folder keys of `vault`, in the order it lists them.
+/// The folder keys of `vault`, on security keys, in the order it lists them.
 pub fn folder_keys(vault: &Vault) -> Vec<FolderKey> {
     vault
         .unlockers
         .iter()
         .filter_map(FolderKey::from_unlocker)
+        .filter(|key| !key.on_device)
+        .collect()
+}
+
+/// The phones' keys of `vault`, in the order it lists them. Each phone asks only its own.
+pub fn device_keys(vault: &Vault) -> Vec<FolderKey> {
+    vault
+        .unlockers
+        .iter()
+        .filter_map(FolderKey::from_unlocker)
+        .filter(|key| key.on_device)
         .collect()
 }
 
@@ -185,6 +202,34 @@ pub fn enable_folder_key(
     })
 }
 
+/// Enables the key `credential_id` that this phone just made in its secure hardware as the
+/// phone's key `name`, for the open vault: `auth` answers for it as a security key would for
+/// a credential with no RP id. Returns what `POST /vault/unlockers` takes. A phone never starts
+/// a vault.
+pub fn enable_device_key(
+    auth: &mut impl Authenticator,
+    vault: &Vault,
+    vault_key: &VaultKey,
+    user: UserId,
+    name: &str,
+    credential_id: &[u8],
+) -> Result<AddUnlocker, ProtectedError> {
+    let credential = CredentialRef {
+        credential_id,
+        rp_id: "",
+    };
+    let enabled = vault::enable_security_key(auth, credential, &user.0, vault_key)?;
+    Ok(AddUnlocker {
+        kind: UnlockerKind::Device,
+        name: Some(name.trim().to_owned()),
+        credential_id: Some(Base64Url::from(credential_id.to_vec())),
+        rp_id: None,
+        prf_salt: Some(Base64Url::from(enabled.prf_salt.to_vec())),
+        wrapped_vault_key: Base64Url::from(enabled.wrapped_vault_key),
+        epoch: vault.epoch,
+    })
+}
+
 /// A new recovery key for the open vault: what `POST /vault/unlockers` takes, and the key
 /// to show once. It replaces the one before.
 pub fn new_vault_recovery_key(
@@ -204,6 +249,21 @@ pub fn new_vault_recovery_key(
         epoch: vault.epoch,
     };
     Ok((request, key))
+}
+
+/// A new vault that a new recovery key opens, for a first unlocker that never starts a vault
+/// itself, such as a phone: the vault as the server keeps it once the request is sent, its
+/// key, what `POST /vault/unlockers` takes, and the recovery key to show once.
+pub fn start_vault_with_recovery_key(
+    user: UserId,
+) -> Result<(Vault, VaultKey, AddUnlocker, RecoveryKey), ProtectedError> {
+    let vault = Vault {
+        epoch: FIRST_EPOCH,
+        unlockers: Vec::new(),
+    };
+    let vault_key = VaultKey::generate();
+    let (request, key) = new_vault_recovery_key(&vault, &vault_key, user)?;
+    Ok((vault, vault_key, request, key))
 }
 
 /// Protects `folder` with the open vault: a new folder secret wrapped by the vault key. Returns
@@ -272,7 +332,8 @@ pub enum RotationProof<'a> {
 /// key. Opens the vault with `proof` (one touch for a key), wraps the secret of every
 /// security-key folder of `folders` (all of them, as `GET /protected` lists them) anew, then
 /// asks every folder key that stays, on `auth`, for a new PRF salt: one touch each. The
-/// recovery key stays when it is the proof; otherwise a new one replaces it.
+/// recovery key stays when it is the proof; otherwise a new one replaces it. Phones' keys are
+/// removed: only each phone could wrap the new key for its own, so it is added again there.
 pub fn rotate_vault(
     auth: &mut impl Authenticator,
     vault: &Vault,
@@ -319,6 +380,11 @@ pub fn rotate_vault(
     };
 
     let mut remove = remove.to_vec();
+    for key in device_keys(vault) {
+        if !remove.contains(&key.id) {
+            remove.push(key.id);
+        }
+    }
     let mut unlockers = Vec::new();
     for key in folder_keys(vault)
         .iter()

@@ -14,10 +14,15 @@ use uuid::Uuid;
 use crate::{ApiError, Client, client::expect_success};
 
 impl Client {
-    /// The signed-in user's vault; `None` before they enabled a folder key or a recovery key.
+    /// The signed-in user's vault, with its phones' keys; `None` before they enabled a folder
+    /// key or a recovery key. A server without `device_unlockers` ignores the query.
     pub async fn vault(&self) -> Result<Option<Vault>, ApiError> {
         match self
-            .send_json(|| self.http().get(self.url(paths::VAULT)))
+            .send_json(|| {
+                self.http()
+                    .get(self.url(paths::VAULT))
+                    .query(&[("devices", "true")])
+            })
             .await
         {
             Err(ApiError::Api {

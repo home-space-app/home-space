@@ -12,9 +12,9 @@ mod types;
 mod unlockers;
 
 pub use types::{
-    FolderKey, KeyLock, NewPassword, NewProtection, NewUnlocker, PasswordLock, ProtectError,
-    ProtectRefusal, Rewrapped, StoredKdf, StoredProtection, StoredUnlocker, StoredVault,
-    UnlockerSource,
+    DeviceKey, FolderKey, KeyLock, NewPassword, NewProtection, NewUnlocker, PasswordLock,
+    ProtectError, ProtectRefusal, Rewrapped, StoredKdf, StoredProtection, StoredUnlocker,
+    StoredVault, UnlockerSource,
 };
 
 #[cfg(test)]
