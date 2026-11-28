@@ -295,7 +295,12 @@ async fn an_administrators_reset_of_second_factors_keeps_the_vault(pool: PgPool)
         )
         .await;
     assert_eq!(reset.status, StatusCode::NO_CONTENT, "{}", reset.json());
-    let vault = app.db.vault(alice).await.expect("vault").expect("kept");
+    let vault = app
+        .db
+        .vault(alice, true)
+        .await
+        .expect("vault")
+        .expect("kept");
     assert_eq!(vault.unlockers.len(), 1);
     assert_eq!(
         vault.unlockers[0].credential_id.as_deref(),
@@ -369,6 +374,103 @@ async fn rotation_needs_the_current_epoch_and_every_folder(pool: PgPool) {
     let listed = app.get("/api/v1/protected", &token).await.json();
     assert_eq!(listed[0]["epoch"], 2);
     assert_eq!(listed[0]["wrapped_secret"], wrapped(9));
+}
+
+/// This phone's key, called `credential_id` on it.
+fn device(credential_id: &[u8], epoch: i32) -> Value {
+    json!({
+        "kind": "device",
+        "name": "Pixel 9 Pro XL",
+        "credential_id": b64(credential_id),
+        "prf_salt": b64(&[5; 32]),
+        "wrapped_vault_key": wrapped(6),
+        "epoch": epoch,
+    })
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_phone_opens_the_vault_beside_a_key_and_is_shown_only_to_who_asks(pool: PgPool) {
+    let app = setup(pool).await;
+    let token = app.user_token("alice").await;
+    let capabilities = app.get("/api/v1/capabilities", &token).await.json();
+    assert!(
+        capabilities.to_string().contains("device_unlockers"),
+        "{capabilities}"
+    );
+
+    // Never the first: a phone alone would lose everything with the phone.
+    let first = add_unlocker(&app, &token, device(b"phone", 1)).await;
+    assert_eq!(first.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(pointer(&first), "/kind");
+
+    let key = enable(&app, &token, b"yubikey", 1).await.json()["id"].clone();
+    let mut with_rp = device(b"phone", 1);
+    with_rp["rp_id"] = json!(HOST_A);
+    let mut short_salt = device(b"phone", 1);
+    short_salt["prf_salt"] = json!(b64(&[5; 16]));
+    for (refused, at) in [(with_rp, "/rp_id"), (short_salt, "/prf_salt")] {
+        let response = add_unlocker(&app, &token, refused).await;
+        assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(pointer(&response), at, "{}", response.json());
+    }
+    let added = add_unlocker(&app, &token, device(b"phone", 1)).await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.json());
+    assert_eq!(added.json()["kind"], "device");
+    assert_eq!(added.json()["name"], "Pixel 9 Pro XL");
+    assert!(added.json().get("rp_id").is_none(), "{}", added.json());
+    let phone = added.json()["id"].clone();
+
+    // A client that does not ask never reads the kind.
+    let older = app.get("/api/v1/vault", &token).await.json();
+    assert_eq!(older["unlockers"].as_array().map(Vec::len), Some(1));
+    let newer = app.get("/api/v1/vault?devices=true", &token).await.json();
+    assert_eq!(newer["unlockers"][1]["kind"], "device");
+
+    // The security key cannot go while the phone needs the vault.
+    let removing = delete(
+        &app,
+        &format!("/api/v1/vault/unlockers/{}", key.as_str().unwrap()),
+        &token,
+    )
+    .await;
+    assert_eq!(problem(&removing), "last-unlocker");
+
+    // A rotation that leaves the phone out removes it.
+    let rotated = send(
+        &app,
+        Method::POST,
+        "/api/v1/vault/rotate",
+        &token,
+        json!({ "epoch": 1, "unlockers": [{ "id": key, "wrapped_vault_key": wrapped(8) }] }),
+    )
+    .await;
+    assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.json());
+    let after = app.get("/api/v1/vault?devices=true", &token).await.json();
+    assert_eq!(after["unlockers"].as_array().map(Vec::len), Some(1));
+    assert_ne!(after["unlockers"][0]["id"], phone);
+
+    // Listed, it stays; and it may go on its own.
+    let again = add_unlocker(&app, &token, device(b"phone", 2)).await.json()["id"].clone();
+    let kept = send(
+        &app,
+        Method::POST,
+        "/api/v1/vault/rotate",
+        &token,
+        json!({ "epoch": 2, "unlockers": [
+            { "id": key, "wrapped_vault_key": wrapped(8) },
+            { "id": again, "wrapped_vault_key": wrapped(7) },
+        ] }),
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.json());
+    assert_eq!(kept.json()["unlockers"].as_array().map(Vec::len), Some(2));
+    let removed = delete(
+        &app,
+        &format!("/api/v1/vault/unlockers/{}", again.as_str().unwrap()),
+        &token,
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.json());
 }
 
 #[sqlx::test(migrations = "../../migrations")]

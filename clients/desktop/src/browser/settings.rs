@@ -16,7 +16,7 @@ use uuid::Uuid;
 use api_client::{ApiError, Client, Confirmation};
 use client_core::{
     accounts::password_problem,
-    protected::{folder_keys, recovery_unlocker},
+    protected::{device_keys, folder_keys, recovery_unlocker},
 };
 use protocol::{
     AuthMethod, Me, RecoveryCodes, TotpEnrolment, Vault, WebAuthnKey, WebAuthnKind, features,
@@ -386,8 +386,8 @@ impl State {
                 let Some(Some(vault)) = self.vault.clone() else {
                     return Outcome::Task(Task::none());
                 };
-                return match protect::Dialog::remove_key(vault, id) {
-                    Some(dialog) => Outcome::KeyDialog(Box::new(dialog), Task::none()),
+                return match protect::Dialog::remove_key(client, vault, id) {
+                    Some((dialog, task)) => Outcome::KeyDialog(Box::new(dialog), task),
                     None => Outcome::Task(Task::none()),
                 };
             }
@@ -829,7 +829,16 @@ impl State {
                 column![intro, small("Loading…".to_owned())],
             );
         };
-        let keys = vault.as_ref().map(folder_keys).unwrap_or_default();
+        // Phones' keys too, which only their phone uses but any client may remove.
+        let keys: Vec<_> = vault
+            .as_ref()
+            .map(|vault| {
+                folder_keys(vault)
+                    .into_iter()
+                    .chain(device_keys(vault))
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut list = column![].spacing(SECTION_GAP);
         if keys.is_empty() {
             list = list.push(para("No encryption keys yet."));
@@ -844,7 +853,12 @@ impl State {
                         .find(|unlocker| unlocker.id == key.id)
                 })
                 .map(|unlocker| {
-                    format!("Encryption key · added {}", short_date(unlocker.created_at))
+                    let kind = if key.on_device {
+                        "Phone"
+                    } else {
+                        "Encryption key"
+                    };
+                    format!("{kind} · added {}", short_date(unlocker.created_at))
                 })
                 .unwrap_or_default();
             let remove = security_key::SUPPORTED.then(|| {

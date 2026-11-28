@@ -277,14 +277,19 @@ pub fn FolderKeysSection(auth: Auth, error: RwSignal<Option<String>>) -> impl In
     }
 }
 
-/// The vault's folder keys, oldest first; none before the vault exists.
+/// The vault's folder keys and phones' keys, oldest first; none before the vault exists.
 fn folder_keys(vault: Option<Vault>) -> Vec<VaultUnlocker> {
     vault
         .map(|vault| {
             vault
                 .unlockers
                 .into_iter()
-                .filter(|unlocker| unlocker.kind == UnlockerKind::SecurityKey)
+                .filter(|unlocker| {
+                    matches!(
+                        unlocker.kind,
+                        UnlockerKind::SecurityKey | UnlockerKind::Device
+                    )
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -315,11 +320,17 @@ fn FolderKeyRow(
         });
     };
     let elsewhere = key.rp_id.as_deref().and_then(other_site);
+    // A phone's key, added in the Android app, which only that phone uses.
+    let kind = if key.kind == UnlockerKind::Device {
+        "Phone"
+    } else {
+        "Encryption key"
+    };
     view! {
         <li class="key-list__item">
             <span class="key-list__name">{key.name.unwrap_or_default()}</span>
             <span class="key-list__details">
-                {format!("Encryption key · added {}", locale::short_date(key.created_at))}
+                {format!("{kind} · added {}", locale::short_date(key.created_at))}
             </span>
             {elsewhere.map(|site| view! { <span class="card__text--warning">{site}</span> })}
             <span class="card__actions">

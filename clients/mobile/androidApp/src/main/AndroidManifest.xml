@@ -23,6 +23,8 @@
     <!-- Encryption keys: a security key held to the back of the phone, or plugged in. Neither is
          needed to install the app. -->
     <uses-permission android:name="android.permission.NFC" />
+    <!-- This phone as an encryption key: its key works only after a fingerprint or face check. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-feature
         android:name="android.hardware.nfc"
         android:required="false" />

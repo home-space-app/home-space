@@ -19,6 +19,9 @@ pub const PRF_SALT_LEN: usize = 32;
 pub const MAX_CREDENTIAL_ID_LEN: usize = 1023;
 
 /// What opens the vault.
+///
+/// `Device` is listed only to clients that ask for it (`GET /vault?devices=true`, feature
+/// `device_unlockers`), so a client that does not know the kind never reads one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(
@@ -32,6 +35,11 @@ pub enum UnlockerKind {
     SecurityKey,
     /// The printed recovery key; at most one.
     Recovery,
+    /// A key in a phone's secure hardware that answers only after the phone checked the
+    /// user's fingerprint or face (feature `device_unlockers`). It has a name, a
+    /// credential id (the key's name on the phone) and a PRF salt, no RP id. Only that phone
+    /// can use it, so a rotation removes it unless the rotation lists it.
+    Device,
 }
 
 impl UnlockerKind {
@@ -39,6 +47,7 @@ impl UnlockerKind {
         match self {
             Self::SecurityKey => "security_key",
             Self::Recovery => "recovery",
+            Self::Device => "device",
         }
     }
 }
@@ -48,17 +57,17 @@ impl UnlockerKind {
 pub struct VaultUnlocker {
     pub id: Uuid,
     pub kind: UnlockerKind,
-    /// Security keys only: what the user calls the key.
+    /// Security keys and devices: what the user calls the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Security keys only: the credential id, which a client asks the key for, with `rp_id`
-    /// and `prf_salt`.
+    /// Security keys and devices: the credential id, which a client asks the key for, with
+    /// `rp_id` and `prf_salt`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_id: Option<Base64Url>,
     /// Security keys only: the RP id the credential was made for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rp_id: Option<String>,
-    /// Security keys only: the PRF input.
+    /// Security keys and devices: the PRF input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prf_salt: Option<Base64Url>,
     pub wrapped_vault_key: Base64Url,
@@ -75,11 +84,20 @@ pub struct Vault {
     pub unlockers: Vec<VaultUnlocker>,
 }
 
-/// `POST /vault/unlockers`: enables a folder key or sets the recovery key. The first creates
-/// the vault, at epoch 1; a recovery key replaces the one before.
+/// `GET /vault` query.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct VaultQuery {
+    /// Lists [`UnlockerKind::Device`] unlockers too (feature `device_unlockers`).
+    #[serde(default)]
+    pub devices: bool,
+}
+
+/// `POST /vault/unlockers`: enables a folder key or a device, or sets the recovery key. The
+/// first creates the vault, at epoch 1; a recovery key replaces the one before. A device is
+/// never the first: it opens a vault that a security key or the recovery key opens too.
 ///
-/// A folder key needs `name`, `credential_id`, `rp_id` and `prf_salt`; a recovery key none
-/// of them. The server cannot check the credential: the client made it and ran the PRF
+/// A folder key needs `name`, `credential_id`, `rp_id` and `prf_salt`; a device the same
+/// without `rp_id`; a recovery key none of them. The server cannot check the credential: the client made it and ran the PRF
 /// assertion with challenges of its own.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AddUnlocker {
@@ -120,7 +138,8 @@ pub struct RewrappedFolder {
 }
 
 /// `POST /vault/rotate`: replaces the vault key. Every unlocker that stays and every folder
-/// locked with a security key must be listed, all wrapped with the new key.
+/// locked with a security key must be listed, all wrapped with the new key. A device left
+/// out is removed, since only that phone could wrap the new key for it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RotateVault {
     /// The epoch being replaced, which must still be the vault's.

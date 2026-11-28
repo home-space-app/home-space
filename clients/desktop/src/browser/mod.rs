@@ -176,6 +176,9 @@ pub enum Message {
     /// Locks the folders past their time without activity.
     LockIdle,
     Protect(protect::Message),
+    /// What the server answered removing the last encryption key, once the folders it opened
+    /// are no longer protected.
+    LastKeyRemoved(Result<(), ApiError>),
     /// Opens what a `home-space://` link names, such as a folder handed over by the browser.
     OpenLink(AppLink),
 }
@@ -270,6 +273,14 @@ pub struct State {
     /// Whether the server's list of protected folders came, so a listing says for sure whether
     /// it is protected.
     protected_listed: bool,
+    /// Folders unprotected one after another before their last encryption key goes.
+    unprotecting_all: Option<UnprotectingAll>,
+}
+
+/// Folders left to unprotect before their last encryption keys go.
+struct UnprotectingAll {
+    queue: std::collections::VecDeque<NodeId>,
+    remove: Vec<Uuid>,
 }
 
 impl State {
@@ -303,6 +314,7 @@ impl State {
             binned: None,
             unlock_when_listed: None,
             protected_listed: false,
+            unprotecting_all: None,
         };
         // The window may have been resized before the browser opened.
         let size = window::latest()
@@ -839,6 +851,15 @@ impl State {
             }
             Message::Converting(id, progress) => self.conversion_update(id, progress),
             Message::Protect(message) => self.protect_update(message),
+            Message::LastKeyRemoved(result) => {
+                if let Err(err) = result {
+                    self.folder.error = Some(format!(
+                        "Your folders are no longer protected, but the encryption key could not be \
+                         removed: {err} Remove it again in Settings."
+                    ));
+                }
+                self.load_protected()
+            }
             Message::OpenLink(AppLink::Folder { server, folder }) => {
                 if !same_server(server.as_str(), self.client.base_url()) {
                     self.folder.error = Some(format!(
@@ -1124,6 +1145,12 @@ impl State {
                 } else {
                     Task::none()
                 };
+                // Unprotecting every folder before their last key goes: the next one.
+                let next = if protected {
+                    Task::none()
+                } else {
+                    self.next_unprotecting()
+                };
                 if !finished.binned.is_empty() {
                     let name = self
                         .folder
@@ -1135,12 +1162,15 @@ impl State {
                 }
                 Task::batch([
                     locked,
+                    next,
                     self.folder.load(&self.client),
                     self.load_protected(),
                 ])
             }
             convert::Progress::Done(Err(stopped)) => {
                 conversion.stop(&stopped);
+                // The keys stay: removing them again goes on where this stopped.
+                self.unprotecting_all = None;
                 if let Stopped::Api(ApiError::ReauthenticationRequired { message, methods }) =
                     stopped
                     && self.protect.is_none()
@@ -1156,6 +1186,32 @@ impl State {
                 Task::none()
             }
         }
+    }
+
+    /// Unprotects the next of the folders whose last encryption key goes after them; once none
+    /// is left, removes the keys.
+    fn next_unprotecting(&mut self) -> Task<Message> {
+        let Some(all) = self.unprotecting_all.as_mut() else {
+            return Task::none();
+        };
+        if let Some(id) = all.queue.pop_front() {
+            return self.start_conversion(id, convert::Direction::Unprotect);
+        }
+        let remove = self
+            .unprotecting_all
+            .take()
+            .map(|all| all.remove)
+            .unwrap_or_default();
+        let client = self.client.clone();
+        Task::perform(
+            async move {
+                for id in remove {
+                    client.remove_unlocker(id).await?;
+                }
+                Ok(())
+            },
+            Message::LastKeyRemoved,
+        )
     }
 
     /// Offers to delete for good the plain files of a newly protected folder that are in the
@@ -1225,6 +1281,23 @@ impl State {
                 self.protected.remember(folder);
                 let convert = self.start_conversion(id, convert::Direction::Unprotect);
                 Task::batch([convert, self.folder.load(&self.client)])
+            }
+            protect::Outcome::UnprotectAll { folders, remove } => {
+                self.protect = None;
+                let mut queue = std::collections::VecDeque::new();
+                for (folder, keys) in folders {
+                    let id = folder.node_id;
+                    self.protected.remember(folder.clone());
+                    if let Err(err) = self.protected.unlock(&folder, keys) {
+                        self.folder.error = Some(err.to_string());
+                        return Task::none();
+                    }
+                    queue.push_back(id);
+                }
+                self.unprotecting_all = Some(UnprotectingAll { queue, remove });
+                // The card over the folder page shows how it goes.
+                let home = self.open_folder(None);
+                Task::batch([home, self.next_unprotecting()])
             }
             protect::Outcome::Removed(id) => {
                 self.protect = None;

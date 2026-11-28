@@ -208,7 +208,12 @@ Nothing is forced (decided 2026-11-26):
 - **Removing a folder key** deletes its wrapped vault key. Removing a sign-in key, or an
   administrator's reset of the second factors, never does: folder keys are not sign-in keys. When it is the **last unlocker** of a vault that still has folders, the
   server refuses (`409 last-unlocker`) and the page names the folders; the user adds another key
-  or a recovery key first, or unprotects or deletes the folders. Otherwise the desktop offers to
+  or a recovery key first, or unprotects or deletes the folders. Android and the desktop warn
+  before that (2026-11-28): with a recovery key, "Remove your last encryption key?" says only the
+  recovery key opens them then ("I have it, remove the key"); without one, the only way on is
+  **Remove folder protection**, which opens every folder with the key once, decrypts them one
+  after another (stopped, removing the key again goes on), then removes the key, and the phones
+  first, since a phone needs a security key or a recovery key beside it. Otherwise the desktop offers to
   **rotate** the vault key (`POST /vault/rotate`: re-wrap every folder secret with a new vault
   key, a few KB of work, not re-encrypting files), so someone who copied the old wrapped vault key
   and has the removed key and its PIN cannot unlock any more. The server cannot rotate on its own,
@@ -719,9 +724,28 @@ dialog says so.
   - Stop now really stops a conversion, before its next file or chunk.
   - **Not yet:** moving inside a protected folder, selecting several rows inside one, sharing or
     opening a decrypted file in another app.
-- **Android, step 3: this phone as an encryption key** (decided 2026-11-28). A key in the phone's
+- **Android, step 3: this phone as an encryption key** (decided and built 2026-11-28, not yet tried on
+  the phone). A key in the phone's
   secure hardware (StrongBox on a Pixel, the Keystore's TEE elsewhere) that works only right after
   a fingerprint or face check, so daily unlocking needs no YubiKey or PIN.
+  - **Built:** server feature `device_unlockers` (migration 0036), `client-core`
+    `device_keys`/`enable_device_key`, `mobile-core` `prepare_phone_key` and the phone calls on
+    `SecurityKeys` (`phone_secret`, `make_phone_key`, `KeyFailure::PhoneKeyGone`), Android
+    `PhoneKey.kt` (platform `BiometricPrompt` with a `CryptoObject(Mac)`, Android 11 and later).
+    Account → Encryption keys lists phones (this phone, another phone, or "no longer works") and
+    offers **Add this phone**; unlocking, protecting and adding a key ask the fingerprint first
+    and turn to a security key from the prompt's "Use a security key". The desktop and the web
+    list phones as "Phone" and remove them.
+  - **Phone as the first key:** with no security key and no recovery key yet, **Add this phone**
+    makes a recovery key first (`prepare_first_recovery_key`, a new vault at epoch 1), shows it
+    to save, and only then asks the fingerprint (`prepare_phone_key_after`); `send_unlocker`
+    sends the recovery key, then the phone. So the phone is the only everyday key, and losing it
+    loses nothing. A retry after only the recovery key reached the server goes on with it; a
+    vault set up meanwhile from another device is refused, since the saved key would not open it.
+  - **Older clients:** `GET /vault` lists phones only with `?devices=true`, so an older client
+    never reads the kind it cannot parse; a rotation removes every phone it does not list, so an
+    older desktop's rotation still goes through. The last security key and recovery key cannot be
+    removed while phones remain, and a phone is never the vault's first unlocker.
   - **How:** an HMAC-SHA256 Keystore key, never exportable, with
     `setUserAuthenticationParameters(0, BIOMETRIC_STRONG)` (one check per use) and
     `setInvalidatedByBiometricEnrollment(true)`. `BiometricPrompt` with a `CryptoObject(Mac)`

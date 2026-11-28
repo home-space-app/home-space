@@ -24,7 +24,8 @@ use crate::{CoreClient, CoreError, off_ui_thread, parse_id};
 /// Where the decrypted copies are, beside the users' files.
 const OPENED_DIR: &str = ".protected-opened";
 const NOT_INSIDE: &str = "This folder is not inside a protected folder.";
-const FROZEN: &str = "This folder is being unprotected: nothing can change in it until that is done.";
+const FROZEN: &str =
+    "This folder is being unprotected: nothing can change in it until that is done.";
 const NO_COPIES: &str = "This app keeps no files, so it cannot open this one here.";
 /// The suffix of a copy being made; a copy without it is whole.
 const PART: &str = ".part";
@@ -394,16 +395,17 @@ mod tests {
 
         assert_eq!(locked.to_string(), LOCKED);
         assert_eq!(count, 1);
-        let created: serde_json::Value = sent(&server, wiremock::http::Method::POST).await
-            [0]
-        .body_json()
-        .unwrap();
+        let created: serde_json::Value = sent(&server, wiremock::http::Method::POST).await[0]
+            .body_json()
+            .unwrap();
         assert_eq!(created["mime"], ENCRYPTED_MIME);
         let mut probe: protocol::Node = serde_json::from_value(node("x", "file", 0)).unwrap();
         probe.parent_id = Some(root());
         probe.name = created["name"].as_str().unwrap().to_owned();
         assert_eq!(open_name(&new.keys, &probe).as_deref(), Some("scan.pdf"));
-        let body = sent(&server, wiremock::http::Method::PATCH).await[0].body.clone();
+        let body = sent(&server, wiremock::http::Method::PATCH).await[0]
+            .body
+            .clone();
         assert_ne!(body, SCAN);
         let mut plain = Vec::new();
         std::io::Read::read_to_end(

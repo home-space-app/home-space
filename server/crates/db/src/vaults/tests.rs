@@ -116,7 +116,7 @@ async fn the_first_unlocker_makes_the_vault_and_the_rest_need_its_epoch(pool: Pg
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
     let yubikey: &[u8] = b"one";
-    assert!(db.vault(alice).await.expect("vault").is_none());
+    assert!(db.vault(alice, true).await.expect("vault").is_none());
     assert!(matches!(
         db.add_vault_unlocker(alice, security_key(yubikey, 2)).await,
         Err(DbError::Stale)
@@ -136,7 +136,7 @@ async fn the_first_unlocker_makes_the_vault_and_the_rest_need_its_epoch(pool: Pg
     db.add_vault_unlocker(alice, replacing)
         .await
         .expect("again");
-    let vault = db.vault(alice).await.expect("vault").expect("some");
+    let vault = db.vault(alice, true).await.expect("vault").expect("some");
     assert_eq!(vault.epoch, 1);
     assert_eq!(vault.unlockers.len(), 2);
     assert_eq!(vault.unlockers[0].name.as_deref(), Some("YubiKey"));
@@ -170,7 +170,7 @@ async fn folder_keys_are_apart_from_sign_in_credentials(pool: PgPool) {
     db.reset_second_factors(TenantId::DEFAULT, alice)
         .await
         .expect("reset");
-    let vault = db.vault(alice).await.expect("vault").expect("some");
+    let vault = db.vault(alice, true).await.expect("vault").expect("some");
     assert_eq!(vault.unlockers.len(), 1);
 }
 
@@ -194,7 +194,7 @@ async fn the_last_unlocker_of_locked_folders_stays(pool: PgPool) {
     db.remove_vault_unlocker(alice, first.id)
         .await
         .expect("removed");
-    let vault = db.vault(alice).await.expect("vault").expect("some");
+    let vault = db.vault(alice, true).await.expect("vault").expect("some");
     assert_eq!(vault.unlockers.len(), 1);
     assert_eq!(vault.unlockers[0].id, second.id);
 }
@@ -208,7 +208,7 @@ async fn a_vault_without_folders_goes_with_its_last_unlocker(pool: PgPool) {
     db.remove_vault_unlocker(alice, only.id)
         .await
         .expect("removed");
-    assert!(db.vault(alice).await.expect("vault").is_none());
+    assert!(db.vault(alice, true).await.expect("vault").is_none());
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -275,7 +275,7 @@ async fn rotation_rewraps_everything_or_nothing(pool: PgPool) {
             .await,
         Err(DbError::Stale)
     ));
-    let vault = db.vault(alice).await.expect("vault").expect("some");
+    let vault = db.vault(alice, true).await.expect("vault").expect("some");
     assert_eq!(vault.epoch, 2);
     assert_eq!(vault.unlockers.len(), 1);
     assert_eq!(vault.unlockers[0].wrapped_vault_key, vec![9; 73]);

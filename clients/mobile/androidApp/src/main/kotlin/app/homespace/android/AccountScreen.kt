@@ -83,6 +83,7 @@ import uniffi.homespace_core.EncryptionKey
 import uniffi.homespace_core.EncryptionKeys
 import uniffi.homespace_core.KeyFailure
 import uniffi.homespace_core.PreparedUnlocker
+import uniffi.homespace_core.ProtectedInfo
 import uniffi.homespace_core.QrMatrix
 import uniffi.homespace_core.SignInKey
 import uniffi.homespace_core.VaultOpener
@@ -103,6 +104,9 @@ private const val CODES_NOTE =
 private const val RECOVERY_KEY_NOTE =
     "Write it down or save it somewhere safe, away from your security keys. It opens your " +
         "protected folders if you lose them, and is shown only now."
+private const val FIRST_RECOVERY_KEY_NOTE =
+    "Write it down or save it somewhere safe, away from this phone. It opens your protected " +
+        "folders if you lose the phone or its fingerprint or face unlock changes, and is shown only now."
 private const val NO_PASSKEY_HERE =
     "This account confirms it is you with a passkey or the identity provider, which this app " +
         "cannot use yet. Do this in the web app instead."
@@ -120,7 +124,9 @@ private sealed interface AccountDialog {
     data class RemoveKey(val key: SignInKey) : AccountDialog
     data class AddEncryptionKey(val keys: EncryptionKeys) : AccountDialog
     data class NewRecoveryKey(val keys: EncryptionKeys) : AccountDialog
-    data class RemoveEncryptionKey(val key: EncryptionKey) : AccountDialog
+    data class RemoveEncryptionKey(val key: EncryptionKey, val keys: EncryptionKeys, val folders: List<ProtectedInfo>) : AccountDialog
+    data class UnprotectAll(val key: EncryptionKey, val keys: EncryptionKeys) : AccountDialog
+    data class AddPhone(val keys: EncryptionKeys) : AccountDialog
 }
 
 /**
@@ -276,12 +282,32 @@ internal fun AccountScreen(session: Session.SignedIn, model: SessionViewModel, o
                 val keys = encryption
                 if (keys != null) {
                     items(keys.keys, key = { it.id }) { key ->
+                        val here = remember(key) { PhoneKeys.state(key) }
                         ListItem(
-                            leadingContent = { LeadingIcon(R.drawable.ic_key) },
+                            leadingContent = { LeadingIcon(if (key.onPhone) R.drawable.ic_smartphone else R.drawable.ic_key) },
                             headlineContent = { Text(key.name) },
-                            supportingContent = { Text("Encryption key · added ${day(key.addedAt)}") },
+                            supportingContent = {
+                                when {
+                                    !key.onPhone -> Text("Encryption key · added ${day(key.addedAt)}")
+                                    here == PhoneKeyState.WORKS ->
+                                        Text("This phone · fingerprint or face · added ${day(key.addedAt)}")
+                                    here == PhoneKeyState.GONE -> Text(
+                                        "No longer works on this phone: a fingerprint or face changed. " +
+                                            "Remove it and add this phone again.",
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                    else -> Text("Phone · added ${day(key.addedAt)}")
+                                }
+                            },
                             trailingContent = {
-                                IconButton(onClick = { dialog = AccountDialog.RemoveEncryptionKey(key) }) {
+                                IconButton(onClick = {
+                                    // Which protected folders it opens decides the warning; the server still refuses
+                                    // the last key of folders if the list cannot be had.
+                                    scope.launch {
+                                        val folders = try { keyFolders(client) } catch (_: CoreException) { emptyList() }
+                                        dialog = AccountDialog.RemoveEncryptionKey(key, keys, folders)
+                                    }
+                                }) {
                                     Icon(painterResource(R.drawable.ic_delete), contentDescription = "Remove ${key.name}")
                                 }
                             },
@@ -322,6 +348,28 @@ internal fun AccountScreen(session: Session.SignedIn, model: SessionViewModel, o
                             headlineContent = { Text("Add an encryption key") },
                             modifier = Modifier.clickable { dialog = AccountDialog.AddEncryptionKey(keys) },
                         )
+                    }
+                    if (keys.phones) {
+                        item {
+                            val readiness = remember(context) { PhoneKeys.readiness(context) }
+                            val added = remember(keys) { keys.keys.thisPhone() != null }
+                            if (readiness == PhoneKeyReadiness.UNAVAILABLE || added) return@item
+                            val ready = readiness == PhoneKeyReadiness.READY
+                            ListItem(
+                                leadingContent = { LeadingIcon(R.drawable.ic_smartphone) },
+                                headlineContent = { Text("Add this phone as encryption key") },
+                                supportingContent = {
+                                    Text(
+                                        when {
+                                            readiness == PhoneKeyReadiness.NOT_ENROLLED ->
+                                                "Set up a fingerprint or face unlock in the phone's settings first."
+                                            else -> "Use phone biometrics to protect your data."
+                                        },
+                                    )
+                                },
+                                modifier = Modifier.clickable(enabled = ready) { dialog = AccountDialog.AddPhone(keys) },
+                            )
+                        }
                     }
                 }
             }
@@ -413,19 +461,52 @@ internal fun AccountScreen(session: Session.SignedIn, model: SessionViewModel, o
             },
             onDismiss = close,
         )
-        is AccountDialog.RemoveEncryptionKey -> ConfirmRemoval(
-            title = "Remove “${open.key.name}”?",
-            text = "Your protected folders no longer open with it. Your other encryption keys and " +
-                "the recovery key still open them.",
+        is AccountDialog.RemoveEncryptionKey -> when (val last = lastKey(open.key, open.keys, open.folders)) {
+            LastKey.NOTHING_LEFT -> LastKeyDialog(
+                phones = open.keys.keys.any { it.onPhone && it.id != open.key.id },
+                onUnprotect = { dialog = AccountDialog.UnprotectAll(open.key, open.keys) },
+                onDismiss = close,
+            )
+            else -> ConfirmRemoval(
+            title = if (last == LastKey.RECOVERY_LEFT) LAST_KEY_TITLE else "Remove “${open.key.name}”?",
+            confirm = if (last == LastKey.RECOVERY_LEFT) "I have it, remove the key" else "Remove",
+            text = if (last == LastKey.RECOVERY_LEFT) {
+                LAST_KEY_RECOVERY_LEFT
+            } else if (open.key.onPhone) {
+                "Your protected folders no longer open with this phone's fingerprint or face check. " +
+                    "Your encryption keys and the recovery key still open them."
+            } else {
+                "Your protected folders no longer open with it. Your other encryption keys and " +
+                    "the recovery key still open them."
+            },
             onRemove = { onFailed ->
                 guard(onFailed) {
                     client.removeEncryptionKey(open.key.id)
+                    // This phone's own key goes with it; another phone's is not here.
+                    if (open.key.onPhone) PhoneKeys.delete(open.key.credentialId)
                     dialog = null
                     reload()
                     tell("“${open.key.name}” was removed.")
                 }
             },
             onDismiss = close,
+        )
+        }
+        is AccountDialog.UnprotectAll -> UnprotectAllDialog(
+            client = client,
+            key = open.key,
+            keys = open.keys,
+            onDone = {
+                dialog = null
+                reload()
+                tell("Your folders are no longer protected, and “${open.key.name}” was removed.")
+            },
+            onStopped = { message ->
+                dialog = null
+                reload()
+                tell(message ?: "Stopped before “${open.key.name}” was removed. Remove it again to go on where it stopped.")
+            },
+            onSessionEnded = model::onSessionEnded,
         )
         is AccountDialog.AddEncryptionKey -> EncryptionKeyDialog(
             client = client,
@@ -443,6 +524,23 @@ internal fun AccountScreen(session: Session.SignedIn, model: SessionViewModel, o
                 tell("“$name” was added to your encryption keys.")
             },
             onDismiss = close,
+        )
+        is AccountDialog.AddPhone -> AddPhoneDialog(
+            client = client,
+            keys = open.keys,
+            send = { prepared, onSent, onFailed ->
+                guard(onFailed) {
+                    client.sendUnlocker(prepared)
+                    onSent()
+                }
+            },
+            onDone = {
+                dialog = null
+                reload()
+                tell("This phone was added to your encryption keys.")
+            },
+            onDismiss = close,
+            tell = tell,
         )
         is AccountDialog.NewRecoveryKey -> EncryptionKeyDialog(
             client = client,
@@ -713,6 +811,7 @@ private fun SecretText(text: String) {
 private fun ConfirmRemoval(
     title: String,
     text: String,
+    confirm: String = "Remove",
     onRemove: (onFailed: (String) -> Unit) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -739,7 +838,7 @@ private fun ConfirmRemoval(
                         busy = false
                     }
                 },
-            ) { Text("Remove") }
+            ) { Text(confirm) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
@@ -927,15 +1026,16 @@ private fun EncryptionKeyDialog(
         stage = KeyStage.Working
         scope.launch {
             try {
-                val opener = when {
-                    byRecovery -> VaultOpener.RecoveryKey(recovery)
-                    keys.keys.isEmpty() -> null
-                    else -> VaultOpener.Key(withContext(Dispatchers.IO) { ring.which() }.id)
-                }
-                val prepared = if (adding) {
+                suspend fun prepare(opener: VaultOpener?): PreparedUnlocker = if (adding || opener == null) {
                     client.prepareEncryptionKey(name, opener, ring)
                 } else {
-                    client.prepareRecoveryKey(opener ?: return@launch, ring)
+                    client.prepareRecoveryKey(opener, ring)
+                }
+                val prepared = when {
+                    byRecovery -> prepare(VaultOpener.RecoveryKey(recovery))
+                    keys.keys.isEmpty() -> if (adding) prepare(null) else return@launch
+                    // This phone's fingerprint or face opens the keys when it is one of them.
+                    else -> withOpener(ring, keys.keys) { prepare(it) }
                 }
                 prompt.tell("Saving…")
                 send(prepared, {
@@ -986,7 +1086,7 @@ private fun EncryptionKeyDialog(
                     if (now == KeyStage.Working) {
                         KeySteps(prompt, pin, onPin = { pin = it })
                     } else {
-                        Text(explain(adding, keys, nfc = finder?.nfc == true))
+                        Text(explain(adding, keys, nfc = finder?.nfc == true, phone = remember(keys) { keys.keys.thisPhone() != null }))
                         if (adding) {
                             OutlinedTextField(
                                 value = name,
@@ -1043,11 +1143,15 @@ private fun EncryptionKeyDialog(
     }
 }
 
-private fun explain(adding: Boolean, keys: EncryptionKeys, nfc: Boolean): String = when {
+private fun explain(adding: Boolean, keys: EncryptionKeys, nfc: Boolean, phone: Boolean): String = when {
     !adding ->
         "A recovery key opens your protected folders if you lose your security keys. " +
             (if (keys.recoveryKeyAddedAt != null) "The new one replaces the one you have. " else "") +
-            "One of your encryption keys opens your folders first."
+            (if (phone) "Your fingerprint or face opens your folders first." else "One of your encryption keys opens your folders first.")
+    phone ->
+        "Your fingerprint or face opens your encryption keys first; then " +
+            (if (nfc) "plug in the key to add or hold it to the back of the phone. " else "plug in the key to add. ") +
+            "It needs a PIN."
     keys.keys.isEmpty() && keys.recoveryKeyAddedAt == null ->
         (if (nfc) "Plug in the key to add or hold it to the back of the phone. " else "Plug in the key to add. ") +
             "It needs a PIN; you touch it " +
@@ -1086,4 +1190,208 @@ internal tailrec fun Context.activity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.activity()
     else -> null
+}
+
+/**
+ * Adds this phone as an encryption key: one of the user's security keys, or the recovery key,
+ * opens their keys first; then the phone makes a key in its secure hardware and one fingerprint
+ * or face check wraps the keys for it. As the user's first key, a new recovery key comes first,
+ * shown to save, so that losing the phone loses nothing.
+ */
+@Composable
+private fun AddPhoneDialog(
+    client: CoreClient,
+    keys: EncryptionKeys,
+    send: (prepared: PreparedUnlocker, onSent: () -> Unit, onFailed: (String) -> Unit) -> Unit,
+    onDone: () -> Unit,
+    onDismiss: () -> Unit,
+    tell: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.activity() }
+    val finder = remember(activity) { activity?.let(::KeyFinder) }
+    val prompt = remember { KeyPrompt() }
+    DisposableEffect(finder) {
+        finder?.start()
+        onDispose {
+            prompt.cancel()
+            finder?.stop()
+        }
+    }
+    val scope = rememberCoroutineScope()
+    val securityKeys = keys.keys.onSecurityKeys()
+    // Nothing else opens the keys yet: a new recovery key comes first.
+    val first = securityKeys.isEmpty() && keys.recoveryKeyAddedAt == null
+    // The first recovery key, once made; it is sent with the phone.
+    var started by remember { mutableStateOf<PreparedUnlocker?>(null) }
+    var showing by remember { mutableStateOf<String?>(null) }
+    var working by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf(PhoneKeys.phoneName(context)) }
+    var byRecovery by remember { mutableStateOf(securityKeys.isEmpty() && !first) }
+    var recovery by remember { mutableStateOf("") }
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val chip = remember(context) { PhoneKeys.hasSecurityChip(context) }
+
+    val start = start@{
+        val ring = finder?.let {
+            KeyRing(it, prompt, keys.keys, reason = "Add this phone as an encryption key", otherWay = "Cancel")
+        } ?: return@start
+        error = null
+        working = true
+        scope.launch {
+            // The phone's key is deleted again unless the server took it.
+            val failed = { message: String? ->
+                ring.madePhoneKey?.let(PhoneKeys::delete)
+                error = message
+                working = false
+            }
+            try {
+                val recoveryKey = started
+                val prepared = if (first && recoveryKey != null) {
+                    client.preparePhoneKeyAfter(name, recoveryKey, ring)
+                } else {
+                    val opener = if (byRecovery) {
+                        VaultOpener.RecoveryKey(recovery)
+                    } else {
+                        VaultOpener.Key(withContext(Dispatchers.IO) { ring.which() }.id)
+                    }
+                    client.preparePhoneKey(name, opener, ring)
+                }
+                prompt.tell("Saving…")
+                send(prepared, onDone) { failed(it) }
+            } catch (_: KeyFailure.Cancelled) {
+                failed(null)
+            } catch (_: CoreException.Cancelled) {
+                failed(null)
+            } catch (e: KeyFailure.Failed) {
+                failed(e.detail)
+            } catch (e: CoreException) {
+                failed(e.sentence())
+            } finally {
+                prompt.reset()
+                pin = ""
+            }
+        }
+        Unit
+    }
+    // The first recovery key is made, then shown to save; the fingerprint comes after.
+    val makeRecoveryKey = {
+        error = null
+        scope.launch {
+            try {
+                val made = client.prepareFirstRecoveryKey()
+                started = made
+                showing = made.recoveryKey()
+            } catch (e: CoreException) {
+                error = e.sentence()
+            }
+        }
+        Unit
+    }
+
+    showing?.let { shown ->
+        SecretDialog(
+            title = "Save your recovery key",
+            note = FIRST_RECOVERY_KEY_NOTE,
+            secret = shown,
+            fileName = RECOVERY_KEY_FILE,
+            fileText = "Home Space recovery key\n\n$shown\n",
+            done = "I saved it",
+            tell = tell,
+            onDone = {
+                showing = null
+                start()
+            },
+        )
+        return
+    }
+
+    AlertDialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnClickOutside = false),
+        title = { Text("Add this phone as encryption key") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
+                if (working) {
+                    KeySteps(prompt, pin, onPin = { pin = it })
+                } else {
+                    Text(
+                        "This phone keeps an encryption key in its " +
+                            (if (chip) "security chip" else "secure hardware") +
+                            " that works only right after your fingerprint or face. Protecting and unlocking " +
+                            "folders here then needs no security key. Your security keys and recovery key still " +
+                            "open everything; adding or removing a fingerprint or face turns this phone's " +
+                            "key off for good.",
+                    )
+                    Text(
+                        if (first && started == null) {
+                            "It is your first encryption key, so a recovery key comes first: it opens your " +
+                                "protected folders if this phone is lost, stolen or reset. Save it somewhere " +
+                                "safe; then confirm with your fingerprint or face."
+                        } else if (first) {
+                            "Confirm with your fingerprint or face to add this phone beside the recovery " +
+                                "key you saved."
+                        } else if (byRecovery) {
+                            "First the recovery key opens your encryption keys; then confirm with your " +
+                                "fingerprint or face."
+                        } else if (finder?.nfc == true) {
+                            "First plug in one of your security keys or hold it to the back of the phone, " +
+                                "enter its PIN and touch it; then confirm with your fingerprint or face."
+                        } else {
+                            "First plug in one of your security keys, enter its PIN and touch it; then " +
+                                "confirm with your fingerprint or face."
+                        },
+                    )
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Name of this phone") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (byRecovery && !first) {
+                        OutlinedTextField(
+                            value = recovery,
+                            onValueChange = { recovery = it },
+                            label = { Text("Recovery key") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (securityKeys.isNotEmpty() && keys.recoveryKeyAddedAt != null) {
+                        TextButton(onClick = { byRecovery = !byRecovery }) {
+                            Text(if (byRecovery) "Use a security key instead" else "Use the recovery key instead")
+                        }
+                    }
+                    if (finder == null) Text("This needs the app in front.", color = MaterialTheme.colorScheme.error)
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            if (working) {
+                if (prompt.pinOf != null) TextButton(
+                    enabled = pin.isNotEmpty(),
+                    onClick = {
+                        prompt.submitPin(pin)
+                        pin = ""
+                    },
+                ) { Text("Continue") }
+            } else {
+                val needsRecoveryKey = first && started == null
+                TextButton(
+                    enabled = finder != null && name.isNotBlank() && (!byRecovery || recovery.isNotBlank()),
+                    onClick = if (needsRecoveryKey) makeRecoveryKey else start,
+                ) { Text(if (needsRecoveryKey) "Create recovery key" else "Add") }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { if (working) prompt.cancel() else onDismiss() }) { Text("Cancel") }
+        },
+    )
 }

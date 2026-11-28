@@ -78,9 +78,9 @@ pub use trash::{LOST_AND_FOUND, SpecialFolders, TrashedNode};
 pub use tx::Tx;
 pub use uploads::{NewUpload, Upload};
 pub use vaults::{
-    FolderKey, KeyLock, NewPassword, NewProtection, NewUnlocker, PasswordLock, ProtectError,
-    ProtectRefusal, Rewrapped, StoredKdf, StoredProtection, StoredUnlocker, StoredVault,
-    UnlockerSource,
+    DeviceKey, FolderKey, KeyLock, NewPassword, NewProtection, NewUnlocker, PasswordLock,
+    ProtectError, ProtectRefusal, Rewrapped, StoredKdf, StoredProtection, StoredUnlocker,
+    StoredVault, UnlockerSource,
 };
 pub use webauthn::{
     Ceremony, CeremonyKind, MAX_WEBAUTHN_CREDENTIALS, NewCeremony, NewCredential, StoredCredential,

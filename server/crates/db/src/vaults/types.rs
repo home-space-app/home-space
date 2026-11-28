@@ -35,10 +35,21 @@ pub struct FolderKey<'a> {
     pub prf_salt: &'a [u8],
 }
 
+/// A phone's key to add: one in its secure hardware, behind its fingerprint or face check.
+#[derive(Clone, Copy, Debug)]
+pub struct DeviceKey<'a> {
+    pub name: &'a str,
+    /// The key's name on the phone.
+    pub credential_id: &'a [u8],
+    pub prf_salt: &'a [u8],
+}
+
 /// What a new unlocker is.
 #[derive(Clone, Copy, Debug)]
 pub enum UnlockerSource<'a> {
     SecurityKey(FolderKey<'a>),
+    /// A phone; never the vault's first unlocker.
+    Device(DeviceKey<'a>),
     /// The recovery key, which replaces the one before.
     Recovery,
 }

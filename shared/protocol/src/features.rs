@@ -44,9 +44,18 @@ pub const PASSKEYS: &str = "passkeys";
 /// `protection_changed` event. Clients without it hide Protect.
 pub const PROTECTED_FOLDERS: &str = "protected_folders";
 
+/// A phone can be an encryption key of the vault: `kind: "device"` unlockers, with a name, a
+/// credential id and a PRF salt but no RP id, held in the phone's secure hardware behind its
+/// fingerprint or face check. `GET /vault` lists them only with `?devices=true`, so older
+/// clients never read the kind; `POST /vault/unlockers` refuses one as the vault's first
+/// unlocker; a rotation removes the devices it does not list; and the last security key and
+/// recovery key cannot go while devices or security-key folders still need the vault.
+pub const DEVICE_UNLOCKERS: &str = "device_unlockers";
+
 /// Every feature this server provides, each added with the release that introduced it.
 pub const ALL: &[&str] = &[
     BROWSER_LOGIN,
+    DEVICE_UNLOCKERS,
     PASSKEYS,
     PROTECTED_FOLDERS,
     REAUTHENTICATION,
@@ -56,6 +65,7 @@ pub const ALL: &[&str] = &[
 /// What the user reads for each feature, in hints such as "These won't work: …".
 const DISPLAY_NAMES: &[(&str, &str)] = &[
     (BROWSER_LOGIN, "Sign-in in the browser"),
+    (DEVICE_UNLOCKERS, "Phones as encryption keys"),
     (PASSKEYS, "Passkeys"),
     (PROTECTED_FOLDERS, "Protected folders"),
     (REAUTHENTICATION, "Confirming sensitive changes"),

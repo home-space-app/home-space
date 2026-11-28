@@ -17,9 +17,9 @@ pub use password::{
     protect_with_password, unlock_password_folder,
 };
 pub use security_key::{
-    FolderKey, Rotation, RotationProof, VaultProof, enable_folder_key, folder_keys,
-    new_vault_recovery_key, open_with_vault, protect_with_vault, recovery_unlocker, rotate_vault,
-    with_vault,
+    FolderKey, Rotation, RotationProof, VaultProof, device_keys, enable_device_key,
+    enable_folder_key, folder_keys, new_vault_recovery_key, open_with_vault, protect_with_vault,
+    recovery_unlocker, rotate_vault, start_vault_with_recovery_key, with_vault,
 };
 pub use unlocked::{AUTO_LOCK_AFTER, UnlockedFolders};
 

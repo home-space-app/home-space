@@ -1,9 +1,10 @@
-//! The vault key and what unlocks it: security keys and the recovery key.
+//! The vault key and what unlocks it: security keys, phones and the recovery key.
 
 use uuid::Uuid;
 
 use db::{
-    DbError, FolderKey, NewUnlocker, Rewrapped, StoredUnlocker, StoredVault, UnlockerSource, UserId,
+    DbError, DeviceKey, FolderKey, NewUnlocker, Rewrapped, StoredUnlocker, StoredVault,
+    UnlockerSource, UserId,
 };
 use protocol::{
     AddUnlocker, MAX_CREDENTIAL_ID_LEN, PRF_SALT_LEN, RotateVault, UnlockerKind, Vault,
@@ -14,9 +15,14 @@ use super::{VaultService, check_wrapped};
 use crate::AccountError;
 
 impl VaultService {
-    /// The user's vault; `NotFound` before they enabled a key or a recovery key.
-    pub async fn vault(&self, user: UserId) -> Result<Vault, AccountError> {
-        let stored = self.db.vault(user).await?.ok_or(AccountError::NotFound)?;
+    /// The user's vault, with its devices when `devices`; `NotFound` before they enabled a
+    /// key or a recovery key.
+    pub async fn vault(&self, user: UserId, devices: bool) -> Result<Vault, AccountError> {
+        let stored = self
+            .db
+            .vault(user, devices)
+            .await?
+            .ok_or(AccountError::NotFound)?;
         Ok(vault_of(stored))
     }
 
@@ -35,6 +41,7 @@ impl VaultService {
             UnlockerKind::SecurityKey => {
                 UnlockerSource::SecurityKey(folder_key(request, own_host)?)
             }
+            UnlockerKind::Device => UnlockerSource::Device(device_key(request)?),
             UnlockerKind::Recovery => {
                 if request.name.is_some()
                     || request.credential_id.is_some()
@@ -64,10 +71,16 @@ impl VaultService {
                     "This key already unlocks the protected folders.",
                 ));
             }
+            Err(DbError::Invalid) => {
+                return Err(AccountError::invalid(
+                    "/kind",
+                    "Add a security key or a recovery key before a phone.",
+                ));
+            }
             other => other?,
         }
         tracing::info!(user = %user, kind = request.kind.as_str(), "vault unlocker added");
-        self.vault(user)
+        self.vault(user, true)
             .await?
             .unlockers
             .into_iter()
@@ -157,7 +170,7 @@ impl VaultService {
                 self.changed(user, folder.node_id, Some(folder.state)).await;
             }
         }
-        self.vault(user).await
+        self.vault(user, true).await
     }
 }
 
@@ -204,6 +217,48 @@ fn folder_key<'a>(
         name: name.trim(),
         credential_id: credential_id.as_bytes(),
         rp_id,
+        prf_salt: prf_salt.as_bytes(),
+    })
+}
+
+/// The phone's key `request` enables, once each of its fields is there and fits.
+fn device_key(request: &AddUnlocker) -> Result<DeviceKey<'_>, AccountError> {
+    let missing = |field| {
+        AccountError::invalid(
+            field,
+            "A phone's key needs its name, credential id and PRF salt.",
+        )
+    };
+    let name = request.name.as_deref().ok_or_else(|| missing("/name"))?;
+    let credential_id = request
+        .credential_id
+        .as_ref()
+        .ok_or_else(|| missing("/credential_id"))?;
+    let prf_salt = request
+        .prf_salt
+        .as_ref()
+        .ok_or_else(|| missing("/prf_salt"))?;
+    if request.rp_id.is_some() {
+        return Err(AccountError::invalid(
+            "/rp_id",
+            "A phone's key has no RP id.",
+        ));
+    }
+    if credential_id.is_empty() || credential_id.len() > MAX_CREDENTIAL_ID_LEN {
+        return Err(AccountError::invalid(
+            "/credential_id",
+            "A credential id is 1 to 1023 bytes.",
+        ));
+    }
+    if prf_salt.len() != PRF_SALT_LEN {
+        return Err(AccountError::invalid(
+            "/prf_salt",
+            "The PRF salt must be 32 bytes.",
+        ));
+    }
+    Ok(DeviceKey {
+        name: name.trim(),
+        credential_id: credential_id.as_bytes(),
         prf_salt: prf_salt.as_bytes(),
     })
 }

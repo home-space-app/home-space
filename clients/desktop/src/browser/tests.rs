@@ -2045,8 +2045,82 @@ mod protected_folders {
 
     fn remove_first_key(state: &mut State, vault: protocol::Vault) {
         let first = Uuid::from_bytes([1; 16]);
-        state.protect = Some(protect::Dialog::remove_key(vault, first).expect("the first key"));
+        let (dialog, _) =
+            protect::Dialog::remove_key(&state.client, vault, first).expect("the first key");
+        state.protect = Some(dialog);
         let _ = state.update(Message::Protect(protect::Message::Lost(true)));
+    }
+
+    /// Asks to remove the first key of `vault` while `folders` are protected.
+    fn remove_with_folders(
+        state: &mut State,
+        vault: protocol::Vault,
+        folders: Vec<ProtectedFolder>,
+    ) {
+        let first = Uuid::from_bytes([1; 16]);
+        let (dialog, _) =
+            protect::Dialog::remove_key(&state.client, vault, first).expect("the first key");
+        state.protect = Some(dialog);
+        let _ = state.update(Message::Protect(protect::Message::FoldersLoaded(Ok(
+            folders,
+        ))));
+    }
+
+    #[test]
+    fn removing_the_last_key_of_protected_folders_warns_first() {
+        let mut state = state_with_listing();
+        let mut folder = protection(&keys());
+        folder.lock = FolderLock::SecurityKey;
+        folder.epoch = Some(1);
+
+        // With a recovery key, it goes once the user says they still have it.
+        remove_with_folders(&mut state, vault(&["YubiKey"], true), vec![folder.clone()]);
+        let mut ui = simulator(state.view());
+        assert!(ui.find("Remove your last encryption key?").is_ok());
+        assert!(ui.find("I have it, remove the key").is_ok());
+        drop(ui);
+
+        // Without one, only removing the folders' protection first is offered, then its PIN.
+        remove_with_folders(&mut state, vault(&["YubiKey"], false), vec![folder.clone()]);
+        let mut ui = simulator(state.view());
+        assert!(ui.find("Remove your last encryption key?").is_ok());
+        assert!(ui.find("I have it, remove the key").is_err());
+        ui.click("Remove folder protection").expect("offered");
+        for message in ui.into_messages() {
+            let _ = state.update(message);
+        }
+        assert!(simulator(state.view()).find("PIN of “YubiKey”").is_ok());
+
+        // Another key still opens them, or there are none: no warning.
+        remove_with_folders(
+            &mut state,
+            vault(&["YubiKey", "Spare"], false),
+            vec![folder],
+        );
+        let mut ui = simulator(state.view());
+        assert!(ui.find("Remove “YubiKey”?").is_ok());
+        assert!(ui.find("Remove your last encryption key?").is_err());
+        drop(ui);
+        remove_with_folders(&mut state, vault(&["YubiKey"], false), Vec::new());
+        assert!(simulator(state.view()).find("Remove “YubiKey”?").is_ok());
+    }
+
+    #[test]
+    fn a_phone_is_removed_like_a_key() {
+        let state = state_with_listing();
+        let mut vault = vault(&["YubiKey"], true);
+        let phone = Uuid::from_bytes([7; 16]);
+        vault.unlockers.push(protocol::VaultUnlocker {
+            id: phone,
+            kind: protocol::UnlockerKind::Device,
+            name: Some("Pixel".to_owned()),
+            credential_id: Some(b"homespace-vault-1".to_vec().into()),
+            rp_id: None,
+            prf_salt: Some(vec![7; 32].into()),
+            wrapped_vault_key: vec![0; protocol::WRAPPED_LEN].into(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+        });
+        assert!(protect::Dialog::remove_key(&state.client, vault, phone).is_some());
     }
 
     #[test]

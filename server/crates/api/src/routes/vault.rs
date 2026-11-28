@@ -11,12 +11,12 @@ use uuid::Uuid;
 use db::NodeId;
 use protocol::{
     AddUnlocker, ChangeFolderPassword, ProtectFolder, ProtectedFolder, RotateVault, Vault,
-    VaultUnlocker,
+    VaultQuery, VaultUnlocker,
 };
 
 use crate::{
     ApiError, AppState, browser,
-    extract::{ApiJson, ApiPath, AuthUser, Tenant},
+    extract::{ApiJson, ApiPath, ApiQuery, AuthUser, Tenant},
 };
 
 pub fn routes() -> Router<AppState> {
@@ -32,9 +32,14 @@ pub fn routes() -> Router<AppState> {
         .route("/protected/{id}/password", post(change_password))
 }
 
-/// The caller's vault: its epoch and unlockers, all useless without the keys.
-async fn vault(tenant: Tenant, user: AuthUser) -> Result<Json<Vault>, ApiError> {
-    Ok(Json(tenant.vault.vault(user.id).await?))
+/// The caller's vault: its epoch and unlockers, all useless without the keys. Phones only to
+/// clients that ask for them.
+async fn vault(
+    tenant: Tenant,
+    user: AuthUser,
+    ApiQuery(query): ApiQuery<VaultQuery>,
+) -> Result<Json<Vault>, ApiError> {
+    Ok(Json(tenant.vault.vault(user.id, query.devices).await?))
 }
 
 /// Enables a folder key made on one of the tenant's pages, or sets the recovery key.
