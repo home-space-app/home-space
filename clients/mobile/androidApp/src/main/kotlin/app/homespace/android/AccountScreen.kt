@@ -916,6 +916,10 @@ private fun EncryptionKeyDialog(
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     val opens = keys.keys.isNotEmpty() || keys.recoveryKeyAddedAt != null
+    // Signed in by an IP address, no key can be made; say so before the key is asked anything.
+    val siteError = remember(client, adding) {
+        if (adding) runCatching { client.encryptionKeySite() }.exceptionOrNull()?.let { (it as? CoreException)?.sentence() ?: it.message } else null
+    }
 
     val start = start@{
         val ring = finder?.let { KeyRing(it, prompt, keys.keys) } ?: return@start
@@ -1008,6 +1012,7 @@ private fun EncryptionKeyDialog(
                             }
                         }
                         if (finder == null) Text("Security keys need the app in front.", color = MaterialTheme.colorScheme.error)
+                        siteError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
@@ -1023,7 +1028,7 @@ private fun EncryptionKeyDialog(
                     ) { Text("Continue") }
                 } else {
                     TextButton(
-                        enabled = finder != null && (!adding || name.isNotBlank()) && (!byRecovery || recovery.isNotBlank()) &&
+                        enabled = finder != null && siteError == null && (!adding || name.isNotBlank()) && (!byRecovery || recovery.isNotBlank()) &&
                             (adding || opens),
                         onClick = start,
                     ) { Text(if (adding) "Add" else "Create") }

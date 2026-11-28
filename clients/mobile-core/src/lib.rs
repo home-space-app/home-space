@@ -1503,6 +1503,17 @@ mod tests {
         client
     }
 
+    /// Signed in through `localhost`, a name security keys can make credentials for.
+    pub(crate) async fn signed_in_by_name(server: &MockServer) -> CoreClient {
+        mount_login(server).await;
+        let base = server.uri().replace("127.0.0.1", "localhost");
+        let client =
+            CoreClient::with_session(base, device(), Arc::new(Recorder::default()), test_dir())
+                .expect("client");
+        client.login("me".into(), "secret".into()).await.unwrap();
+        client
+    }
+
     /// Every progress report of a download.
     #[derive(Default)]
     struct Progress(Mutex<Vec<(i64, i64)>>);
