@@ -28,6 +28,9 @@ import uniffi.homespace_core.DownloadListener
 import uniffi.homespace_core.Entry
 import uniffi.homespace_core.EntryKind
 import uniffi.homespace_core.QueuedUploadState
+import kotlin.time.Duration.Companion.milliseconds
+import androidx.core.content.edit
+import androidx.core.net.toUri
 
 private const val TAG = "HomeSpaceDocuments"
 
@@ -104,7 +107,7 @@ class HomeSpaceDocuments : DocumentsProvider() {
             .add(Root.COLUMN_ROOT_ID, HOME_ID)
             .add(Root.COLUMN_DOCUMENT_ID, HOME_ID)
             .add(Root.COLUMN_TITLE, appContext.getString(R.string.app_name))
-            .add(Root.COLUMN_SUMMARY, Uri.parse(saved.server).host ?: saved.server)
+            .add(Root.COLUMN_SUMMARY, saved.server.toUri().host ?: saved.server)
             .add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
             .add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE)
         return cursor
@@ -200,7 +203,7 @@ class HomeSpaceDocuments : DocumentsProvider() {
                     } catch (e: CoreException.Failed) {
                         // The app is downloading it too; only one download of a file runs at once.
                         if (e.code != "already_downloading") throw e
-                        delay(BUSY_RETRY_MILLIS)
+                        delay(BUSY_RETRY_MILLIS.milliseconds)
                     }
                 }
             }
@@ -327,12 +330,13 @@ class HomeSpaceDocuments : DocumentsProvider() {
     private fun rememberPending(key: String, record: PendingRecord) {
         val prefs = appContext.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
-        val edit = prefs.edit()
-        for ((old, value) in prefs.all) {
-            val created = (value as? String)?.let(PendingRecord::parse)?.createdAt ?: 0
-            if (now - created > PENDING_MILLIS) edit.remove(old)
+        prefs.edit(commit = true) {
+            for ((old, value) in prefs.all) {
+                val created = (value as? String)?.let(PendingRecord::parse)?.createdAt ?: 0
+                if (now - created > PENDING_MILLIS) remove(old)
+            }
+            putString(key, record.encode())
         }
-        edit.putString(key, record.encode()).commit()
     }
 
     private fun pendingRecord(key: String): PendingRecord? =
@@ -356,7 +360,7 @@ class HomeSpaceDocuments : DocumentsProvider() {
             val appContext = context.applicationContext
             if (!signedIn) {
                 known.clear()
-                appContext.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+                appContext.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE).edit(commit = true) { clear() }
             }
             appContext.contentResolver.notifyChange(rootsUri(appContext), null)
         }

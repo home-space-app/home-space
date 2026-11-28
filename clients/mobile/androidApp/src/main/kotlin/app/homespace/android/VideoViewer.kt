@@ -42,6 +42,7 @@ import kotlinx.coroutines.launch
 import uniffi.homespace_core.CoreClient
 import uniffi.homespace_core.CoreException
 import uniffi.homespace_core.Entry
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val CANNOT_PLAY = "This phone can't play this video. Download it to open it in another app."
 /** A failure this soon after a URL starts is the file, not an expired stream ticket. */
@@ -156,7 +157,7 @@ internal fun VideoScreen(
     LaunchedEffect(player) { play(position) }
     LaunchedEffect(player) {
         while (true) {
-            delay(SAVE_POSITION_EVERY_MS)
+            delay(SAVE_POSITION_EVERY_MS.milliseconds)
             if (started && player.isPlaying) position = player.currentPosition
         }
     }

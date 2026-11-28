@@ -69,6 +69,7 @@ import kotlinx.coroutines.withContext
 import uniffi.homespace_core.CoreClient
 import uniffi.homespace_core.CoreException
 import uniffi.homespace_core.Entry
+import androidx.core.graphics.createBitmap
 
 private const val NOT_A_PDF = "This PDF can't be opened on this phone."
 private const val PROTECTED = "This PDF is protected with a password. Download it to open it."
@@ -329,7 +330,7 @@ internal class PdfPages private constructor(
         val bitmap = withContext(Dispatchers.Default) {
             renderer.openPage(index).use { page ->
                 val heightPixels = (widthPixels.toLong() * page.height / page.width.coerceAtLeast(1)).toInt()
-                val bitmap = Bitmap.createBitmap(widthPixels, heightPixels.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                val bitmap = createBitmap(widthPixels, heightPixels.coerceAtLeast(1))
                 bitmap.eraseColor(Color.WHITE)
                 page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 bitmap

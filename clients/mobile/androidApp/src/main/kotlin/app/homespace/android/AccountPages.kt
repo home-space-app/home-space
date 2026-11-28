@@ -21,7 +21,6 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -214,7 +213,6 @@ private fun HomeSpaceNavigationBar(selected: Tab, failedUploads: Int, onSelect: 
 }
 
 /** A screen opened from a tab: a title and the way back. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SubPageScaffold(
     title: String,
@@ -384,7 +382,6 @@ private fun DeviceRow(
     }
     ListItem(
         leadingContent = { LeadingIcon(platformIcon(device.platform)) },
-        headlineContent = { Text(device.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Column {
                 Text(status, style = MaterialTheme.typography.bodyMedium.tabular(), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -421,7 +418,7 @@ private fun DeviceRow(
                 DeviceMenu(device, onRename, onChooseVisibility, onEnd)
             }
         },
-    )
+    ) { Text(device.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 @Composable

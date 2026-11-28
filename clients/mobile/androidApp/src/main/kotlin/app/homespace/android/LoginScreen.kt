@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -49,8 +48,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -379,12 +376,12 @@ private fun PasswordForm(model: SessionViewModel, onlyOption: Boolean) {
             .testTag("login.username")
             .semantics { contentType = ContentType.Username },
     )
-    OutlinedTextField(
+    SecretField(
         value = model.password,
         onValueChange = { model.password = it },
-        label = { Text("Password") },
-        singleLine = true,
+        label = "Password",
         enabled = !model.busy,
+        reveal = showPassword,
         leadingIcon = { Icon(painterResource(R.drawable.ic_lock), contentDescription = null) },
         trailingIcon = {
             IconButton(onClick = { showPassword = !showPassword }) {
@@ -394,14 +391,8 @@ private fun PasswordForm(model: SessionViewModel, onlyOption: Boolean) {
                 )
             }
         },
-        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.Password,
-            imeAction = ImeAction.Go,
-        ),
-        keyboardActions = KeyboardActions(onGo = {
-            if (canSubmit) model.signInWithPassword()
-        }),
+        imeAction = ImeAction.Go,
+        onImeAction = { if (canSubmit) model.signInWithPassword() },
         modifier = Modifier
             .fillMaxWidth()
             .testTag("login.password")

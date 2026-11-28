@@ -48,6 +48,7 @@ import uniffi.homespace_core.TransferRow
 import uniffi.homespace_core.TransferStatus
 import uniffi.homespace_core.encodeUriList
 import uniffi.homespace_core.uriListFromText
+import androidx.core.content.edit
 
 private const val SEND_DIR = "send"
 /** Text shared from another app, written out so it goes like a file. */
@@ -384,7 +385,7 @@ fun notifyIncoming(context: Context, received: List<TransferRow>, quiet: Boolean
     val manager = NotificationManagerCompat.from(context)
     // Those no longer waiting were dealt with, here or on another device.
     (notified - waiting.map { it.id }.toSet()).forEach { manager.cancel(it, INCOMING_NOTIFICATION) }
-    prefs.edit().putStringSet(NOTIFIED, waiting.map { it.id }.toSet()).apply()
+    prefs.edit { putStringSet(NOTIFIED, waiting.map { it.id }.toSet()) }
     val fresh = waiting.filter { it.id !in notified }
     if (fresh.isEmpty() || quiet || needsNotificationPermission(context)) return
     manager.createNotificationChannel(
@@ -436,7 +437,7 @@ fun forgetIncomingNotices(context: Context) {
     val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     val manager = NotificationManagerCompat.from(context)
     prefs.getStringSet(NOTIFIED, emptySet()).orEmpty().forEach { manager.cancel(it, INCOMING_NOTIFICATION) }
-    prefs.edit().remove(NOTIFIED).apply()
+    prefs.edit { remove(NOTIFIED) }
 }
 
 /**
@@ -450,7 +451,12 @@ fun shouldAskForNotifications(context: Context): Boolean =
 
 /** Remembers that the permission to post notifications was asked for. */
 fun markNotificationsAsked(context: Context) {
-    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(ASKED_NOTIFICATIONS, true).apply()
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+        putBoolean(
+            ASKED_NOTIFICATIONS,
+            true
+        )
+    }
 }
 
 /** Keeps the process going, with a notification, until the sends from this phone are done. */

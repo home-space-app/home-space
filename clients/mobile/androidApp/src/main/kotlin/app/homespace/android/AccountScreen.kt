@@ -13,7 +13,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,7 +46,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,7 +65,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import java.time.Instant
@@ -191,20 +188,18 @@ internal fun AccountScreen(session: Session.SignedIn, model: SessionViewModel, o
             item {
                 ListItem(
                     leadingContent = { Avatar(shown.username, 40.dp, MaterialTheme.typography.titleMedium) },
-                    headlineContent = { Text(shown.username) },
                     supportingContent = { Text(signInMethod(shown)) },
-                )
+                ) { Text(shown.username) }
             }
             if (!shown.external) {
                 item { HorizontalDivider() }
                 item { SectionHeader("Password") }
                 item {
                     ListItem(
+                        onClick = { dialog = AccountDialog.ChangePassword },
                         leadingContent = { LeadingIcon(R.drawable.ic_key) },
-                        headlineContent = { Text("Change password") },
                         trailingContent = { Chevron() },
-                        modifier = Modifier.clickable { dialog = AccountDialog.ChangePassword },
-                    )
+                    ) { Text("Change password") }
                 }
             }
             if (shown.twoFactor && !shown.external) {
@@ -213,7 +208,6 @@ internal fun AccountScreen(session: Session.SignedIn, model: SessionViewModel, o
                 item {
                     ListItem(
                         leadingContent = { LeadingIcon(R.drawable.ic_smartphone) },
-                        headlineContent = { Text("Authenticator app") },
                         supportingContent = {
                             Text(
                                 if (shown.authenticatorApp) {
@@ -232,20 +226,19 @@ internal fun AccountScreen(session: Session.SignedIn, model: SessionViewModel, o
                                 }) { Text("Set up") }
                             }
                         },
-                    )
+                    ) { Text("Authenticator app") }
                 }
                 if (shown.authenticatorApp || shown.signInKeys > 0u) {
                     item {
                         ListItem(
                             leadingContent = { LeadingIcon(R.drawable.ic_lock) },
-                            headlineContent = { Text("Recovery codes") },
                             supportingContent = { Text(recoveryLeft(shown.recoveryCodesLeft)) },
                             trailingContent = {
                                 TextButton(onClick = {
                                     guard(tell) { dialog = AccountDialog.Codes(client.newRecoveryCodes()) }
                                 }) { Text("New codes") }
                             },
-                        )
+                        ) { Text("Recovery codes") }
                     }
                 }
             }
@@ -261,11 +254,10 @@ internal fun AccountScreen(session: Session.SignedIn, model: SessionViewModel, o
                 }
                 item {
                     ListItem(
+                        onClick = { openLink(context, client.webSettingsUrl()) },
                         leadingContent = { LeadingIcon(R.drawable.ic_open_in_new) },
-                        headlineContent = { Text("Add a passkey or security key") },
                         supportingContent = { Text("In the web app") },
-                        modifier = Modifier.clickable { openLink(context, client.webSettingsUrl()) },
-                    )
+                    ) { Text("Add a passkey or security key") }
                 }
             }
             if (shown.encryption) {
@@ -285,7 +277,6 @@ internal fun AccountScreen(session: Session.SignedIn, model: SessionViewModel, o
                         val here = remember(key) { PhoneKeys.state(key) }
                         ListItem(
                             leadingContent = { LeadingIcon(if (key.onPhone) R.drawable.ic_smartphone else R.drawable.ic_key) },
-                            headlineContent = { Text(key.name) },
                             supportingContent = {
                                 when {
                                     !key.onPhone -> Text("Encryption key · added ${day(key.addedAt)}")
@@ -311,20 +302,19 @@ internal fun AccountScreen(session: Session.SignedIn, model: SessionViewModel, o
                                     Icon(painterResource(R.drawable.ic_delete), contentDescription = "Remove ${key.name}")
                                 }
                             },
-                        )
+                        ) { Text(key.name) }
                     }
                     if (keys.keys.isEmpty()) {
                         item {
-                            ListItem(headlineContent = {
+                            ListItem {
                                 Text("No encryption keys yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            })
+                            }
                         }
                     }
                     item {
                         val made = keys.recoveryKeyAddedAt
                         ListItem(
                             leadingContent = { LeadingIcon(R.drawable.ic_lock) },
-                            headlineContent = { Text("Recovery key") },
                             supportingContent = {
                                 Text(
                                     if (made != null) {
@@ -340,14 +330,13 @@ internal fun AccountScreen(session: Session.SignedIn, model: SessionViewModel, o
                                     onClick = { dialog = AccountDialog.NewRecoveryKey(keys) },
                                 ) { Text(if (made != null) "Replace" else "Create") }
                             },
-                        )
+                        ) { Text("Recovery key") }
                     }
                     item {
                         ListItem(
+                            onClick = { dialog = AccountDialog.AddEncryptionKey(keys) },
                             leadingContent = { LeadingIcon(R.drawable.ic_add) },
-                            headlineContent = { Text("Add an encryption key") },
-                            modifier = Modifier.clickable { dialog = AccountDialog.AddEncryptionKey(keys) },
-                        )
+                        ) { Text("Add an encryption key") }
                     }
                     if (keys.phones) {
                         item {
@@ -356,8 +345,8 @@ internal fun AccountScreen(session: Session.SignedIn, model: SessionViewModel, o
                             if (readiness == PhoneKeyReadiness.UNAVAILABLE || added) return@item
                             val ready = readiness == PhoneKeyReadiness.READY
                             ListItem(
+                                onClick = { dialog = AccountDialog.AddPhone(keys) },
                                 leadingContent = { LeadingIcon(R.drawable.ic_smartphone) },
-                                headlineContent = { Text("Add this phone as encryption key") },
                                 supportingContent = {
                                     Text(
                                         when {
@@ -367,8 +356,8 @@ internal fun AccountScreen(session: Session.SignedIn, model: SessionViewModel, o
                                         },
                                     )
                                 },
-                                modifier = Modifier.clickable(enabled = ready) { dialog = AccountDialog.AddPhone(keys) },
-                            )
+                                enabled = ready,
+                            ) { Text("Add this phone as encryption key") }
                         }
                     }
                 }
@@ -618,7 +607,6 @@ private fun SignInKeyRow(key: SignInKey, onRename: () -> Unit, onRemove: () -> U
     val used = key.lastUsedAt?.let { "last used ${day(it)}" } ?: "never used"
     ListItem(
         leadingContent = { LeadingIcon(R.drawable.ic_key) },
-        headlineContent = { Text(key.name) },
         supportingContent = {
             Column {
                 Text("$kind · added ${day(key.addedAt)} · $used")
@@ -644,7 +632,7 @@ private fun SignInKeyRow(key: SignInKey, onRename: () -> Unit, onRemove: () -> U
                 }
             }
         },
-    )
+    ) { Text(key.name) }
 }
 
 /** What a dialog with a secret in it passes: it does not close when tapped beside. */
@@ -696,15 +684,7 @@ private fun ChangePasswordDialog(
 
 @Composable
 internal fun PasswordField(label: String, value: String, onChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        singleLine = true,
-        visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        modifier = Modifier.fillMaxWidth(),
-    )
+    SecretField(value = value, onValueChange = onChange, label = label, modifier = Modifier.fillMaxWidth())
 }
 
 @Composable
@@ -922,15 +902,11 @@ internal fun ConfirmItsYouDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(confirming.detail)
                 if (byPassword || byCode) {
-                    OutlinedTextField(
+                    SecretField(
                         value = secret,
                         onValueChange = { secret = it },
-                        label = { Text(if (useCode) "Code from your authenticator app" else "Password") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = if (useCode) KeyboardType.NumberPassword else KeyboardType.Password,
-                        ),
+                        label = if (useCode) "Code from your authenticator app" else "Password",
+                        keyboardType = if (useCode) KeyboardType.NumberPassword else KeyboardType.Password,
                         isError = error != null,
                         supportingText = error?.let { message -> { Text(message) } },
                         modifier = Modifier.fillMaxWidth(),
@@ -1097,12 +1073,10 @@ private fun EncryptionKeyDialog(
                             )
                         }
                         if (opens && byRecovery) {
-                            OutlinedTextField(
+                            SecretField(
                                 value = recovery,
                                 onValueChange = { recovery = it },
-                                label = { Text("Recovery key") },
-                                singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
+                                label = "Recovery key",
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -1169,13 +1143,11 @@ internal fun KeySteps(prompt: KeyPrompt, pin: String, onPin: (String) -> Unit) {
     val asked = prompt.pinOf
     if (asked != null) {
         Text("Enter the PIN of “$asked”.")
-        OutlinedTextField(
+        SecretField(
             value = pin,
             onValueChange = onPin,
-            label = { Text("PIN of “$asked”") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            label = "PIN of “$asked”",
+            keyboardType = KeyboardType.NumberPassword,
             isError = prompt.pinError != null,
             supportingText = prompt.pinError?.let { message -> { Text(message) } },
             modifier = Modifier.fillMaxWidth(),
@@ -1354,12 +1326,10 @@ private fun AddPhoneDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     if (byRecovery && !first) {
-                        OutlinedTextField(
+                        SecretField(
                             value = recovery,
                             onValueChange = { recovery = it },
-                            label = { Text("Recovery key") },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
+                            label = "Recovery key",
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }

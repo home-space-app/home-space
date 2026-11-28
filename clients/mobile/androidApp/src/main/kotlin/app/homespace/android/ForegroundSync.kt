@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.homespace_core.CoreException
 import uniffi.homespace_core.QueuedUploadState
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val INTERVAL_MILLIS = 60_000L
 
@@ -63,7 +64,7 @@ class ForegroundSync(
             scope.launch {
                 while (true) {
                     wake.trySend(false)
-                    delay(INTERVAL_MILLIS)
+                    delay(INTERVAL_MILLIS.milliseconds)
                 }
             },
         )

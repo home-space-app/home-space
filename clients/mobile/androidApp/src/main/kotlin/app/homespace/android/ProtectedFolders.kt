@@ -18,13 +18,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -484,12 +483,10 @@ internal fun UnlockDialog(
                                 "Type the folder's recovery key, which you saved when you protected it."
                             },
                         )
-                        OutlinedTextField(
+                        SecretField(
                             value = secret,
                             onValueChange = { secret = it },
-                            label = { Text("Recovery key") },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
+                            label = "Recovery key",
                             modifier = Modifier.fillMaxWidth(),
                         )
                         if (!keyed || !keys?.keys.isNullOrEmpty()) {
@@ -582,7 +579,7 @@ internal class ConversionProgress(private val decrypting: Boolean) : ConversionL
             ConversionStep.CONVERTING -> if (decrypting) "Decrypting" else "Encrypting"
             ConversionStep.UPLOADING -> "Uploading"
         }
-        main.post { line = "${doing} “${name}”, file ${index} of ${files}" }
+        main.post { line = "$doing “${name}”, file $index of $files" }
     }
 
     override fun moved(bytes: ULong) {
@@ -624,7 +621,7 @@ internal fun ConversionDialog(
     }
     val scope = rememberCoroutineScope()
     var job by remember { mutableStateOf<Job?>(null) }
-    var attempt by remember { mutableStateOf(0) }
+    var attempt by remember { mutableIntStateOf(0) }
     var confirming by remember { mutableStateOf<Confirming?>(null) }
     LaunchedEffect(id, attempt) {
         job = scope.launch {
@@ -794,7 +791,7 @@ internal fun BinnedDialog(
     AlertDialog(
         onDismissRequest = { onDone(null) },
         properties = KeepOpen,
-        title = { Text("Delete ${count} of “${name}” from the recycle bin?") },
+        title = { Text("Delete $count of “${name}” from the recycle bin?") },
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),

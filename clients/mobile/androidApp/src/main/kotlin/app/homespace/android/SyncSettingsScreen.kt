@@ -9,10 +9,8 @@ import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,7 +24,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -45,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -69,6 +67,7 @@ import uniffi.homespace_core.OfflineStatus
 import uniffi.homespace_core.SourceKind
 import uniffi.homespace_core.SyncSettings
 import uniffi.homespace_core.UploadSource
+import androidx.core.net.toUri
 
 private val SETTINGS_AVATAR_SIZE = 40.dp
 // So that the add button doesn't cover the last card's buttons.
@@ -88,7 +87,6 @@ private sealed interface SyncDialog {
 }
 
 /** The account, the sync settings and how the app looks. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     session: Session.SignedIn,
@@ -131,35 +129,32 @@ fun SettingsScreen(
     ) { padding ->
         Column(modifier = Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
             ListItem(
+                onClick = { onOpenPage(SubPage.PROFILE) },
                 leadingContent = {
                     Avatar(session.user.username, SETTINGS_AVATAR_SIZE, MaterialTheme.typography.titleMedium)
                 },
-                headlineContent = { Text(session.user.username, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 supportingContent = {
                     Text(serverLabel(session.client.baseUrl()), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
                 trailingContent = { Chevron() },
-                modifier = Modifier.clickable { onOpenPage(SubPage.PROFILE) },
-            )
+            ) { Text(session.user.username, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             ListItem(
+                onClick = { onOpenPage(SubPage.ACCOUNT) },
                 leadingContent = { LeadingIcon(R.drawable.ic_key) },
-                headlineContent = { Text("Account") },
                 supportingContent = { Text("Password, two-factor sign-in and encryption keys") },
                 trailingContent = { Chevron() },
-                modifier = Modifier.clickable { onOpenPage(SubPage.ACCOUNT) }.testTag("settings.account"),
-            )
+                modifier = Modifier.testTag("settings.account"),
+            ) { Text("Account") }
             HorizontalDivider()
             SectionHeader("Files")
             ListItem(
+                onClick = { onOpenPage(SubPage.TRASH) },
                 leadingContent = { LeadingIcon(R.drawable.ic_delete) },
-                headlineContent = { Text("Recycle bin") },
                 trailingContent = { Chevron() },
-                modifier = Modifier.clickable { onOpenPage(SubPage.TRASH) },
-            )
+            ) { Text("Recycle bin") }
             SectionHeader("Sync")
             ListItem(
                 leadingContent = { LeadingIcon(R.drawable.ic_wifi) },
-                headlineContent = { Text("Sync only on Wi-Fi") },
                 supportingContent = { Text("Files don't sync over mobile data.") },
                 trailingContent = { Switch(checked = settings.wifiOnly, onCheckedChange = null) },
                 modifier = Modifier.toggleable(
@@ -167,10 +162,9 @@ fun SettingsScreen(
                     role = Role.Switch,
                     onValueChange = { update(settings.copy(wifiOnly = it)) },
                 ),
-            )
+            ) { Text("Sync only on Wi-Fi") }
             ListItem(
                 leadingContent = { LeadingIcon(R.drawable.ic_autorenew) },
-                headlineContent = { Text("Sync in background") },
                 supportingContent = {
                     Text("Keep syncing when the app isn't open. Android decides when this runs.")
                 },
@@ -190,10 +184,10 @@ fun SettingsScreen(
                         }
                     },
                 ),
-            )
+            ) { Text("Sync in background") }
             ListItem(
+                onClick = { onOpenPage(SubPage.UPLOAD_FOLDERS) },
                 leadingContent = { LeadingIcon(R.drawable.ic_drive_folder_upload) },
-                headlineContent = { Text("Folders that upload") },
                 supportingContent = {
                     Text(
                         sources.joinToString(", ") { it.label }.ifEmpty { "None yet" },
@@ -202,28 +196,24 @@ fun SettingsScreen(
                     )
                 },
                 trailingContent = { Chevron() },
-                modifier = Modifier.clickable { onOpenPage(SubPage.UPLOAD_FOLDERS) },
-            )
+            ) { Text("Folders that upload") }
             offline?.let { status ->
                 ListItem(
+                    onClick = { onOpenPage(SubPage.OFFLINE_FILES) },
                     leadingContent = { LeadingIcon(R.drawable.ic_offline_pin) },
-                    headlineContent = { Text("Offline files") },
                     supportingContent = { Text(offlineCounts(status)) },
                     trailingContent = { Chevron() },
-                    modifier = Modifier.clickable { onOpenPage(SubPage.OFFLINE_FILES) },
-                )
+                ) { Text("Offline files") }
             }
             SectionHeader("Appearance")
             ListItem(
+                onClick = { choosingTheme = true },
                 leadingContent = { LeadingIcon(R.drawable.ic_dark_mode) },
-                headlineContent = { Text("Theme") },
                 supportingContent = { Text(model.themeMode.label) },
-                modifier = Modifier.clickable { choosingTheme = true },
-            )
+            ) { Text("Theme") }
             if (SYSTEM_COLOURS_AVAILABLE) {
                 ListItem(
                     leadingContent = { LeadingIcon(R.drawable.ic_palette) },
-                    headlineContent = { Text("Use system colours") },
                     supportingContent = { Text("Match your wallpaper") },
                     trailingContent = { Switch(checked = model.useSystemColours, onCheckedChange = null) },
                     modifier = Modifier.toggleable(
@@ -231,12 +221,11 @@ fun SettingsScreen(
                         role = Role.Switch,
                         onValueChange = model::changeUseSystemColours,
                     ),
-                )
+                ) { Text("Use system colours") }
             }
             SectionHeader("About")
             ListItem(
                 leadingContent = { LeadingIcon(R.drawable.ic_info) },
-                headlineContent = { Text(updateLabels.checkSetting) },
                 supportingContent = { Text(updateLabels.checkSettingHint) },
                 trailingContent = { Switch(checked = checksForUpdates, onCheckedChange = null) },
                 modifier = Modifier.toggleable(
@@ -247,11 +236,10 @@ fun SettingsScreen(
                         checksForUpdates = it
                     },
                 ),
-            )
+            ) { Text(updateLabels.checkSetting) }
             ListItem(
                 leadingContent = { LeadingIcon(R.drawable.ic_smartphone) },
-                headlineContent = { Text("Home Space ${appVersion()}") },
-            )
+            ) { Text("Home Space ${appVersion()}") }
         }
     }
 
@@ -331,14 +319,13 @@ fun OfflineFilesScreen(session: Session.SignedIn, model: SessionViewModel, onBac
             offline?.let { status ->
                 ListItem(
                     leadingContent = { LeadingIcon(R.drawable.ic_offline_pin) },
-                    headlineContent = { Text(offlineCounts(status)) },
                     supportingContent = { Text(offlineSummary(status)) },
                     trailingContent = {
                         if (status.problems.isNotEmpty()) {
                             TextButton(onClick = { model.syncNow() }) { Text("Try again") }
                         }
                     },
-                )
+                ) { Text(offlineCounts(status)) }
                 status.problems.forEach { problem ->
                     ListItem(
                         leadingContent = {
@@ -348,9 +335,8 @@ fun OfflineFilesScreen(session: Session.SignedIn, model: SessionViewModel, onBac
                                 MaterialTheme.colorScheme.onErrorContainer,
                             )
                         },
-                        headlineContent = { Text(problem.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         supportingContent = { Text(problem.reason, color = MaterialTheme.colorScheme.error) },
-                    )
+                    ) { Text(problem.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
         }
@@ -365,7 +351,7 @@ fun UploadFoldersScreen(session: Session.SignedIn, model: SessionViewModel, onBa
     val active = ClientHolder.active ?: return
     val auto = active.autoUpload
     val changes by ClientHolder.syncChanges.collectAsState()
-    var refresh by remember { mutableStateOf(0) }
+    var refresh by remember { mutableIntStateOf(0) }
     var dialog by remember { mutableStateOf<SyncDialog?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val sources = remember(changes, refresh) { auto.sources() }
@@ -567,7 +553,6 @@ private fun WaitingForWifiCard() {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SourceCard(
     source: UploadSource,
@@ -644,7 +629,7 @@ internal fun needsNotificationPermission(context: Context): Boolean =
 
 private fun appBatterySettings(context: Context): Intent =
     // The per-app page, not the prompt for an exemption, which Google Play restricts.
-    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri())
 
 private fun folderLabel(tree: Uri): String =
     DocumentsContract.getTreeDocumentId(tree).substringAfterLast(':').substringAfterLast('/')
@@ -654,7 +639,7 @@ private fun releaseFolderPermission(context: Context, source: UploadSource) {
     if (source.kind == SourceKind.FOLDER) {
         runCatching {
             context.contentResolver.releasePersistableUriPermission(
-                Uri.parse(source.handle),
+                source.handle.toUri(),
                 Intent.FLAG_GRANT_READ_URI_PERMISSION,
             )
         }

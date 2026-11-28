@@ -156,9 +156,9 @@ internal fun UnprotectAllDialog(
             }
             step = AllStep.Removing
             // A phone opens nothing without a security key or the recovery key: phones go first.
-            for (phone in keys.keys.filter { it.onPhone && it.id != key.id }) {
-                client.removeEncryptionKey(phone.id)
-                PhoneKeys.delete(phone.credentialId)
+            for ((id, _, _, credentialId) in keys.keys.filter { it.onPhone && it.id != key.id }) {
+                client.removeEncryptionKey(id)
+                PhoneKeys.delete(credentialId)
             }
             client.removeEncryptionKey(key.id)
             if (key.onPhone) PhoneKeys.delete(key.credentialId)

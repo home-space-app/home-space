@@ -36,7 +36,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
@@ -295,7 +294,7 @@ private fun DetailsSheet(
     // Fully open, because a half-open sheet runs under the navigation bar.
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberExpandedSheetState(),
     ) {
         Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState())) {
             Column(
@@ -633,7 +632,6 @@ fun ServerFolderDialog(
 }
 
 /** A full-screen dialog to pick a destination, going down from Home. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FolderPickerDialog(
     title: String,
