@@ -121,31 +121,42 @@ impl CoreClient {
                     detail: err.to_string(),
                 })?
                 .len();
-            let request = request(size);
-            let mut session = inner.create_upload(&request).await?;
-            // Small chunks keep an extension's memory low.
-            session.chunk_size = session.chunk_size.min(MAX_CHUNK_BYTES);
-            let id = session.id;
-            let sent = inner
-                .continue_upload(
-                    session,
-                    size,
-                    |offset, len| {
-                        let path = path.clone();
-                        async move { sync_core::read_range(&path, offset, len).await }
-                    },
-                    |_| {},
-                )
-                .await;
-            match sent {
-                Ok(node) => Ok(Entry::from(node)),
-                Err(err) => {
-                    let _ = inner.cancel_upload(id).await;
-                    Err(err.into())
-                }
-            }
+            let node = send_path(&inner, &path, request(size), |_| {}).await?;
+            Ok(Entry::from(node))
         })
         .await
+    }
+}
+
+/// Uploads the file at `path` as `request` says, in chunks, telling `progress` how many bytes
+/// were sent so far. A failed upload is cancelled.
+pub(crate) async fn send_path(
+    inner: &api_client::Client,
+    path: &std::path::Path,
+    request: CreateUpload,
+    progress: impl Fn(u64),
+) -> Result<protocol::Node, CoreError> {
+    let mut session = inner.create_upload(&request).await?;
+    // Small chunks keep an extension's memory low.
+    session.chunk_size = session.chunk_size.min(MAX_CHUNK_BYTES);
+    let id = session.id;
+    let sent = inner
+        .continue_upload(
+            session,
+            request.size,
+            |offset, len| {
+                let path = path.to_owned();
+                async move { sync_core::read_range(&path, offset, len).await }
+            },
+            progress,
+        )
+        .await;
+    match sent {
+        Ok(node) => Ok(node),
+        Err(err) => {
+            let _ = inner.cancel_upload(id).await;
+            Err(err.into())
+        }
     }
 }
 

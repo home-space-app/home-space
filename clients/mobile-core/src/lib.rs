@@ -26,6 +26,7 @@ mod devices;
 mod events;
 mod files;
 mod offline;
+mod protected;
 mod provider;
 mod received;
 mod shares;
@@ -45,6 +46,10 @@ pub use devices::{AudienceChoice, DeviceAudience, OtherUser, UserDevice};
 pub use events::{EventStream, EventsListener, LiveEvent};
 pub use files::DownloadListener;
 pub use offline::{OfflineProblem, OfflineState, OfflineStatus};
+pub use protected::{
+    BinnedFile, ConversionListener, ConversionStep, Converted, LockKind, PreparedProtection,
+    ProtectedInfo, ProtectionStage,
+};
 pub use shares::{ShareExpiry, ShareForm, ShareFormState, ShareSaved};
 pub use transfers::{SendFile, SendTarget, TransferLists, TransferRow, TransferStatus};
 pub use vault::{
@@ -373,6 +378,8 @@ pub struct CoreClient {
     /// The device this client signs in as, if it names one.
     device: Option<uuid::Uuid>,
     transfers: Arc<transfers::Running>,
+    /// The protected folders and the keys of the unlocked ones.
+    protection: protected::Shared,
 }
 
 #[uniffi::export]
@@ -541,11 +548,14 @@ impl CoreClient {
         let inner = self.inner.clone();
         let lost_and_found = *self.lost_and_found.lock().expect("lost and found lock");
         let files = self.files.clone();
+        let protection = self.protection.clone();
         off_ui_thread(async move {
-            let mut nodes = match (parent, lost_and_found) {
+            let nodes = match (parent, lost_and_found) {
                 (None, Some(found)) => inner.list_home(found).await,
                 _ => inner.list(parent).await,
             }?;
+            // Inside an unlocked protected folder, the names open here.
+            let mut nodes = protected::opened(&inner, &protection, parent, nodes).await?;
             listing::sort_nodes(&mut nodes, listing::Sort::default());
             let mut entries: Vec<Entry> = nodes.into_iter().map(Entry::from).collect();
             files.mark_copies(&inner, &mut entries).await;
@@ -592,8 +602,15 @@ impl CoreClient {
     ) -> Result<Entry, CoreError> {
         let parent = parent_id.as_deref().map(parse_id).transpose()?;
         let inner = self.inner.clone();
-        let node = off_ui_thread(async move { inner.create_folder(parent, &name).await }).await?;
-        Ok(node.into())
+        let protection = self.protection.clone();
+        off_ui_thread(async move {
+            let sent =
+                protected::name_for(&inner, &protection, parent, NodeKind::Folder, name.clone())
+                    .await?;
+            let node = inner.create_folder(parent, &sent).await?;
+            Ok(Entry::from(protected::Named(node, name).into_node()))
+        })
+        .await
     }
 
     /// The fields of the details panel. The device is left out if the device list won't load.
@@ -633,8 +650,19 @@ impl CoreClient {
     pub async fn rename(&self, id: String, name: String) -> Result<Entry, CoreError> {
         let id = parse_id(&id)?;
         let inner = self.inner.clone();
-        let node = off_ui_thread(async move { inner.rename(id, &name).await }).await?;
-        Ok(node.into())
+        let protection = self.protection.clone();
+        off_ui_thread(async move {
+            let sent = if protected::any(&inner, &protection).await? {
+                let node = inner.get(id).await?;
+                protected::name_for(&inner, &protection, node.parent_id, node.kind, name.clone())
+                    .await?
+            } else {
+                name.clone()
+            };
+            let node = inner.rename(id, &sent).await?;
+            Ok(Entry::from(protected::Named(node, name).into_node()))
+        })
+        .await
     }
 
     /// Moves into `parent_id`, or to Home when `None`. Not a rename's `PATCH`: that silently
@@ -699,6 +727,7 @@ impl CoreClient {
         let inner = self.inner.clone();
         let files = self.files.clone();
         self.transfers.cancel_all();
+        protected::sign_out(&self.protection);
         off_ui_thread(async move {
             files.cancel_all();
             let unfinished = files.wipe().await;
@@ -720,6 +749,7 @@ impl CoreClient {
             files: Arc::default(),
             device: None,
             transfers: Arc::default(),
+            protection: protected::Shared::default(),
         }
     }
 

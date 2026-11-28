@@ -693,9 +693,43 @@ dialog says so.
   name the app signed in to; signed in by an IP address, the dialog says so before asking the key.
   Tried 2026-11-28 on a Pixel 9 Pro XL with a YubiKey 5 over NFC and USB-C. Not yet: replacing the vault
   key after losing a key, and signing in with a code in the app (the browser sign-in does it).
-- **Android, step 2:** protected folders themselves: browsing and unlocking with a password or a
-  key, the Protect dialog with its explanation and the PIN step, conversion with progress, opening
-  files in the viewers.
+- **Android, step 2a (done 2026-11-28):** protected folders themselves (`mobile-core`
+  `protected.rs`, Android `ProtectedFolders.kt`). Lock badges (a closed padlock, or an open one on
+  the primary colour); a locked folder shows "Unlock" in place of its listing. Unlocking with the
+  password or the folder's recovery key, or with an encryption key found at once (PIN, one touch)
+  or the vault's recovery key. Inside: names opened in listings, text, images and PDFs decrypted in
+  memory for the viewers, text saved encrypted, new folders and renames sealed. Lock in the top
+  bar and the folder's menu; auto-lock after 15 minutes; all lock on sign-out. Protect with
+  security key… or with password… (the desktop's texts), then the conversion with progress, the
+  screen kept on; Stop leaves "Finish protecting"; the folder locks once converted, as on the
+  desktop; then the offer to delete for good its plain files in the bin. Unprotect… (needs it
+  unlocked; "Finish unprotecting" goes on). Protected folders are hidden from the system file
+  picker, and their files are not opened in, saved to, shared with or sent to other apps.
+- **Android, step 2b:** uploading and deleting inside a protected folder, changing a folder's
+  password, videos inside one, and keeping protected folders out of the auto-upload picker.
+- **Android, step 3: this phone as an encryption key** (decided 2026-11-28). A key in the phone's
+  secure hardware (StrongBox on a Pixel, the Keystore's TEE elsewhere) that works only right after
+  a fingerprint or face check, so daily unlocking needs no YubiKey or PIN.
+  - **How:** an HMAC-SHA256 Keystore key, never exportable, with
+    `setUserAuthenticationParameters(0, BIOMETRIC_STRONG)` (one check per use) and
+    `setInvalidatedByBiometricEnrollment(true)`. `BiometricPrompt` with a `CryptoObject(Mac)`
+    authorizes one `Mac.doFinal(salt)`. Its output stands in for `hmac-secret`: it goes through
+    the same `Authenticator::prf`, the same `kek = HKDF(...)` and wraps the vault key as any folder
+    key does. The salt is a random 32 bytes stored with the unlocker, as for a security key.
+  - **Server:** a new `UnlockerKind::Device` (credential id = the Keystore alias, no RP id check,
+    the device's name shown) and a feature in `features.rs`; clients that do not know it list it as
+    "Another device". Adding and removing it needs a recent sign-in, like any unlocker.
+  - **Account → Encryption keys → Add this phone:** opens the vault once with a security key or the
+    recovery key, then one fingerprint. Listed as the phone's name ("Pixel 9 Pro XL"), with "This
+    phone" on the phone itself. Unlocking offers the fingerprint first, the security key after.
+  - **Losing it is harmless:** a new fingerprint, a reset or reinstalling the app deletes the
+    Keystore key; the app then shows the phone's unlocker as no longer working and offers to remove
+    it and add the phone again. The security keys and the recovery key still open everything. A lost phone is removed
+    from another client with the vault-key rotation, as a lost security key is.
+  - **Not offered:** folders only one phone can open (the key is too easy to lose, and the files
+    would still be on the server); a phone without strong biometrics.
+  - **iOS later:** the same with a Secure Enclave key (`kSecAccessControlBiometryCurrentSet`); the
+    Enclave has no HMAC, so a P-256 key agreement with a fixed public key per unlocker stands in.
 - **Android:** `yubikit-android` (FIDO2 over USB-C and NFC, with `hmac-secret`) through mobile-core.
   Using the raw CTAP2 session instead of Android Credential Manager avoids needing a Digital
   Asset Links file on every self-hosted server. Implemented in Kotlin, behind the same

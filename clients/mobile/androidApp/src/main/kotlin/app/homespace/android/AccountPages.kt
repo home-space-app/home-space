@@ -141,6 +141,7 @@ fun SignedInScreen(session: Session.SignedIn, model: SessionViewModel) {
                         navigationBar = navigationBar,
                         onOpenTransfers = { tab = Tab.TRANSFERS },
                         onOpenProfile = { page = SubPage.PROFILE },
+                        onOpenAccount = { page = SubPage.ACCOUNT },
                     )
                 }
                 Tab.TRANSFERS -> TransfersScreen(session, model, navigationBar, onOpenPage = { page = it })

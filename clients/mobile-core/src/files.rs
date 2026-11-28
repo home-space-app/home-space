@@ -56,6 +56,12 @@ impl LocalFiles {
         *self.rescue.lock().expect("files rescue lock") = Some(rescue);
     }
 
+    /// The folder `name` beside the users' files, for passing work; `None` for a client that
+    /// keeps no files.
+    pub(crate) fn work_dir(&self, name: &str) -> Option<PathBuf> {
+        self.root.as_ref().map(|root| root.join(name))
+    }
+
     pub(crate) fn user(&self) -> Option<String> {
         self.user.lock().expect("files user lock").clone()
     }

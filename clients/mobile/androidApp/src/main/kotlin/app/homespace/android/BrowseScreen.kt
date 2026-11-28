@@ -90,8 +90,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.File
 import java.time.Instant
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import uniffi.homespace_core.BinnedFile
 import uniffi.homespace_core.CoreException
+import uniffi.homespace_core.LockKind
+import uniffi.homespace_core.ProtectedInfo
+import uniffi.homespace_core.ProtectionStage
+import uniffi.homespace_core.ViewerKind
 import uniffi.homespace_core.Entry
 import uniffi.homespace_core.EntryIcon
 import uniffi.homespace_core.EntryKind
@@ -104,6 +110,8 @@ import uniffi.homespace_core.viewerFor
 private val BADGE_SIZE = 14.dp
 private val BADGE_PADDING = 1.dp
 private val BADGE_OVERHANG = 3.dp
+private val LOCK_BADGE_SIZE = 12.dp
+private val LOCK_BADGE_INSET = 3.dp
 private val TOP_BAR_AVATAR_SIZE = 32.dp
 internal val MIN_TOUCH_TARGET = 48.dp
 private val SHEET_TILE_SIZE = 48.dp
@@ -120,7 +128,23 @@ private const val ANY_FILE = "*/*"
 
 /** What a row's menu can ask for. */
 internal enum class RowAction {
-    OPEN, OPEN_WITH, SHOW_IN_FOLDER, SAVE, SEND, SHARE, EDIT, KEEP_OFFLINE, DETAILS, RENAME, MOVE, DELETE, REMOVE_OFFLINE, CANCEL_DOWNLOAD
+    OPEN, OPEN_WITH, SHOW_IN_FOLDER, SAVE, SEND, SHARE, EDIT, KEEP_OFFLINE, DETAILS, RENAME, MOVE, DELETE, REMOVE_OFFLINE, CANCEL_DOWNLOAD,
+    PROTECT_WITH_KEY, PROTECT_WITH_PASSWORD, UNLOCK, LOCK, FINISH_PROTECTING, UNPROTECT, FINISH_UNPROTECTING,
+}
+
+/** How often the folders unused for too long are locked. */
+private const val LOCK_CHECK_MILLIS = 15_000L
+private const val NOT_IN_PROTECTED =
+    "Files in a protected folder open only in the app's own viewers, for now."
+
+/** A dialog about a protected folder. */
+private sealed interface ProtectedStep {
+    /** Unlocks, then goes on with [then], or else with the conversion the folder is in. */
+    data class Unlock(val info: ProtectedInfo, val name: String, val then: ProtectedStep? = null) : ProtectedStep
+    data class Protect(val id: String, val name: String, val lock: LockKind) : ProtectedStep
+    data class Unprotect(val info: ProtectedInfo, val name: String) : ProtectedStep
+    data class Convert(val id: String, val name: String, val unprotect: Boolean = false) : ProtectedStep
+    data class Binned(val name: String, val items: List<BinnedFile>) : ProtectedStep
 }
 
 /** Folder browsing through the Rust client (`clients/mobile-core`). */
@@ -131,8 +155,11 @@ fun BrowseScreen(
     navigationBar: @Composable () -> Unit,
     onOpenTransfers: () -> Unit,
     onOpenProfile: () -> Unit,
+    onOpenAccount: () -> Unit = {},
 ) {
     val path = model.path
+    var protection by remember { mutableStateOf(Protection.NONE) }
+    var protectedStep by remember { mutableStateOf<ProtectedStep?>(null) }
     val entries = remember { mutableStateListOf<Entry>() }
     var error by remember { mutableStateOf<String?>(null) }
     // The ids of the selected rows; a long press starts selecting, and it ends once this is empty.
@@ -200,6 +227,12 @@ fun BrowseScreen(
         val folder = path.lastOrNull() ?: return@LaunchedEffect
         error = null
         try {
+            // Not worth failing the listing over: without it, no lock shows.
+            val roots = runCatching { session.client.protectedFolders() }.getOrDefault(emptyList())
+            val here = folder.id?.takeIf { roots.isNotEmpty() }?.let {
+                runCatching { session.client.protectionOf(it) }.getOrNull()
+            }
+            protection = Protection(here, roots.associateBy { it.id })
             val listed = session.client.list(folder.id)
             entries.clear()
             entries.addAll(listed)
@@ -243,9 +276,44 @@ fun BrowseScreen(
     var bannerShown by remember(versionCheck) { mutableStateOf(showsVersionBanner(context, versionCheck)) }
     var showingVersion by remember { mutableStateOf(false) }
 
+    // Folders unused for too long lock, as on the desktop.
+    LaunchedEffect(session.client) {
+        while (true) {
+            delay(LOCK_CHECK_MILLIS)
+            if (session.client.lockIdleFolders().isNotEmpty()) model.reload()
+        }
+    }
+
+    /** Opens a file, inside a protected folder only in a viewer of the app's own. */
+    fun open(entry: Entry) {
+        val viewer = viewerFor(entry.mime, entry.size)
+        if (protection.inside && (viewer == null || viewer.kind == ViewerKind.VIDEO)) {
+            Toast.makeText(context, NOT_IN_PROTECTED, Toast.LENGTH_LONG).show()
+        } else {
+            model.openFile(session, entry)
+        }
+    }
+
     fun handle(entry: Entry, rowAction: RowAction) {
+        val root = protection.roots[entry.id]
         when (rowAction) {
-            RowAction.OPEN -> model.openFile(session, entry)
+            RowAction.PROTECT_WITH_KEY -> protectedStep = ProtectedStep.Protect(entry.id, entry.name, LockKind.SECURITY_KEY)
+            RowAction.PROTECT_WITH_PASSWORD -> protectedStep = ProtectedStep.Protect(entry.id, entry.name, LockKind.PASSWORD)
+            RowAction.UNLOCK -> root?.let { protectedStep = ProtectedStep.Unlock(it, entry.name) }
+            RowAction.LOCK -> {
+                session.client.lockFolder(entry.id)
+                model.reload()
+            }
+            RowAction.FINISH_PROTECTING, RowAction.FINISH_UNPROTECTING -> root?.let {
+                val convert = ProtectedStep.Convert(entry.id, entry.name, rowAction == RowAction.FINISH_UNPROTECTING)
+                protectedStep = if (it.unlocked) convert else ProtectedStep.Unlock(it, entry.name, convert)
+            }
+            // Its files are decrypted on this phone, so it needs its keys first.
+            RowAction.UNPROTECT -> root?.let {
+                val unprotect = ProtectedStep.Unprotect(it, entry.name)
+                protectedStep = if (it.unlocked) unprotect else ProtectedStep.Unlock(it, entry.name, unprotect)
+            }
+            RowAction.OPEN -> open(entry)
             RowAction.SHOW_IN_FOLDER -> scope.launch {
                 if (model.showInFolder(session, entry)) searching = false
             }
@@ -297,6 +365,12 @@ fun BrowseScreen(
                         FolderTopBar(
                             title = path.lastOrNull()?.name.orEmpty(),
                             username = session.user.username,
+                            onLock = protection.folder?.takeIf { it.unlocked }?.let { folder ->
+                                {
+                                    session.client.lockFolder(folder.id)
+                                    model.reload()
+                                }
+                            },
                             onBack = if (path.size > 1) ({ path.removeAt(path.lastIndex) }) else null,
                             onSearch = { searching = true },
                             onOpenProfile = onOpenProfile,
@@ -325,7 +399,7 @@ fun BrowseScreen(
                 },
                 floatingActionButton = {
                     // The menu has its own button in this place.
-                    if (!selecting && !adding) {
+                    if (!selecting && !adding && !protection.locked) {
                         ExtendedFloatingActionButton(
                             onClick = { adding = true },
                             icon = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
@@ -364,7 +438,15 @@ fun BrowseScreen(
                     if (!selecting && model.uploads.isNotEmpty()) {
                         UploadsSummaryCard(model.uploads, onOpenTransfers)
                     }
-                    LazyColumn(contentPadding = PaddingValues(bottom = LIST_END_PADDING)) {
+                    val lockedHere = protection.folder?.takeIf { protection.locked }
+                    if (lockedHere != null) {
+                        LockedFolder(
+                            name = path.lastOrNull()?.name.orEmpty(),
+                            onUnlock = {
+                                protectedStep = ProtectedStep.Unlock(lockedHere, path.lastOrNull()?.name.orEmpty())
+                            },
+                        )
+                    } else LazyColumn(contentPadding = PaddingValues(bottom = LIST_END_PADDING)) {
                         items(entries, key = { it.id }) { entry ->
                             val toggle = {
                                 selected = if (entry.id in selected) selected - entry.id else selected + entry.id
@@ -379,10 +461,16 @@ fun BrowseScreen(
                                     when {
                                         selecting -> toggle()
                                         entry.kind == EntryKind.FOLDER -> path.add(Crumb(entry.id, entry.name))
-                                        else -> model.openFile(session, entry)
+                                        else -> open(entry)
                                     }
                                 },
-                                onLongClick = toggle,
+                                // What a selection offers does not fit inside a protected folder yet.
+                                onLongClick = if (protection.inside) ({}) else toggle,
+                                protected = RowProtection(
+                                    inside = protection.inside,
+                                    root = protection.roots[entry.id],
+                                    canProtect = !protection.inside && entry.id != session.user.lostAndFoundId,
+                                ),
                                 onAction = { handle(entry, it) },
                             )
                         }
@@ -392,6 +480,7 @@ fun BrowseScreen(
 
             AddMenu(
                 visible = adding && !selecting,
+                canUpload = !protection.inside,
                 onDismiss = { adding = false },
                 onNewFolder = {
                     adding = false
@@ -404,6 +493,90 @@ fun BrowseScreen(
                 onSend = {
                     adding = false
                     pickToSend.launch(arrayOf(ANY_FILE))
+                },
+            )
+        }
+    }
+
+    protectedStep?.let { step ->
+        val close = { protectedStep = null }
+        val tell = { message: String -> Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
+        when (step) {
+            is ProtectedStep.Unlock -> UnlockDialog(
+                client = session.client,
+                info = step.info,
+                name = step.name,
+                onUnlocked = {
+                    protectedStep = step.then ?: when (step.info.stage) {
+                        ProtectionStage.PROTECTING -> ProtectedStep.Convert(step.info.id, step.name)
+                        ProtectionStage.UNPROTECTING -> ProtectedStep.Convert(step.info.id, step.name, unprotect = true)
+                        ProtectionStage.PROTECTED -> null
+                    }
+                    model.reload()
+                },
+                onDismiss = close,
+                onSessionEnded = model::onSessionEnded,
+            )
+            is ProtectedStep.Protect -> ProtectDialog(
+                client = session.client,
+                id = step.id,
+                name = step.name,
+                lock = step.lock,
+                onProtected = { info ->
+                    protectedStep = if (info.stage == ProtectionStage.PROTECTING) {
+                        ProtectedStep.Convert(step.id, step.name)
+                    } else {
+                        tell("“${step.name}” is protected.")
+                        null
+                    }
+                    model.reload()
+                },
+                onGoToAccount = {
+                    close()
+                    onOpenAccount()
+                },
+                onDismiss = close,
+                onSessionEnded = model::onSessionEnded,
+                tell = tell,
+            )
+            is ProtectedStep.Unprotect -> UnprotectDialog(
+                client = session.client,
+                info = step.info,
+                name = step.name,
+                onStarted = {
+                    protectedStep = ProtectedStep.Convert(step.info.id, step.name, unprotect = true)
+                    model.reload()
+                },
+                onDismiss = close,
+                onSessionEnded = model::onSessionEnded,
+            )
+            is ProtectedStep.Convert -> ConversionDialog(
+                client = session.client,
+                id = step.id,
+                name = step.name,
+                unprotect = step.unprotect,
+                onFinished = { converted ->
+                    tell(if (step.unprotect) "“${step.name}” is no longer protected." else "“${step.name}” is protected.")
+                    protectedStep = converted.binned.takeIf { it.isNotEmpty() }?.let {
+                        ProtectedStep.Binned(step.name, it)
+                    }
+                    model.reload()
+                },
+                onStopped = { failure ->
+                    val again = if (step.unprotect) "Finish unprotecting" else "Finish protecting"
+                    tell(failure ?: "Stopped. $again in the folder's menu goes on where it stopped.")
+                    close()
+                    model.reload()
+                },
+                onSessionEnded = model::onSessionEnded,
+            )
+            is ProtectedStep.Binned -> BinnedDialog(
+                client = session.client,
+                name = step.name,
+                items = step.items,
+                onDone = { said ->
+                    said?.let(tell)
+                    close()
                 },
             )
         }
@@ -431,6 +604,8 @@ fun BrowseScreen(
 private fun FolderTopBar(
     title: String,
     username: String,
+    /** Locks the protected folder on screen, when it is unlocked. */
+    onLock: (() -> Unit)?,
     onBack: (() -> Unit)?,
     onSearch: () -> Unit,
     onOpenProfile: () -> Unit,
@@ -445,6 +620,11 @@ private fun FolderTopBar(
             }
         },
         actions = {
+            if (onLock != null) {
+                IconButton(onClick = onLock) {
+                    Icon(painterResource(R.drawable.ic_lock), contentDescription = "Lock")
+                }
+            }
             IconButton(onClick = onSearch) {
                 Icon(painterResource(R.drawable.ic_search), contentDescription = "Search")
             }
@@ -582,6 +762,8 @@ internal fun ToolbarItem(label: String, icon: Int, enabled: Boolean, modifier: M
 @Composable
 private fun AddMenu(
     visible: Boolean,
+    /** Uploading and sending, which a protected folder does not take yet. */
+    canUpload: Boolean,
     onDismiss: () -> Unit,
     onNewFolder: () -> Unit,
     onUpload: () -> Unit,
@@ -603,20 +785,22 @@ private fun AddMenu(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                ExtendedFloatingActionButton(
-                    onClick = onSend,
-                    icon = { Icon(painterResource(R.drawable.ic_send), contentDescription = null) },
-                    text = { Text("Send files to a device") },
-                    modifier = Modifier.semantics { contentDescription = "Send files to a device" },
-                    shape = CircleShape,
-                )
-                ExtendedFloatingActionButton(
-                    onClick = onUpload,
-                    icon = { Icon(painterResource(R.drawable.ic_upload_file), contentDescription = null) },
-                    text = { Text("Upload files") },
-                    modifier = Modifier.semantics { contentDescription = "Upload files" },
-                    shape = CircleShape,
-                )
+                if (canUpload) {
+                    ExtendedFloatingActionButton(
+                        onClick = onSend,
+                        icon = { Icon(painterResource(R.drawable.ic_send), contentDescription = null) },
+                        text = { Text("Send files to a device") },
+                        modifier = Modifier.semantics { contentDescription = "Send files to a device" },
+                        shape = CircleShape,
+                    )
+                    ExtendedFloatingActionButton(
+                        onClick = onUpload,
+                        icon = { Icon(painterResource(R.drawable.ic_upload_file), contentDescription = null) },
+                        text = { Text("Upload files") },
+                        modifier = Modifier.semantics { contentDescription = "Upload files" },
+                        shape = CircleShape,
+                    )
+                }
                 ExtendedFloatingActionButton(
                     onClick = onNewFolder,
                     icon = { Icon(painterResource(R.drawable.ic_create_new_folder), contentDescription = null) },
@@ -729,6 +913,7 @@ internal fun EntryRow(
     location: String? = null,
     /** For a search result: what was searched for. */
     highlight: String? = null,
+    protected: RowProtection = RowProtection.NONE,
 ) {
     val colors = MaterialTheme.colorScheme
     val background = if (isSelected) colors.secondaryContainer else Color.Transparent
@@ -763,7 +948,7 @@ internal fun EntryRow(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
             }
-            BadgedTile(entry.icon, state = entry.offlineState.takeIf { progress == null })
+            BadgedTile(entry.icon, state = entry.offlineState.takeIf { progress == null }, lock = protected.root)
             Spacer(modifier = Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -793,7 +978,7 @@ internal fun EntryRow(
                         )
                     }
                 } else {
-                    RowMenu(entry, downloading = progress != null, canDelete, inSearch = location != null, onAction)
+                    RowMenu(entry, downloading = progress != null, canDelete, inSearch = location != null, protected, onAction)
                 }
             }
         }
@@ -814,6 +999,7 @@ private fun RowMenu(
     downloading: Boolean,
     canDelete: Boolean,
     inSearch: Boolean,
+    protected: RowProtection,
     onAction: (RowAction) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -841,6 +1027,29 @@ private fun RowMenu(
                 ActionItem(label, icon, MaterialTheme.colorScheme.onSurface) { choose(action) }
             }
             if (inSearch) item("Show in folder", R.drawable.ic_folder, RowAction.SHOW_IN_FOLDER)
+            // A protected folder, or what is inside one: only what keeps its content encrypted.
+            if (protected.inside || protected.root != null) {
+                protected.root?.let { root ->
+                    when (root.stage) {
+                        ProtectionStage.PROTECTING ->
+                            item("Finish protecting", R.drawable.ic_lock, RowAction.FINISH_PROTECTING)
+                        ProtectionStage.UNPROTECTING ->
+                            item("Finish unprotecting", R.drawable.ic_lock_open, RowAction.FINISH_UNPROTECTING)
+                        ProtectionStage.PROTECTED -> {}
+                    }
+                    if (root.unlocked) {
+                        item("Lock", R.drawable.ic_lock, RowAction.LOCK)
+                    } else {
+                        item("Unlock…", R.drawable.ic_lock_open, RowAction.UNLOCK)
+                    }
+                    if (root.stage == ProtectionStage.PROTECTED) {
+                        item("Unprotect…", R.drawable.ic_lock_open, RowAction.UNPROTECT)
+                    }
+                }
+                item("Details", R.drawable.ic_info, RowAction.DETAILS)
+                item("Rename", R.drawable.ic_edit, RowAction.RENAME)
+                return@Column
+            }
             if (downloading) item("Cancel download", R.drawable.ic_close, RowAction.CANCEL_DOWNLOAD)
             if (entry.kind == EntryKind.FILE && !downloading) {
                 if (viewerFor(entry.mime, entry.size) != null) {
@@ -857,6 +1066,10 @@ private fun RowMenu(
                 item("Remove offline copy", R.drawable.ic_download_off, RowAction.REMOVE_OFFLINE)
             } else if (entry.offlineState == null && !downloading) {
                 item("Make available offline", R.drawable.ic_download, RowAction.KEEP_OFFLINE)
+            }
+            if (entry.kind == EntryKind.FOLDER && protected.canProtect && !inSearch) {
+                item("Protect with security key…", R.drawable.ic_key, RowAction.PROTECT_WITH_KEY)
+                item("Protect with password…", R.drawable.ic_lock, RowAction.PROTECT_WITH_PASSWORD)
             }
             item("Details", R.drawable.ic_info, RowAction.DETAILS)
             item("Rename", R.drawable.ic_edit, RowAction.RENAME)
@@ -950,10 +1163,12 @@ internal fun localDate(time: Instant): String = DateUtils.formatDateTime(
 
 /** A node's tile, with the desktop client's badge in the corner once it is kept on the phone. */
 @Composable
-private fun BadgedTile(icon: EntryIcon, state: OfflineState?) {
+private fun BadgedTile(icon: EntryIcon, state: OfflineState?, lock: ProtectedInfo? = null) {
     Box {
         NodeTile(icon)
-        if (state != null) {
+        if (lock != null) {
+            LockBadge(unlocked = lock.unlocked, modifier = Modifier.align(Alignment.BottomEnd))
+        } else if (state != null) {
             val (drawable, label, tint) = when (state) {
                 OfflineState.SYNCED -> Triple(
                     R.drawable.ic_check_circle,
@@ -982,6 +1197,44 @@ private fun BadgedTile(icon: EntryIcon, state: OfflineState?) {
                 )
             }
         }
+    }
+}
+
+/**
+ * The badge of a protected folder: a closed padlock while it is locked, an open one on the
+ * primary colour while it is unlocked, so the two differ in shape and colour.
+ */
+@Composable
+private fun LockBadge(unlocked: Boolean, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier
+            .offset(x = BADGE_OVERHANG, y = BADGE_OVERHANG)
+            .background(colors.surface, CircleShape)
+            .padding(BADGE_PADDING)
+            .background(if (unlocked) colors.primary else colors.surfaceVariant, CircleShape)
+            .padding(LOCK_BADGE_INSET),
+    ) {
+        Icon(
+            painterResource(if (unlocked) R.drawable.ic_lock_open else R.drawable.ic_lock_badge),
+            contentDescription = if (unlocked) "Protected, unlocked" else "Protected, locked",
+            tint = if (unlocked) colors.onPrimary else colors.onSurfaceVariant,
+            modifier = Modifier.size(LOCK_BADGE_SIZE),
+        )
+    }
+}
+
+/** What a row's menu needs to know of protected folders. */
+internal data class RowProtection(
+    /** The row is inside a protected folder. */
+    val inside: Boolean,
+    /** The row is a protected folder: this one. */
+    val root: ProtectedInfo?,
+    /** The row is a folder that may be protected. */
+    val canProtect: Boolean,
+) {
+    companion object {
+        val NONE = RowProtection(inside = false, root = null, canProtect = false)
     }
 }
 
