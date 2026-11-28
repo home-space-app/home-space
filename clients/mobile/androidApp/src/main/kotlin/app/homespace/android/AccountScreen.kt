@@ -108,7 +108,7 @@ private const val NO_PASSKEY_HERE =
         "cannot use yet. Do this in the web app instead."
 
 /** A change the server wants the user to confirm first, and what to do once they did. */
-private class Confirming(val detail: String, val methods: List<ConfirmMethod>, val retry: () -> Unit)
+internal class Confirming(val detail: String, val methods: List<ConfirmMethod>, val retry: () -> Unit)
 
 /** The dialogs of the Account screen, one at a time. */
 private sealed interface AccountDialog {
@@ -550,7 +550,7 @@ private fun SignInKeyRow(key: SignInKey, onRename: () -> Unit, onRemove: () -> U
 }
 
 /** What a dialog with a secret in it passes: it does not close when tapped beside. */
-private val KeepOpen = DialogProperties(dismissOnClickOutside = false)
+internal val KeepOpen = DialogProperties(dismissOnClickOutside = false)
 
 @Composable
 private fun ChangePasswordDialog(
@@ -597,7 +597,7 @@ private fun ChangePasswordDialog(
 }
 
 @Composable
-private fun PasswordField(label: String, value: String, onChange: (String) -> Unit) {
+internal fun PasswordField(label: String, value: String, onChange: (String) -> Unit) {
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
@@ -747,7 +747,7 @@ private fun ConfirmRemoval(
 
 /** Codes or a key shown once, with ways to keep them; it closes only once they are kept. */
 @Composable
-private fun SecretDialog(
+internal fun SecretDialog(
     title: String,
     note: String,
     secret: String,
@@ -801,7 +801,7 @@ private fun copySecret(context: Context, label: String, secret: String) {
 }
 
 @Composable
-private fun ConfirmItsYouDialog(
+internal fun ConfirmItsYouDialog(
     client: CoreClient,
     confirming: Confirming,
     onConfirmed: () -> Unit,
@@ -1061,7 +1061,7 @@ private fun explain(adding: Boolean, keys: EncryptionKeys, nfc: Boolean): String
 
 /** What the security key step says, and its PIN when it asks for one. */
 @Composable
-private fun KeySteps(prompt: KeyPrompt, pin: String, onPin: (String) -> Unit) {
+internal fun KeySteps(prompt: KeyPrompt, pin: String, onPin: (String) -> Unit) {
     val asked = prompt.pinOf
     if (asked != null) {
         Text("Enter the PIN of “$asked”.")
@@ -1082,7 +1082,7 @@ private fun KeySteps(prompt: KeyPrompt, pin: String, onPin: (String) -> Unit) {
     }
 }
 
-private tailrec fun Context.activity(): Activity? = when (this) {
+internal tailrec fun Context.activity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.activity()
     else -> null

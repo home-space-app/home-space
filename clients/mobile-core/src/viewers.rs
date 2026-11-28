@@ -12,7 +12,7 @@ use client_core::{
 };
 use protocol::{Node, TicketRequest};
 
-use crate::{CoreClient, CoreError, Entry, files, off_ui_thread, parse_id};
+use crate::{CoreClient, CoreError, Entry, files, off_ui_thread, parse_id, protected};
 
 /// The viewers of the app: the shared ones and video, which the phone's player plays, plus the
 /// types the phone decodes, which the app adds with [`add_viewer_types`] when it starts.
@@ -179,12 +179,17 @@ impl CoreClient {
         let id = parse_id(&id)?;
         let client = self.inner.clone();
         let lost_and_found = *self.lost_and_found.lock().expect("lost and found lock");
+        let protection = self.protection.clone();
         off_ui_thread(async move {
             let node = client.get(id).await?;
             let listing = match (node.parent_id, lost_and_found) {
                 (None, Some(found)) => client.list_home(found).await,
                 (parent, _) => client.list(parent).await,
             }?;
+            let (node, listing) = match protected::inside_of(&client, &protection, &node).await? {
+                Some(inside) => (inside.open_node(node), inside.open_listing(listing)),
+                None => (node, listing),
+            };
             Ok(gallery_of(&app_viewers(), &listing, &node))
         })
         .await
@@ -200,10 +205,26 @@ impl CoreClient {
     ) -> Result<Entry, CoreError> {
         let id = parse_id(&id)?;
         let client = self.inner.clone();
+        let protection = self.protection.clone();
         off_ui_thread(async move {
             let bytes = doc_for(format).encode(&text);
-            let node = client.replace_with_bytes(id, None, bytes).await?;
-            Ok(Entry::from(node))
+            let inside = if protected::any(&client, &protection).await? {
+                let node = client.get(id).await?;
+                protected::inside_of(&client, &protection, &node).await?
+            } else {
+                None
+            };
+            match inside {
+                Some(inside) => {
+                    let sealed = inside.encrypt(&bytes)?;
+                    let node = client.replace_with_bytes(id, None, sealed).await?;
+                    Ok(Entry::from(inside.open_node(node)))
+                }
+                None => {
+                    let node = client.replace_with_bytes(id, None, bytes).await?;
+                    Ok(Entry::from(node))
+                }
+            }
         })
         .await
     }
@@ -216,8 +237,29 @@ impl CoreClient {
         let id = parse_id(id)?;
         let client = self.inner.clone();
         let local = self.files.clone();
+        let protection = self.protection.clone();
         off_ui_thread(async move {
             let node = client.get(id).await?;
+            // Inside a protected folder: the name and type open, and the content is decrypted.
+            if let Some(inside) = protected::inside_of(&client, &protection, &node).await? {
+                let node = inside.open_node(node);
+                let limit = app_viewers()
+                    .viewer_for_node(&node)
+                    .map(|viewer| viewer.max_bytes)
+                    .ok_or_else(|| no_viewer(&node))?;
+                let sealed = client
+                    .download(id)
+                    .await?
+                    .bytes()
+                    .await
+                    .map_err(transport)?;
+                let bytes = inside.decrypt(&sealed)?;
+                return if u64::try_from(bytes.len()).is_ok_and(|len| len <= limit) {
+                    Ok((node, bytes))
+                } else {
+                    Err(too_large(&node))
+                };
+            }
             let limit = app_viewers()
                 .viewer_for_node(&node)
                 .map(|viewer| viewer.max_bytes)
@@ -309,7 +351,7 @@ fn too_large(node: &Node) -> CoreError {
     }
 }
 
-fn transport(err: reqwest::Error) -> CoreError {
+pub(crate) fn transport(err: reqwest::Error) -> CoreError {
     CoreError::Unreachable {
         detail: err.to_string(),
     }

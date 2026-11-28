@@ -128,7 +128,10 @@ class HomeSpaceDocuments : DocumentsProvider() {
         sortOrder: String?,
     ): Cursor {
         val parent = parentDocumentId.takeUnless { it == HOME_ID }
-        val entries = call { session().client.list(parent) }
+        val client = session().client
+        // Protected folders stay in the app: other apps would get their files in plain.
+        val protected = call { client.protectedFolders() }.map { it.id }.toSet()
+        val entries = call { client.list(parent) }.filter { it.id !in protected }
         val cursor = MatrixCursor(projection ?: DOCUMENT_COLUMNS)
         cursor.setNotificationUri(appContext.contentResolver, childrenUri(parentDocumentId))
         for (entry in entries) {

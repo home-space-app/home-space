@@ -128,13 +128,13 @@ pub trait SecurityKeys: Send + Sync {
 
 /// [`SecurityKeys`] as `vault-core` asks for them. It keeps the app's failure, which a
 /// [`ProtectedError`] only carries as text, so a cancel stays a cancel.
-struct Asked {
+pub(crate) struct Asked {
     keys: Arc<dyn SecurityKeys>,
     failure: Arc<Mutex<Option<KeyFailure>>>,
 }
 
 impl Asked {
-    fn new(keys: Arc<dyn SecurityKeys>) -> Self {
+    pub(crate) fn new(keys: Arc<dyn SecurityKeys>) -> Self {
         Self {
             keys,
             failure: Arc::new(Mutex::new(None)),
@@ -163,7 +163,7 @@ impl Asked {
     }
 
     /// What failed: the app's own failure when it had one, otherwise `error`.
-    fn error(&self, error: ProtectedError) -> CoreError {
+    pub(crate) fn error(&self, error: ProtectedError) -> CoreError {
         match self.failure.lock().ok().and_then(|mut kept| kept.take()) {
             Some(KeyFailure::Cancelled) => CoreError::Cancelled,
             Some(KeyFailure::Failed { detail }) => failed(KEY_CODE, detail),
@@ -373,7 +373,7 @@ fn encryption_keys(vault: &Vault) -> EncryptionKeys {
 }
 
 /// Opens `vault` with `opener` and runs `action` with its key.
-fn open<T>(
+pub(crate) fn open<T>(
     vault: &Vault,
     user: UserId,
     opener: &VaultOpener,
@@ -395,7 +395,7 @@ fn open<T>(
 }
 
 /// Runs `work`, which waits for the user's security key, on a thread that may block.
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, CoreError> + Send + 'static,
 ) -> Result<T, CoreError> {
     tokio::task::spawn_blocking(work)
@@ -403,7 +403,7 @@ async fn blocking<T: Send + 'static>(
         .map_err(|err| failed(VAULT_CODE, err.to_string()))?
 }
 
-fn failed(code: &str, detail: String) -> CoreError {
+pub(crate) fn failed(code: &str, detail: String) -> CoreError {
     CoreError::Failed {
         code: code.to_owned(),
         detail,
