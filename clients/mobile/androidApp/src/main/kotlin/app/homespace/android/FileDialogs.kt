@@ -80,6 +80,7 @@ private val DETAILS_TILE_SIZE = 72.dp
 private val PICKER_ROW_HEIGHT = 56.dp
 internal const val WORKING = "Working…"
 private const val HOME = "Home"
+private const val TEXT_EXTENSION = "txt"
 /** How many names a summary of shared files spells out. */
 private const val SUMMARY_NAMES = 3
 
@@ -91,6 +92,8 @@ sealed interface FileAction {
     data class Delete(val entries: List<Entry>) : FileAction
     /** A new folder in the folder `parentId`, or Home when null. */
     data class NewFolder(val parentId: String?) : FileAction
+    /** A new, empty text file in the folder `parentId`, or Home when null, to write in the editor. */
+    data class NewTextFile(val parentId: String?) : FileAction
     /** Files and folders of the server, to send to a device. */
     data class Send(val entries: List<Entry>) : FileAction
     /** Files picked on this phone, to send to a device. */
@@ -111,6 +114,8 @@ internal fun FileDialog(
     onSessionEnded: () -> Unit,
     /** What the details sheet's buttons ask for. */
     onRowAction: (Entry, RowAction) -> Unit,
+    /** A text file was created, to open in the editor. */
+    onCreatedText: (Entry) -> Unit,
 ) {
     when (action) {
         is FileAction.Details -> DetailsSheet(action.entry, client, onDismiss, onSessionEnded, onRowAction)
@@ -127,6 +132,13 @@ internal fun FileDialog(
             confirm = "Create",
             initial = "",
             save = { client.createFolder(action.parentId, it) },
+            onDismiss, onDone, onSessionEnded,
+        )
+        is FileAction.NewTextFile -> NameDialog(
+            title = "New text file",
+            confirm = "Create",
+            initial = "",
+            save = { onCreatedText(client.createTextFile(action.parentId, textFileName(it))) },
             onDismiss, onDone, onSessionEnded,
         )
         is FileAction.Move -> MoveDialog(action.entries, client, onDismiss, onDone, onSessionEnded)
@@ -152,6 +164,10 @@ internal fun FileDialog(
         is FileAction.Share -> ShareLinkDialog(action.entries, owner, client, onDismiss, onSessionEnded)
     }
 }
+
+/** `name` as typed for a new text file: `.txt` is added when it has no extension. */
+internal fun textFileName(name: String): String =
+    if (name.lastIndexOf('.') > 0) name else "$name.$TEXT_EXTENSION"
 
 /** Sends files picked on this phone, which go up in the background once a device is chosen. */
 @Composable

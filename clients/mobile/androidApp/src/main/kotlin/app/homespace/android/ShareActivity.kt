@@ -18,6 +18,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -29,26 +32,33 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.homespace_core.CoreException
 
 /** What the share screen is showing. */
-private enum class ShareStep { CHOOSE, SAVE, SEND }
+private enum class ShareStep { CHOOSE, SAVE, NAME, SEND }
 
 /** What is known about who is signed in. */
 private sealed interface ShareSession {
@@ -61,7 +71,8 @@ private sealed interface ShareSession {
 /**
  * Takes files another app shares, such as a mail attachment, or text, such as a link to a video:
  * Save puts them into a folder of the user's Home Space, Send sends them to a device. Text goes as
- * a file of its own, named after this phone and the time.
+ * a file of its own: saved, it is named by the user once the folder is picked, or after this phone
+ * and the time when they skip that; sent, it has the second name.
  */
 class ShareActivity : ComponentActivity() {
     /** The file shared text was written to; it goes with this screen. */
@@ -73,6 +84,7 @@ class ShareActivity : ComponentActivity() {
         val uris = sharedUris(intent)
         // A file wins over the text that comes with it, which is a caption at most.
         val text = if (uris.isEmpty()) sharedText(intent) else null
+        val subject = if (text != null) sharedSubject(intent) else null
         if (uris.isEmpty() && text == null) {
             Toast.makeText(this, "There is nothing to save or send.", Toast.LENGTH_LONG).show()
             finish()
@@ -86,7 +98,7 @@ class ShareActivity : ComponentActivity() {
                 ThemeMode.DARK -> true
             }
             HomeSpaceTheme(dark = dark, useSystemColours = store.useSystemColours) {
-                Surface { ShareScreen(uris, text) }
+                Surface { ShareScreen(uris, text, subject) }
             }
         }
     }
@@ -98,10 +110,13 @@ class ShareActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun ShareScreen(uris: List<Uri>, text: String?) {
+    private fun ShareScreen(uris: List<Uri>, text: String?, subject: String?) {
         var session by remember { mutableStateOf<ShareSession>(ShareSession.Loading) }
         var shared by remember { mutableStateOf<SharedFiles?>(null) }
         var step by rememberSaveable { mutableStateOf(ShareStep.CHOOSE) }
+        // The folder picked for text, which is named next; its id is null for Home.
+        var folderId by rememberSaveable { mutableStateOf<String?>(null) }
+        var folderName by rememberSaveable { mutableStateOf("") }
         LaunchedEffect(Unit) {
             session = try {
                 shared = withContext(Dispatchers.IO) {
@@ -146,21 +161,112 @@ class ShareActivity : ComponentActivity() {
             SaveToFolderDialog(
                 summary = sharedSummary(files),
                 client = ready.active.client,
-                save = { folder, name -> withContext(Dispatchers.IO) { queueUploads(ready.active, files, folder, name) } },
+                save = { folder, name ->
+                    if (files.text != null) {
+                        folderId = folder
+                        folderName = name
+                    } else {
+                        withContext(Dispatchers.IO) { queueUploads(ready.active, files, folder, name) }
+                    }
+                },
                 onDismiss = { step = ShareStep.CHOOSE },
                 onSaved = { folder ->
-                    toast(
-                        when {
-                            files.text != null -> "Saving the text to $folder"
-                            files.uris.size == 1 -> "Uploading to $folder"
-                            else -> "Uploading ${files.uris.size} files to $folder"
-                        },
-                    )
-                    finish()
+                    if (files.text != null) {
+                        step = ShareStep.NAME
+                    } else {
+                        toast(if (files.uris.size == 1) "Uploading to $folder" else "Uploading ${files.uris.size} files to $folder")
+                        finish()
+                    }
                 },
                 onSessionEnded = onSessionEnded,
             )
         }
+        if (ready != null && files != null && step == ShareStep.NAME) {
+            NameTextDialog(
+                shared = files,
+                folder = folderName,
+                suggested = subject,
+                save = { named ->
+                    withContext(Dispatchers.IO) { queueUploads(ready.active, named, folderId, folderName) }
+                },
+                onBack = { step = ShareStep.SAVE },
+                onSaved = {
+                    toast("Saving the text to $folderName")
+                    finish()
+                },
+            )
+        }
+    }
+
+    /**
+     * Names shared text on its way into `folder`, starting from `suggested`, such as a note's
+     * title. Skip keeps the name it has, after this phone and the time, which the empty field
+     * shows; a file of either name in the folder gets a new version. Back returns to the folder
+     * picker.
+     */
+    @Composable
+    private fun NameTextDialog(
+        shared: SharedFiles,
+        folder: String,
+        suggested: String?,
+        save: suspend (SharedFiles) -> Unit,
+        onBack: () -> Unit,
+        onSaved: () -> Unit,
+    ) {
+        var name by rememberSaveable { mutableStateOf(suggested.orEmpty()) }
+        var saving by remember { mutableStateOf(false) }
+        var error by remember { mutableStateOf<String?>(null) }
+        val scope = rememberCoroutineScope()
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        val typed = name.isNotBlank()
+        fun go(named: SharedFiles) {
+            saving = true
+            error = null
+            scope.launch {
+                try {
+                    save(named)
+                    onSaved()
+                } catch (e: CoreException) {
+                    error = e.fileMessage()
+                    saving = false
+                }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { if (!saving) onBack() },
+            title = { Text("Save as") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "In $folder",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        singleLine = true,
+                        enabled = !saving,
+                        label = { Text("Name") },
+                        placeholder = { Text(shared.names.first(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        isError = error != null,
+                        supportingText = error?.let { message -> { Text(message) } },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { if (typed && !saving) go(shared.named(name)) }),
+                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = typed && !saving, onClick = { go(shared.named(name)) }) {
+                    Text(if (saving) "Saving…" else "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !saving, onClick = { go(shared) }) { Text("Skip") }
+            },
+        )
     }
 
     /**
@@ -339,6 +445,15 @@ private fun sharedUris(intent: Intent?): List<Uri> {
     // Only content the sharing app hands over; a file path could point into this app's own data.
     return uris.filter { it.scheme == "content" }
 }
+
+/** The title that comes with shared text, such as a note's, as a name to start from. */
+private fun sharedSubject(intent: Intent?): String? =
+    (intent?.getCharSequenceExtra(Intent.EXTRA_SUBJECT) ?: intent?.getCharSequenceExtra(Intent.EXTRA_TITLE))
+        ?.toString()
+        ?.lineSequence()
+        ?.firstOrNull()
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
 
 /** The text of a `SEND` share, such as a link or a note, if it has any. */
 private fun sharedText(intent: Intent?): String? {

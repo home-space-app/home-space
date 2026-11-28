@@ -501,6 +501,10 @@ fun BrowseScreen(
                     adding = false
                     action = FileAction.NewFolder(path.lastOrNull()?.id)
                 },
+                onNewTextFile = {
+                    adding = false
+                    action = FileAction.NewTextFile(path.lastOrNull()?.id)
+                },
                 onUpload = {
                     adding = false
                     pickFiles.launch(arrayOf(ANY_FILE))
@@ -637,6 +641,7 @@ fun BrowseScreen(
             },
             onSessionEnded = model::onSessionEnded,
             onRowAction = ::handle,
+            onCreatedText = { entry -> model.editNewText(session, entry) },
         )
     }
 }
@@ -804,12 +809,13 @@ internal fun ToolbarItem(label: String, icon: Int, enabled: Boolean, modifier: M
 @Composable
 private fun AddMenu(
     visible: Boolean,
-    /** Uploading: a folder being unprotected takes nothing. */
+    /** Uploading and new text files: a folder being unprotected takes nothing. */
     canUpload: Boolean,
     /** Sending to a device, which does not keep files encrypted. */
     canSend: Boolean,
     onDismiss: () -> Unit,
     onNewFolder: () -> Unit,
+    onNewTextFile: () -> Unit,
     onUpload: () -> Unit,
     onSend: () -> Unit,
 ) {
@@ -844,6 +850,15 @@ private fun AddMenu(
                         icon = { Icon(painterResource(R.drawable.ic_upload_file), contentDescription = null) },
                         text = { Text("Upload files") },
                         modifier = Modifier.semantics { contentDescription = "Upload files" },
+                        shape = CircleShape,
+                    )
+                }
+                if (canUpload) {
+                    ExtendedFloatingActionButton(
+                        onClick = onNewTextFile,
+                        icon = { Icon(painterResource(R.drawable.ic_edit_document), contentDescription = null) },
+                        text = { Text("New text file") },
+                        modifier = Modifier.semantics { contentDescription = "New text file" },
                         shape = CircleShape,
                     )
                 }

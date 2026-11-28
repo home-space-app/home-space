@@ -65,8 +65,15 @@ sealed interface OpenViewer {
     }
 }
 
-/** The text viewer: read-only until Edit, then a plain editor with Cancel and Save. */
-class TextViewerState(override val entry: Entry, private val viewerEditable: Boolean) : OpenViewer {
+/**
+ * The text viewer: read-only until Edit, then a plain editor with Cancel and Save. With
+ * `editOnLoad`, as for a file just created, it opens in the editor.
+ */
+class TextViewerState(
+    override val entry: Entry,
+    private val viewerEditable: Boolean,
+    private var editOnLoad: Boolean = false,
+) : OpenViewer {
     var file by mutableStateOf<TextFile?>(null)
         private set
     var error by mutableStateOf<String?>(null)
@@ -88,6 +95,10 @@ class TextViewerState(override val entry: Entry, private val viewerEditable: Boo
         scope.launch {
             try {
                 file = client.readText(entry.id)
+                if (editOnLoad) {
+                    editOnLoad = false
+                    edit()
+                }
             } catch (_: CoreException.Unauthorized) {
                 onSessionEnded()
             } catch (e: CoreException) {

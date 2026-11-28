@@ -1,5 +1,6 @@
 Feature: Search, new folders and uploads on mobile
-  The Android and iOS apps find files by name, create folders, and upload files the user picks. Sync
+  The Android and iOS apps find files by name, create folders and text files, and upload files the
+  user picks. Sync
   has its own feature file, mobile-sync.feature.
 
   Background:
@@ -52,6 +53,31 @@ Feature: Search, new folders and uploads on mobile
       Given a folder "Fresh" in Home
       When alice creates a folder "Fresh" in Home
       Then the dialog stays open and says the name exists
+
+  # --- New text files ----------------------------------------------------------------------
+
+  Rule: A new text file goes in the folder on screen and opens in the editor, on Android
+
+    Scenario: Creating a text file
+      Given alice is in "Docs"
+      When alice picks "New text file" in the New menu and names it "Shopping"
+      Then an empty "Shopping.txt" appears in "Docs"
+      And it opens in the text editor, so that saving stores what she wrote (see file-viewers.feature)
+
+    Scenario: A name with an extension keeps it
+      When alice creates a text file "notes.md"
+      Then the file is called "notes.md"
+
+    Scenario: The name is taken
+      Given a file "Shopping.txt" in Home
+      When alice creates a text file "Shopping" in Home
+      Then the dialog stays open and says the name exists
+      And "Shopping.txt" keeps its content
+
+    Scenario: Inside an unlocked protected folder
+      Given alice is in the unlocked protected folder "Vault"
+      When alice creates a text file "Secrets"
+      Then "Secrets.txt" goes up encrypted, under a sealed name
 
   # --- Uploads -----------------------------------------------------------------------------
 
@@ -199,13 +225,26 @@ Feature: Search, new folders and uploads on mobile
       And picks Send and her laptop
       Then a transfer of the photo goes to her laptop
 
+    Scenario: Shared text is named once the folder is picked, on Android
+      When alice shares the text "remember the milk" from another app
+      And picks Save and the folder "Notes"
+      Then she is asked for a name, starting from the title the other app gave it, if any
+      When she types "Groceries" and picks Save
+      Then a file "Groceries" in "Notes" holds the text
+
+    Scenario: Shared text under a name that is taken becomes a new version
+      Given a file "Groceries" in "Notes"
+      When alice shares text and saves it to "Notes" as "Groceries"
+      Then the text is the new version of "Groceries"
+
     Scenario: Shared text goes as a file named after the phone
       When alice shares the text "remember the milk" from another app and saves it
+      And skips naming it, as iOS always does
       Then a file named after the phone and the time holds the text
 
     Scenario: Shared links go as a list of links
       When alice shares a web page's link from a browser and saves it
-      Then a ".uris" file named after the phone and the time holds the link
+      Then a ".uris" file holds the link, under the name she typed or else after the phone and the time
 
     Scenario: Without a session for the share sheet
       Given the app has no session ready for its share sheet, as on iOS before the app is opened

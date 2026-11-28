@@ -79,9 +79,19 @@ impl Client {
             auto_upload: false,
             transfer_item_id: None,
         };
-        let bytes = &bytes;
+        self.upload_bytes(&request, &bytes).await
+    }
+
+    /// Uploads `bytes`, which `request.size` counts, as `request` says, in resumable chunks, and
+    /// returns the stored file.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn upload_bytes(
+        &self,
+        request: &CreateUpload,
+        bytes: &[u8],
+    ) -> Result<Node, ApiError> {
         self.upload_resumable(
-            &request,
+            request,
             |offset, len| async move {
                 let start = usize::try_from(offset).map_err(std::io::Error::other)?;
                 let end = start.saturating_add(len).min(bytes.len());
