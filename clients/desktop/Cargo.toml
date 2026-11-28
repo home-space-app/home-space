@@ -78,8 +78,10 @@ identifier = "io.github.indomitable.home-space"
 icon = ["packaging/home-space.icns"]
 category = "public.app-category.productivity"
 short_description = "Browse and transfer your home-space files"
+
+[package.metadata.bundle.osx]
 # home-space:// links, which the web client opens folders in the app with.
-osx_url_schemes = ["home-space"]
+url_schemes = ["home-space"]
 
 # Linux packages, built by the release workflow from an existing release build:
 #   cargo build --release -p desktop --features keyring
