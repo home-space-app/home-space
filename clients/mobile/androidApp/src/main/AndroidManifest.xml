@@ -20,6 +20,15 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Encryption keys: a security key held to the back of the phone, or plugged in. Neither is
+         needed to install the app. -->
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-feature
+        android:name="android.hardware.nfc"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.usb.host"
+        android:required="false" />
 
     <!-- No backups: the saved session can't be read without this device's Keystore key.
          No networkSecurityConfig: the Rust client's sockets don't go through one, and the only

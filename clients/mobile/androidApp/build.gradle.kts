@@ -9,7 +9,11 @@ plugins {
 
 android {
     namespace = "app.homespace.android"
-    compileSdk = libs.versions.android.compileSdk.get().toInt()
+    compileSdk {
+        version = release(libs.versions.android.compileSdk.get().toInt()) {
+            minorApiLevel = libs.versions.android.compileSdkMinor.get().toInt()
+        }
+    }
 
     defaultConfig {
         applicationId = "app.homespace.android"
@@ -56,7 +60,7 @@ abstract class RustCoreTask @Inject constructor(private val exec: ExecOperations
 
 val clientsDir = rootProject.layout.projectDirectory.dir("..")
 val rustSources = files(
-    listOf("mobile-core", "api-client", "client-core", "../shared/protocol").map { crate ->
+    listOf("mobile-core", "api-client", "client-core", "../shared/protocol", "../shared/vault-core").map { crate ->
         clientsDir.dir(crate).asFileTree.matching {
             include("src/**", "Cargo.toml")
         }
@@ -139,6 +143,9 @@ dependencies {
     // The video viewer's player.
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.ui)
+    // Encryption keys: security keys over USB and NFC.
+    implementation(libs.yubikit.android)
+    implementation(libs.yubikit.fido)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)

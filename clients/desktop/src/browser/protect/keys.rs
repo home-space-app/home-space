@@ -979,12 +979,12 @@ impl Dialog {
                     .on_submit(Message::Submit)
                     .id(FIRST_INPUT);
                 let explain = if vault.is_some() {
-                    "A key you already have opens your folder keys, or the recovery key does; \
+                    "A key you already have opens your encryption keys, or the recovery key does; \
                      then the new key is added. Plug them in together, or one after the other \
                      when asked. The new key needs a PIN."
                 } else {
                     "Plug in the key to add, alone. It needs a PIN; you touch it twice: once to \
-                     make its folder key, once to check it."
+                     make its encryption key, once to check it."
                 };
                 let mut lines = column![
                     parts::dialog_head("Add an encryption key", explain),
