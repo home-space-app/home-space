@@ -43,10 +43,10 @@ pub enum ProtectedError {
     #[error("This security key does not open your folders.")]
     KeyDoesNotOpen,
     /// The vault has no recovery key to open it with.
-    #[error("There is no recovery key for your folder keys.")]
+    #[error("There is no recovery key for your encryption keys.")]
     NoRecoveryKey,
     /// The folder's secret is wrapped under another vault key than the one listed.
-    #[error("Your folder keys changed meanwhile. Try again.")]
+    #[error("Your encryption keys changed meanwhile. Try again.")]
     VaultChanged,
     /// The security key could not be asked; the text is the platform's, for the user.
     #[error("{0}")]

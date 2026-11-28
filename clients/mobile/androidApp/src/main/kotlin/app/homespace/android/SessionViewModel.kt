@@ -890,6 +890,7 @@ private const val SIGN_IN_FAILED = "Signing in failed. Please try again."
 internal fun CoreException.fileMessage(): String = when (this) {
     is CoreException.Failed -> detail.replaceFirstChar { it.uppercase() }
     is CoreException.Unreachable -> "Could not reach the server"
+    is CoreException.ReauthenticationRequired -> detail
     else -> message.orEmpty()
 }
 
@@ -907,5 +908,6 @@ private fun CoreException.signInMessage(): String = when (this) {
     is CoreException.Unreachable -> "Could not reach the server"
     is CoreException.Failed -> detail
     is CoreException.Unauthorized -> "Your session has ended. Please sign in again."
+    is CoreException.ReauthenticationRequired -> detail
     is CoreException.InvalidId, is CoreException.Cancelled -> SIGN_IN_FAILED
 }

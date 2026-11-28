@@ -681,6 +681,19 @@ dialog says so.
 
 ## Mobile (phase 5)
 
+- **Android, step 1 (done):** Settings → Account (`AccountScreen.kt`), as on the desktop: profile,
+  password, authenticator app and recovery codes, sign-in keys (rename, remove; adding opens the web
+  app), and encryption keys: add one, create or replace the recovery key, remove one. `mobile-core`
+  has the calls (`account.rs`, `vault.rs`); the security key is the app's `SecurityKeys` (yubikit
+  3.3, `SecurityKeyRing.kt`), which `mobile-core` asks for `hmac-secret` and a new credential from
+  a thread that may block. Adding a key first finds which of the user's keys is offered, without a
+  PIN, then asks its PIN, then the new key's; over NFC the PIN is asked before the key is held up.
+  The key work is prepared apart from sending it (`prepare_encryption_key`, `send_unlocker`), so
+  confirming it is the user resends it without asking the keys again. Not yet: replacing the vault
+  key after losing a key, and signing in with a code in the app (the browser sign-in does it).
+- **Android, step 2:** protected folders themselves: browsing and unlocking with a password or a
+  key, the Protect dialog with its explanation and the PIN step, conversion with progress, opening
+  files in the viewers.
 - **Android:** `yubikit-android` (FIDO2 over USB-C and NFC, with `hmac-secret`) through mobile-core.
   Using the raw CTAP2 session instead of Android Credential Manager avoids needing a Digital
   Asset Links file on every self-hosted server. Implemented in Kotlin, behind the same

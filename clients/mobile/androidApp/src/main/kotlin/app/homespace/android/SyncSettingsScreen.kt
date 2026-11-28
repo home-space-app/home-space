@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -139,6 +140,13 @@ fun SettingsScreen(
                 },
                 trailingContent = { Chevron() },
                 modifier = Modifier.clickable { onOpenPage(SubPage.PROFILE) },
+            )
+            ListItem(
+                leadingContent = { LeadingIcon(R.drawable.ic_key) },
+                headlineContent = { Text("Account") },
+                supportingContent = { Text("Password, two-factor sign-in and encryption keys") },
+                trailingContent = { Chevron() },
+                modifier = Modifier.clickable { onOpenPage(SubPage.ACCOUNT) }.testTag("settings.account"),
             )
             HorizontalDivider()
             SectionHeader("Files")

@@ -17,6 +17,7 @@ use client_core::{
 };
 use protocol::{DeviceInfo, NodeId, NodeKind, OnConflict, paths};
 
+mod account;
 #[cfg(target_os = "android")]
 mod android;
 mod autoupload;
@@ -31,9 +32,11 @@ mod shares;
 mod transfers;
 mod trash;
 mod uploads;
+mod vault;
 mod version;
 mod viewers;
 
+pub use account::{Account, AppEnrolment, ConfirmMethod, QrMatrix, SignInKey};
 pub use autoupload::{
     AutoUpload, AutoUploadListener, LocalItem, LocalSources, PassSummary, SourceKind, SyncSettings,
     UploadSource,
@@ -44,6 +47,9 @@ pub use files::DownloadListener;
 pub use offline::{OfflineProblem, OfflineState, OfflineStatus};
 pub use shares::{ShareExpiry, ShareForm, ShareFormState, ShareSaved};
 pub use transfers::{SendFile, SendTarget, TransferLists, TransferRow, TransferStatus};
+pub use vault::{
+    EncryptionKey, EncryptionKeys, KeyFailure, PreparedUnlocker, SecurityKeys, VaultOpener,
+};
 pub use version::{UpdateLabels, UpdateOffer, VersionCheck, VersionTone};
 pub use viewers::{Gallery, ImageFile, PdfFile, TextFile, TextFormat, ViewerInfo, ViewerKind};
 
@@ -123,6 +129,13 @@ pub enum CoreError {
     /// The download was stopped by [`CoreClient::cancel_download`] or by signing out.
     #[error("the download was cancelled")]
     Cancelled,
+    /// The change needs the user to confirm it is them first, in one of `methods`; then it can
+    /// be sent again. With none of them, they confirm in the web app.
+    #[error("{detail}")]
+    ReauthenticationRequired {
+        detail: String,
+        methods: Vec<ConfirmMethod>,
+    },
 }
 
 /// A foreign implementation threw something other than a `CoreError`.
@@ -139,6 +152,14 @@ impl From<ApiError> for CoreError {
     fn from(err: ApiError) -> Self {
         if err == ApiError::Unauthorized {
             Self::Unauthorized
+        } else if let ApiError::ReauthenticationRequired { message, methods } = err {
+            Self::ReauthenticationRequired {
+                detail: message,
+                methods: methods
+                    .into_iter()
+                    .filter_map(ConfirmMethod::from_auth)
+                    .collect(),
+            }
         } else if err.is_unreachable() {
             Self::Unreachable {
                 detail: last_cause(&err.to_string()).to_owned(),

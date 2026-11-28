@@ -26,6 +26,7 @@ client-core.workspace = true
 futures = "0.3"
 hex = "0.4.3"
 protocol.workspace = true
+qrcode = { version = "0.14", default-features = false }
 rand = "0.10.3"
 reqwest.workspace = true
 rusqlite = { version = "0.43.0", features = ["bundled"] }
@@ -41,6 +42,8 @@ tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
 uniffi = "0.32.2"
 url = "2"
 uuid = { version = "1.29.0", features = ["v4"] }
+vault-core.workspace = true
+zeroize = "1.9.1"
 
 # Android's certificate checks run in the JVM, so the verifier needs a handle on it (see `android`).
 [target.'cfg(target_os = "android")'.dependencies]
