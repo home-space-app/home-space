@@ -6,7 +6,7 @@ use std::{
 
 use iced::{
     Alignment, Element, Length, Task,
-    widget::{Row, button, column, container, progress_bar, row, scrollable, space, text},
+    widget::{Row, button, column, container, progress_bar, row, scrollable, text},
 };
 
 use client_core::{format::human_size, labels::HOME};
@@ -24,9 +24,10 @@ use crate::{
     icons::{ICON_SIZE, Icon, Tint},
     locale::short_date,
     sync::{
-        self, Activity, Badge, Command, Commands, ItemState, LocalFiles, Mapping, Outage, Status,
+        self, Activity, Badge, Command, Commands, Gate, ItemState, LocalFiles, Mapping, Outage,
+        Status,
     },
-    theme,
+    theme, tray,
 };
 
 const STATUS_PADDING: [f32; 2] = [10.0, 12.0];
@@ -53,6 +54,11 @@ const VERIFYING: &str = "Verifying…";
 const DONT_SYNC: &str = "Don't sync";
 const KEEP_LOCAL: &str = "Keep local files";
 const TRASH_LOCAL: &str = "Move to trash";
+const PAUSED: &str = "Sync paused";
+const PAUSE: &str = "Pause";
+const RESUME: &str = "Resume";
+const PAUSED_NOTE: &str = "Syncing is paused: nothing moves until you resume it.";
+const NOT_SYNCING: &str = "Nothing syncs on this computer";
 /// Why the buttons that change what syncs are off.
 const LOCKED_NOTE: &str = "Sync settings can be changed once the server check is done.";
 
@@ -77,6 +83,8 @@ pub enum Message {
     Retry(Option<Vec<PathBuf>>),
     /// Reads a synced folder (`None` for Home) from scratch on both sides.
     Verify(Option<NodeId>),
+    /// Pauses the sync, or resumes it with `false`.
+    Pause(bool),
 }
 
 /// What the browser has to do after a sync update.
@@ -91,6 +99,8 @@ pub enum Outcome {
 pub struct Syncing {
     commands: Option<Commands>,
     status: Arc<Status>,
+    /// Closed while the user paused the sync.
+    gate: Gate,
     /// A picked folder waiting for the user to confirm it.
     pub confirm: Option<Confirm>,
     /// A folder to stop syncing, waiting for the user to say what becomes of its local copy.
@@ -129,6 +139,64 @@ pub struct Contents {
 impl Syncing {
     pub fn status(&self) -> &Status {
         &self.status
+    }
+
+    /// What holds the sync back while it is paused, which the engine is given.
+    pub fn gate(&self) -> Gate {
+        self.gate.clone()
+    }
+
+    /// Whether the user paused the sync.
+    pub fn is_paused(&self) -> bool {
+        self.gate.is_closed()
+    }
+
+    /// How the tray icon tells how the sync is doing: a line stable enough not to change with
+    /// every chunk moved, and a dot for a pause or a problem.
+    pub fn tray_look(&self) -> tray::Look {
+        let status = &*self.status;
+        let Some(overall) = status.overall() else {
+            return tray::Look {
+                status: NOT_SYNCING.to_owned(),
+                ..tray::Look::default()
+            };
+        };
+        if self.is_paused() {
+            let line = match status.pending {
+                0 => PAUSED.to_owned(),
+                pending => format!("{PAUSED} · {} waiting", plural(pending)),
+            };
+            return tray::Look {
+                status: line,
+                badge: tray::Badge::Paused,
+                sync: tray::SyncControl::Paused,
+            };
+        }
+        let (line, badge) = match overall {
+            Badge::Synced => ("Up to date".to_owned(), tray::Badge::None),
+            Badge::Pending => (
+                format!("Syncing · {} left", plural(status.pending)),
+                tray::Badge::None,
+            ),
+            Badge::Problem | Badge::Disabled => {
+                let line = if status.outage.is_some() {
+                    "Server unreachable".to_owned()
+                } else if status.problems.is_empty() {
+                    "Sync problem".to_owned()
+                } else {
+                    format!(
+                        "Sync problem · {} could not be synced",
+                        plural(status.problems.len())
+                    )
+                };
+                (line, tray::Badge::Problem)
+            }
+        };
+        tray::Look {
+            status: line,
+            badge,
+            sync: tray::SyncControl::Running,
+        }
     }
 
     /// Whether what syncs where cannot be changed now: while the engine reads what changed on
@@ -220,6 +288,13 @@ impl Syncing {
             }
             Message::Retry(paths) => self.send(Command::Retry(paths)),
             Message::Verify(remote) => self.send(Command::Verify(remote)),
+            Message::Pause(pause) => {
+                self.gate.set_closed(pause);
+                // A pass waits for the gate to open, and then for a reason to run.
+                if !pause {
+                    self.send(Command::Wake(0));
+                }
+            }
         }
         Outcome::Task(Task::none())
     }
@@ -336,7 +411,7 @@ struct Overview {
     progress: Option<f32>,
 }
 
-fn overview(status: &Status) -> Overview {
+fn overview(status: &Status, paused: bool) -> Overview {
     let plain = |icon, tint, title, detail| Overview {
         icon,
         tint,
@@ -349,6 +424,10 @@ fn overview(status: &Status) -> Overview {
         Activity::Scanning => Some("Scanning…"),
         Activity::Idle | Activity::Syncing => None,
     };
+    if paused && status.overall().is_some() {
+        let detail = (status.pending > 0).then(|| format!("{} waiting", plural(status.pending)));
+        return plain(Icon::Pause, Tint::Muted, PAUSED, detail);
+    }
     match (status.overall(), busy) {
         (_, Some(title)) if status.pending == 0 => plain(Icon::Sync, Tint::Accent, title, None),
         (None, _) => plain(
@@ -405,8 +484,13 @@ fn progress(status: &Status) -> Option<f32> {
 }
 
 /// The sidebar's box summing up the sync, which opens its settings.
-pub fn status_card(status: &Status, compact: bool, active: bool) -> Element<'_, BrowserMessage> {
-    let overview = overview(status);
+pub fn status_card(
+    status: &Status,
+    paused: bool,
+    compact: bool,
+    active: bool,
+) -> Element<'_, BrowserMessage> {
+    let overview = overview(status, paused);
     let open = BrowserMessage::OpenSyncSettings;
     if compact {
         let card = button(overview.icon.view(ICON_SIZE, overview.tint))
@@ -580,29 +664,49 @@ pub async fn measure(path: PathBuf) -> Contents {
     .unwrap_or_default()
 }
 
-/// What the sync settings' top line offers: reading Home again from scratch, when it syncs.
-pub fn settings_action(status: &Status) -> Element<'_, BrowserMessage> {
-    match status.mapping(None) {
-        Some(Mapping { local: Some(_), .. }) => {
-            let verifying = status.is_verifying(None);
+/// What the sync settings' top line offers: pausing or resuming the sync, when anything syncs,
+/// and reading Home again from scratch, when it syncs.
+pub fn settings_action(status: &Status, paused: bool) -> Element<'_, BrowserMessage> {
+    let mut actions = row![].spacing(ACTION_GAP).align_y(Alignment::Center);
+    if status.overall().is_some() {
+        actions = actions.push(if paused {
             outlined(
-                Some(Icon::Synced),
-                verify_label(verifying),
-                (!verifying).then_some(verify(None)),
+                Some(Icon::Resume),
+                RESUME,
+                Some(BrowserMessage::Sync(Message::Pause(false))),
             )
-        }
-        _ => space().into(),
+        } else {
+            outlined(
+                Some(Icon::Pause),
+                PAUSE,
+                Some(BrowserMessage::Sync(Message::Pause(true))),
+            )
+        });
     }
+    if let Some(Mapping { local: Some(_), .. }) = status.mapping(None) {
+        let verifying = status.is_verifying(None);
+        actions = actions.push(outlined(
+            Some(Icon::Synced),
+            verify_label(verifying),
+            (!verifying).then_some(verify(None)),
+        ));
+    }
+    actions.into()
 }
 
 /// The sync settings: what went wrong, and what syncs where. In a window too narrow for a row's
 /// buttons next to its text, as with `stacked`, they go under it.
 pub fn settings<'a>(
     status: &'a Status,
+    paused: bool,
     notice: Option<&'a str>,
     stacked: bool,
 ) -> Element<'a, BrowserMessage> {
     let mut page = column![].spacing(CARD_SPACING);
+    if paused && status.overall().is_some() {
+        let resume = small_outlined(RESUME, Some(BrowserMessage::Sync(Message::Pause(false))));
+        page = page.push(parts::alert_info(Icon::Pause, PAUSED_NOTE, Some(resume)));
+    }
     if is_locked(status) {
         page = page.push(parts::alert_info(Icon::Info, LOCKED_NOTE, None));
     }
@@ -1124,7 +1228,7 @@ mod tests {
     }
 
     fn page_shows(status: &Status, label: &str) -> bool {
-        iced_test::simulator(settings(status, None, false))
+        iced_test::simulator(settings(status, false, None, false))
             .find(label)
             .is_ok()
     }
@@ -1150,7 +1254,7 @@ mod tests {
         assert!(page_shows(&status, "Change local folder…"));
         assert!(page_shows(&status, STOP_SYNCING));
         assert!(
-            iced_test::simulator(settings_action(&status))
+            iced_test::simulator(settings_action(&status, false))
                 .find(VERIFY)
                 .is_ok()
         );
@@ -1160,10 +1264,84 @@ mod tests {
     fn verify_needs_a_synced_home() {
         let status = Status::default();
         assert!(
-            iced_test::simulator(settings_action(&status))
+            iced_test::simulator(settings_action(&status, false))
                 .find(VERIFY)
                 .is_err()
         );
+    }
+
+    fn synced_home() -> Status {
+        Status {
+            mappings: vec![Mapping {
+                remote: None,
+                local: Some(PathBuf::from("/sync")),
+            }],
+            ..Status::default()
+        }
+    }
+
+    #[test]
+    fn a_running_sync_can_be_paused_and_a_paused_one_resumed() {
+        let status = synced_home();
+        let mut ui = iced_test::simulator(settings_action(&status, false));
+        ui.click(PAUSE).expect("pause is offered");
+        assert!(
+            ui.into_messages()
+                .any(|message| matches!(message, BrowserMessage::Sync(Message::Pause(true))))
+        );
+        let mut ui = iced_test::simulator(settings_action(&status, true));
+        ui.click(RESUME).expect("resume is offered");
+        assert!(
+            ui.into_messages()
+                .any(|message| matches!(message, BrowserMessage::Sync(Message::Pause(false))))
+        );
+        assert!(
+            iced_test::simulator(settings(&status, true, None, false))
+                .find(PAUSED_NOTE)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn nothing_to_pause_while_nothing_syncs() {
+        let status = Status::default();
+        assert!(
+            iced_test::simulator(settings_action(&status, false))
+                .find(PAUSE)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn the_tray_tells_how_the_sync_is_doing() {
+        let mut syncing = Syncing::default();
+        assert_eq!(syncing.tray_look().sync, tray::SyncControl::None);
+
+        syncing.status = Arc::new(Status {
+            pending: 3,
+            ..synced_home()
+        });
+        let look = syncing.tray_look();
+        assert_eq!(look.status, "Syncing · 3 items left");
+        assert_eq!(look.badge, tray::Badge::None);
+        assert_eq!(look.sync, tray::SyncControl::Running);
+
+        let _ = syncing.update(Message::Pause(true), |_| None);
+        assert!(syncing.is_paused());
+        assert!(syncing.gate().is_closed());
+        let look = syncing.tray_look();
+        assert_eq!(look.status, "Sync paused · 3 items waiting");
+        assert_eq!(look.badge, tray::Badge::Paused);
+        assert_eq!(look.sync, tray::SyncControl::Paused);
+
+        let _ = syncing.update(Message::Pause(false), |_| None);
+        syncing.status = Arc::new(Status {
+            problems: vec![(PathBuf::from("/sync/a"), sync::Fault::now("502", "boom"))],
+            ..synced_home()
+        });
+        let look = syncing.tray_look();
+        assert_eq!(look.status, "Sync problem · 1 item could not be synced");
+        assert_eq!(look.badge, tray::Badge::Problem);
     }
 
     #[test]
@@ -1199,7 +1377,7 @@ mod tests {
             ..Status::default()
         };
         assert!(page_shows(&status, "1 item could not be synced"));
-        let mut ui = iced_test::simulator(settings(&status, None, false));
+        let mut ui = iced_test::simulator(settings(&status, false, None, false));
         ui.click(SHOW_ALL).expect("the button is shown");
         assert!(
             ui.into_messages()

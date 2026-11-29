@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use iced::{
     Alignment, Color, Element, Length, Task,
     widget::{
-        Column, column, container, operation, qr_code, row, scrollable, space, text, text_input,
+        Column, button, column, container, operation, qr_code, row, scrollable, space, text,
+        text_input,
     },
 };
 use uuid::Uuid;
@@ -21,6 +22,8 @@ use client_core::{
 use protocol::{
     AuthMethod, Me, RecoveryCodes, TotpEnrolment, Vault, WebAuthnKey, WebAuthnKind, features,
 };
+
+mod computer;
 
 use super::{parts, protect};
 use crate::{
@@ -39,6 +42,8 @@ const AVATAR: f32 = 48.0;
 const AVATAR_TEXT: f32 = 20.0;
 const BADGE_PADDING: [f32; 2] = [2.0, 8.0];
 const TAB_LINE: f32 = 2.0;
+const TAB_GAP: f32 = 24.0;
+const TAB_ICON_GAP: f32 = 8.0;
 const QR_CELL: f32 = 4.0;
 const ROW_PADDING: [f32; 2] = [10.0, 12.0];
 /// Few enough recovery codes left to suggest making new ones.
@@ -93,8 +98,20 @@ pub enum Reply {
     Done,
 }
 
+/// A tab of the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    /// The account on the server.
+    Account,
+    /// What the app does on this computer.
+    Computer,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// Shows a tab.
+    Tab(Tab),
+    Computer(computer::Message),
     Input(Field, String),
     ChangePassword,
     PasswordChanged(Result<(), ApiError>),
@@ -177,8 +194,10 @@ struct Password {
     changed: bool,
 }
 
-/// The settings page, on its Account tab.
+/// The settings page.
 pub struct State {
+    tab: Tab,
+    computer: computer::State,
     /// The server's host, against which the sign-in keys made for another address are told.
     host: String,
     two_factor: bool,
@@ -205,6 +224,8 @@ impl State {
             .and_then(|url| url.host_str().map(str::to_owned))
             .unwrap_or_default();
         let state = Self {
+            tab: Tab::Account,
+            computer: computer::State::new(),
             host,
             two_factor: client.supports(features::TWO_FACTOR),
             passkeys: client.supports(features::PASSKEYS),
@@ -259,6 +280,11 @@ impl State {
 
     pub fn update(&mut self, client: &Client, message: Message) -> Outcome {
         let task = match message {
+            Message::Tab(tab) => {
+                self.tab = tab;
+                Task::none()
+            }
+            Message::Computer(message) => self.computer.update(message).map(Message::Computer),
             Message::Input(field, value) => {
                 self.input(field, value);
                 Task::none()
@@ -538,14 +564,24 @@ impl State {
     }
 
     pub fn view<'a>(&'a self, me: &'a Me) -> Element<'a, Message> {
-        let mut cards = column![profile_card(me)].spacing(CARD_GAP);
+        let cards = match self.tab {
+            Tab::Account => self.account(me),
+            Tab::Computer => column![self.computer.view().map(Message::Computer)],
+        };
+        column![
+            tabs(self.tab),
+            scrollable(cards.spacing(CARD_GAP)).height(Length::Fill)
+        ]
+        .spacing(CARD_GAP)
+        .into()
+    }
+
+    fn account<'a>(&'a self, me: &'a Me) -> Column<'a, Message> {
+        let mut cards = column![profile_card(me)];
         if !me.external {
             cards = cards.push(self.password_card());
         }
-        cards = cards.push(self.security_card(me));
-        column![tabs(), scrollable(cards).height(Length::Fill)]
-            .spacing(CARD_GAP)
-            .into()
+        cards.push(self.security_card(me))
     }
 
     fn password_card(&self) -> Element<'_, Message> {
@@ -928,21 +964,45 @@ impl State {
 const TWO_FACTOR: &str = "Two-factor sign-in and passkeys";
 
 /// The tabs of the page; only Account for now.
-fn tabs<'a>() -> Element<'a, Message> {
-    let account = column![
-        row![
-            Icon::Person.view(ICON_SIZE, Tint::Accent),
-            text("Account").style(theme::accent_text),
+fn tabs<'a>(shown: Tab) -> Element<'a, Message> {
+    let tab = |icon: Icon, label: &'a str, tab: Tab| -> Element<'a, Message> {
+        let on = tab == shown;
+        let line = container(space().height(TAB_LINE)).width(Length::Fill);
+        let (tint, line) = if on {
+            (Tint::Accent, line.style(theme::accent))
+        } else {
+            (Tint::Muted, line)
+        };
+        let content = column![
+            row![
+                icon.view(ICON_SIZE, tint),
+                text(label).style(if on {
+                    theme::accent_text
+                } else {
+                    theme::muted_text
+                }),
+            ]
+            .spacing(TAB_ICON_GAP)
+            .align_y(Alignment::Center),
+            line,
         ]
-        .spacing(8.0)
-        .align_y(Alignment::Center),
-        container(space().height(TAB_LINE))
-            .width(Length::Fill)
-            .style(theme::accent),
+        .spacing(TAB_ICON_GAP)
+        .width(Length::Shrink);
+        button(content)
+            .padding(0)
+            .style(theme::name_link)
+            .on_press(Message::Tab(tab))
+            .into()
+    };
+    column![
+        row![
+            tab(Icon::Person, "Account", Tab::Account),
+            tab(Icon::Laptop, "This computer", Tab::Computer),
+        ]
+        .spacing(TAB_GAP),
+        parts::divider()
     ]
-    .spacing(8.0)
-    .width(Length::Shrink);
-    column![account, parts::divider()].into()
+    .into()
 }
 
 fn profile_card(me: &Me) -> Element<'_, Message> {
@@ -1079,7 +1139,7 @@ fn show_codes<'a>(
     )
 }
 
-fn card<'a>(title: &'a str, body: Column<'a, Message>) -> Element<'a, Message> {
+fn card<'a, M: 'a>(title: &'a str, body: Column<'a, M>) -> Element<'a, M> {
     container(
         column![
             text(title).size(CARD_TITLE).font(theme::SEMIBOLD),
@@ -1244,6 +1304,8 @@ mod tests {
 
     fn page() -> State {
         State {
+            tab: Tab::Account,
+            computer: computer::State::new(),
             host: "files.example.com".to_owned(),
             two_factor: true,
             passkeys: true,

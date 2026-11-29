@@ -2,7 +2,10 @@
 
 mod app;
 mod app_link;
+mod autostart;
+mod background_prefs;
 mod browser;
+mod color_scheme;
 mod device;
 mod ellipsis;
 mod events;
@@ -11,12 +14,14 @@ mod file_dialog;
 mod icons;
 mod locale;
 mod login;
+mod notification;
 mod protected;
 mod session;
 mod sso;
 mod sync;
 mod theme;
 mod transfers;
+mod tray;
 mod update_prefs;
 mod viewers;
 
@@ -25,6 +30,8 @@ const APP_TITLE: &str = "Home Space";
 /// file. Inside Flatpak the desktop file is named after the Flatpak app id, so that wins.
 const APP_ID: &str = "home-space";
 const FLATPAK_ID_VAR: &str = "FLATPAK_ID";
+/// Present in every Flatpak sandbox.
+const FLATPAK_INFO: &str = "/.flatpak-info";
 const WINDOW: iced::Size = iced::Size::new(1280.0, 800.0);
 const MIN_WINDOW: iced::Size = iced::Size::new(480.0, 360.0);
 const APP_ICON: &[u8] = include_bytes!("../packaging/home-space.png");
@@ -37,9 +44,17 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 fn main() -> iced::Result {
     locale::init_local_offset();
     let link = app_link::from_args();
-    if let Some(link) = &link
-        && app_link::hand_over(link)
-    {
+    // A start at login, in the tray; a link still opens the window.
+    let background = link.is_none()
+        && std::env::args()
+            .skip(1)
+            .any(|arg| arg == autostart::BACKGROUND_ARG);
+    let handoff = match &link {
+        Some(link) => app_link::Handoff::Link(link.clone()),
+        None if background => app_link::Handoff::Ping,
+        None => app_link::Handoff::Show,
+    };
+    if app_link::hand_over(&handoff) {
         return Ok(());
     }
     app_link::register();
@@ -47,9 +62,9 @@ fn main() -> iced::Result {
     protected::files::sweep();
     #[cfg(target_os = "macos")]
     set_dock_icon();
-    let app_id = std::env::var(FLATPAK_ID_VAR).unwrap_or_else(|_| APP_ID.to_owned());
-    iced::application(
-        move || app::App::new(link.clone()),
+    // A daemon, so that the app goes on in the tray once its window is closed.
+    iced::daemon(
+        move || app::App::new(link.clone(), background),
         app::App::update,
         app::App::view,
     )
@@ -58,21 +73,36 @@ fn main() -> iced::Result {
     .subscription(app::App::subscription)
     .theme(app::App::theme)
     .settings(iced::Settings {
-        id: Some(app_id.clone()),
+        id: Some(app_id()),
         default_font: theme::FONT,
         default_text_size: iced::Pixels(theme::TEXT_SIZE),
         ..iced::Settings::default()
     })
-    .window(iced::window::Settings {
-        size: WINDOW,
+    .run()
+}
+
+/// The id desktops know the app by: its Flatpak app id inside Flatpak, `home-space` elsewhere.
+pub fn app_id() -> String {
+    std::env::var(FLATPAK_ID_VAR).unwrap_or_else(|_| APP_ID.to_owned())
+}
+
+/// Whether the app runs inside a Flatpak sandbox.
+pub fn in_flatpak() -> bool {
+    std::path::Path::new(FLATPAK_INFO).exists()
+}
+
+/// The settings of the app's window, opened at `size`.
+pub fn window_settings(size: iced::Size) -> iced::window::Settings {
+    iced::window::Settings {
+        size,
         icon: window_icon(),
         min_size: Some(MIN_WINDOW),
-        platform_specific: platform_specific(app_id),
-        // The app locks the protected folders and deletes their decrypted copies first.
+        platform_specific: platform_specific(app_id()),
+        // The app decides: it goes on in the tray, or it locks the protected folders and deletes
+        // their decrypted copies before it quits.
         exit_on_close_request: false,
         ..iced::window::Settings::default()
-    })
-    .run()
+    }
 }
 
 /// iced reads the Linux window class and Wayland app id from here, not from `Settings::id`.
@@ -93,13 +123,22 @@ fn platform_specific(_app_id: String) -> iced::window::settings::PlatformSpecifi
 /// the Dock icon from the `.app` bundle (see `[package.metadata.bundle]`) or
 /// from [`set_dock_icon`].
 fn window_icon() -> Option<iced::window::Icon> {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(APP_ICON))
+    let (rgba, width, height) = decode_png(APP_ICON)?;
+    iced::window::icon::from_rgba(rgba, width, height).ok()
+}
+
+/// The RGBA pixels of an 8-bit RGBA PNG, with its width and height.
+pub fn decode_png(png: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png))
         .read_info()
         .ok()?;
     let mut rgba = vec![0; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut rgba).ok()?;
+    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+        return None;
+    }
     rgba.truncate(info.buffer_size());
-    iced::window::icon::from_rgba(rgba, info.width, info.height).ok()
+    Some((rgba, info.width, info.height))
 }
 
 /// Dock icon for the unbundled binary (`cargo run`), which macOS would

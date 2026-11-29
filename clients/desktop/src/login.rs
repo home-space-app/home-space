@@ -149,6 +149,17 @@ impl Default for State {
 
 impl State {
     /// The login screen, busy while it resumes the session saved by an earlier run.
+    /// Whether the session saved by an earlier run is still being resumed.
+    pub fn is_restoring(&self) -> bool {
+        self.restoring
+    }
+
+    /// Whether resuming the saved session failed for a reason other than the session itself,
+    /// such as the server not being reachable, so that trying again may work.
+    pub fn resume_failed(&self) -> bool {
+        self.resume_failed.is_some()
+    }
+
     pub fn restoring() -> (Self, Task<Message>) {
         let state = Self {
             busy: true,
