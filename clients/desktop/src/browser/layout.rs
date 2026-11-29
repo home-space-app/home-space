@@ -355,6 +355,7 @@ impl State {
                     selected,
                     self.me.lost_and_found_id,
                     self.limits(selected),
+                    self.menu_opens(selected),
                     self.menu_entries(selected),
                 ),
             ),
@@ -381,6 +382,15 @@ impl State {
             Menu::Users(placement) | Menu::SharePeople(placement) => (placement, space().into()),
         };
         menu_layers(panel, placement)
+    }
+
+    /// The entries of the context menu right under Open: the local copy of a synced folder.
+    /// Nothing about a protected folder syncs.
+    pub(super) fn menu_opens(&self, selected: &[&Node]) -> Vec<context_menu::Entry> {
+        if self.limits(selected).protected {
+            return Vec::new();
+        }
+        self.syncing.open_entry(selected).into_iter().collect()
     }
 
     /// The entries of the context menu below the actions: about protection, then the sync's.

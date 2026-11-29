@@ -60,12 +60,14 @@ fn open_with_entry(selected: &[&Node]) -> Option<Entry> {
     }
 }
 
-/// The context menu for `selected`: the actions with the web or system app entry after Open, the sync `entries`,
-/// and last, set apart, moving to the bin.
+/// The context menu for `selected`: the actions with `opens` (such as the local folder) and
+/// then the web or system app entry after Open, the other `entries`, and last, set apart,
+/// moving to the bin.
 pub fn view<'a>(
     selected: &[&Node],
     lost_and_found: NodeId,
     limits: Limits,
+    opens: Vec<Entry>,
     entries: Vec<Entry>,
 ) -> Element<'a, Message> {
     let mut actions = actions(selected, lost_and_found, limits);
@@ -74,10 +76,12 @@ pub fn view<'a>(
         .into_iter()
         .map(|(action, enabled)| menu_item(action, enabled))
         .collect();
-    // Only a single folder has a web entry, and Open is then the first item.
-    if let Some(extra) = web_entry(selected).or_else(|| open_with_entry(selected)) {
-        items.insert(1, entry(extra));
-    }
+    // Only a single node has entries opening it elsewhere, and Open is then the first item.
+    let elsewhere = opens
+        .into_iter()
+        .chain(web_entry(selected).or_else(|| open_with_entry(selected)));
+    let after_open = items.len().min(1);
+    items.splice(after_open..after_open, elsewhere.map(entry));
     items.extend(entries.into_iter().map(entry));
     if let Some((action, enabled)) = last {
         items.push(separator());
@@ -363,6 +367,7 @@ mod tests {
             &[&folder],
             NodeId(Uuid::from_u128(9)),
             Limits::default(),
+            Vec::new(),
             vec![sync],
         ));
 
@@ -371,6 +376,27 @@ mod tests {
         let sync = ui.find("Sync to local folder…").unwrap();
         let bin = ui.find("Move to bin").unwrap();
         assert!(sync.bounds().y < bin.bounds().y);
+    }
+
+    #[test]
+    fn the_local_folder_opens_between_open_and_the_web() {
+        let folder = node(NodeKind::Folder);
+        let local = Entry {
+            icon: Icon::FolderOpen,
+            label: "Open local folder",
+            message: Some(Message::CloseMenu),
+        };
+        let mut ui = iced_test::simulator(view(
+            &[&folder],
+            NodeId(Uuid::from_u128(9)),
+            Limits::default(),
+            vec![local],
+            Vec::new(),
+        ));
+
+        let mut y = |label: &'static str| ui.find(label).unwrap().bounds().y;
+        let (open, local, web) = (y("Open"), y("Open local folder"), y("Open in web"));
+        assert!(open < local && local < web);
     }
 
     #[test]
