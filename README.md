@@ -277,7 +277,8 @@ and GNOME: Settings → This computer switches it. The house is light or dark fo
 on GNOME's top bar, and on KDE as the Plasma style or the colour scheme is.
 A second start brings the running app's window back instead of starting another one.
 
-On macOS a monochrome house sits in the menu bar. Its menu starts with the sync status, and a
+On macOS a monochrome house sits in the menu bar, or the app's coloured icon if Settings → This
+computer turns the monochrome icon off. Its menu starts with the sync status, and a
 click there opens the window. While the window is closed the app leaves the Dock and the app
 switcher, and opening Home Space again (Finder, Spotlight) brings the window back. Starting at login writes a launch agent,
 `~/Library/LaunchAgents/io.github.indomitable.home-space.plist`, which System Settings lists under
