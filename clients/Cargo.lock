@@ -1829,6 +1829,7 @@ dependencies = [
  "url",
  "uuid",
  "vault-core",
+ "windows-sys 0.61.2",
  "wiremock",
  "zbus",
  "zeroize",

@@ -1,7 +1,8 @@
 //! Desktop notifications, which tell about what happens while the window is closed. On Linux
 //! through `org.freedesktop.Notifications` on the session bus; on macOS through the notification
 //! centre, which asks the user the first time and only knows a bundled app (`Home Space.app`, not
-//! `cargo run`). Elsewhere they are dropped.
+//! `cargo run`); on Windows as balloons from the tray icon, which Windows shows as notifications.
+//! Elsewhere they are dropped.
 
 /// A notification: a headline and a line under it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,7 +219,14 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(target_os = "windows")]
+mod imp {
+    pub async fn show(notice: &super::Notice) {
+        crate::tray::notify(notice);
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod imp {
     pub async fn show(_notice: &super::Notice) {}
 }

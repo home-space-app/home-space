@@ -21,10 +21,14 @@ const LINE_GAP: f32 = 2.0;
 const IN_THE_BACKGROUND: &str = "In the background";
 #[cfg(not(target_os = "macos"))]
 const TRAY: &str = "Keep running in the tray";
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const TRAY_NOTE: &str = "Closing the window leaves Home Space syncing in the background. Open it \
                          again, pause the sync or quit from its icon in the tray. Needs a desktop \
                          with a tray, such as KDE, or GNOME with the AppIndicator extension.";
+#[cfg(target_os = "windows")]
+const TRAY_NOTE: &str = "Closing the window leaves Home Space syncing in the background. Open it \
+                         again, pause the sync or quit from its icon in the tray, at the end of \
+                         the taskbar.";
 #[cfg(target_os = "macos")]
 const TRAY: &str = "Keep running in the menu bar";
 #[cfg(target_os = "macos")]
@@ -33,9 +37,12 @@ const TRAY_NOTE: &str = "Closing the window leaves Home Space syncing in the bac
                          menu bar.";
 #[cfg(not(target_os = "macos"))]
 const MONOCHROME: &str = "Monochrome tray icon";
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const MONOCHROME_NOTE: &str = "A plain house, light or dark to suit the panel, like most icons in \
                                the tray. Off, the tray shows the app's coloured icon.";
+#[cfg(target_os = "windows")]
+const MONOCHROME_NOTE: &str = "A plain house, white or black to suit the taskbar. Off, the tray \
+                               shows the app's coloured icon.";
 #[cfg(target_os = "macos")]
 const MONOCHROME: &str = "Monochrome menu bar icon";
 #[cfg(target_os = "macos")]
