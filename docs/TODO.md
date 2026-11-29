@@ -19,7 +19,6 @@ Future improvements. Each item links to its write-up in [`todo/`](todo/).
 | Medium | L | [Desktop automation: local opt-in control API for AI agents (MCP) and end-to-end tests, headless iced tests](todo/desktop-automation.md) |
 | Medium | M | [Sync direction per folder on the desktop: two-way, upload only (desktop auto-upload) or download only](todo/sync-modes.md) |
 | Medium | L | [Server backup: scheduled incremental backup of the server's files to an S3 bucket (Glacier), with an index and restore](todo/server-backup.md) |
-| Medium | L | [Desktop backup: per-computer backup of local folders with retention and point-in-time restore](todo/desktop-backup.md) |
 | Medium | M | [Mobile native file provider: Android edit, delete, rename and move; iOS Recover; sign-out warning](todo/mobile-file-provider.md) |
 | Medium | M | [Multi-tenancy: tenant CLI, per-tenant storage roots and deletion, admin status scoping, operator docs](todo/multi-tenancy.md) |
 | Medium | M | [Local accounts: second-factor policy, provider MFA check, 1.0.0 password-form removal](todo/local-accounts.md) |
