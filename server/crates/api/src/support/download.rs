@@ -22,6 +22,9 @@ use crate::ApiError;
 
 const FALLBACK_MIME: &str = "application/octet-stream";
 const BYTES: &str = "bytes";
+/// How much of a file is read into the response at a time; the default 4 KiB costs a trip to
+/// the blocking pool per 4 KiB and slows a fast download.
+const READ_BYTES: usize = 256 * 1024;
 
 /// What is sent as the downloaded file.
 #[derive(Clone, Copy, Debug)]
@@ -66,7 +69,10 @@ pub(crate) async fn ranged(
             .await
             .map_err(|err| ApiError::Internal(err.to_string()))?;
     }
-    let mut response = Response::new(Body::from_stream(ReaderStream::new(file.take(len))));
+    let mut response = Response::new(Body::from_stream(ReaderStream::with_capacity(
+        file.take(len),
+        READ_BYTES,
+    )));
     *response.status_mut() = status;
     headers_for(response.headers_mut(), download, status, start, len);
     Ok(response)

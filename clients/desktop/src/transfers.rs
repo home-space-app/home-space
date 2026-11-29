@@ -33,6 +33,9 @@ use crate::{
 };
 
 const CHANNEL_SIZE: usize = 64;
+/// How much of a file goes into a request body at a time; reading the default 4 KiB at a time
+/// costs a trip to the blocking pool per 4 KiB and slows a fast upload.
+const BODY_READ_BYTES: usize = 256 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_DEPTH: usize = 64;
 const TOO_DEEP: &str = "folder tree is too deep";
@@ -1106,14 +1109,15 @@ fn upload_body(path: &Path, progress: Option<Uploaded>) -> reqwest::Body {
     match std::fs::File::open(path) {
         Ok(file) => {
             let mut meter = progress.map(|progress| (Meter::default(), progress));
-            let chunks = ReaderStream::new(fs::File::from_std(file)).inspect(move |chunk| {
-                if let Ok(bytes) = chunk
-                    && let Some((meter, progress)) = meter.as_mut()
-                    && let Some(done) = meter.advance(bytes.len())
-                {
-                    progress(done);
-                }
-            });
+            let chunks = ReaderStream::with_capacity(fs::File::from_std(file), BODY_READ_BYTES)
+                .inspect(move |chunk| {
+                    if let Ok(bytes) = chunk
+                        && let Some((meter, progress)) = meter.as_mut()
+                        && let Some(done) = meter.advance(bytes.len())
+                    {
+                        progress(done);
+                    }
+                });
             reqwest::Body::wrap_stream(chunks)
         }
         Err(err) => {

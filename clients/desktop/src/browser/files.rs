@@ -19,12 +19,24 @@ use crate::{
 
 const TEMP_FOLDER: &str = "home-space";
 
-/// Asks for files to upload into `parent` and plans their transfer.
-pub fn pick_upload(parent: Option<NodeId>) -> Task<Message> {
+/// What the upload dialog lets the user pick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picking {
+    Files,
+    /// Folders, uploaded with everything in them.
+    Folders,
+}
+
+/// Asks for files or folders to upload into `parent` and plans their transfer.
+pub fn pick_upload(parent: Option<NodeId>, picking: Picking) -> Task<Message> {
     crate::file_dialog::over_window(|dialog| dialog).then(move |dialog| {
         Task::perform(
             async move {
-                match dialog.pick_files().await {
+                let picked = match picking {
+                    Picking::Files => dialog.pick_files().await,
+                    Picking::Folders => dialog.pick_folders().await,
+                };
+                match picked {
                     Some(handles) => {
                         let paths = handles
                             .iter()

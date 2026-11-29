@@ -1,5 +1,5 @@
 use iced::{
-    Alignment, Element, Length, Padding,
+    Alignment, Element, Length, Padding, Rectangle,
     alignment::Horizontal,
     widget::{button, container, row, space, text, tooltip},
 };
@@ -43,9 +43,9 @@ const NEW_FOLDER_SHORTCUT: &str = "Cmd+N";
 #[cfg(not(target_os = "macos"))]
 const NEW_FOLDER_SHORTCUT: &str = "Ctrl+N";
 #[cfg(target_os = "macos")]
-const UPLOAD_SHORTCUT: &str = "Cmd+U";
+pub(super) const UPLOAD_SHORTCUT: &str = "Cmd+U";
 #[cfg(not(target_os = "macos"))]
-const UPLOAD_SHORTCUT: &str = "Ctrl+U";
+pub(super) const UPLOAD_SHORTCUT: &str = "Ctrl+U";
 #[cfg(target_os = "macos")]
 const DELETE_SHORTCUT: &str = "Delete";
 #[cfg(not(target_os = "macos"))]
@@ -166,8 +166,11 @@ struct Tool<'a> {
     icon: Icon,
     label: &'a str,
     shortcut: &'a str,
+    /// What a press sends; `None` disables the button.
     message: Option<Message>,
     look: Look,
+    /// Opens a menu hanging from the button instead of sending `message`.
+    menu: Option<fn(Rectangle) -> Message>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -184,6 +187,14 @@ impl<'a> Tool<'a> {
             shortcut,
             message,
             look: Look::Ghost,
+            menu: None,
+        }
+    }
+
+    fn opening(self, menu: fn(Rectangle) -> Message) -> Self {
+        Self {
+            menu: Some(menu),
+            ..self
         }
     }
 
@@ -228,13 +239,15 @@ pub fn view<'a>(
         return selection_bar(selected.len(), width);
     }
     let tools = [
+        // Its menu shows the shortcut, which uploads files without it.
         Tool::new(
             Icon::Upload,
             "Upload",
-            UPLOAD_SHORTCUT,
+            "",
             can_add.then_some(Message::Upload),
         )
-        .primary(),
+        .primary()
+        .opening(upload_menu),
         Tool::new(Icon::Send, "Send…", "", Some(Message::SendLocal)),
         Tool::new(
             Icon::NewFolder,
@@ -356,6 +369,11 @@ fn selection_menu<'a>(label: String) -> Element<'a, Message> {
         .into()
 }
 
+/// Opens the menu of Upload below the button: files, or a folder.
+fn upload_menu(bounds: Rectangle) -> Message {
+    Message::UploadMenu(Placement::hanging(bounds, Horizontal::Left))
+}
+
 /// Whether the selection count, `label`, and Clear selection with its key fit in `width`.
 fn clear_fits(label: &str, width: f32) -> bool {
     let menu = BUTTON_PADDING * 2.0 + text_width(label) + LABEL_SPACING + ICON_SIZE;
@@ -462,12 +480,18 @@ impl<'a> Tool<'a> {
         }
         let tool = button(content)
             .padding([BUTTON_PADDING_Y, padding])
-            .style(style)
-            .on_press_maybe(self.message);
+            .style(style);
+        let tool: Element<'a, Message> = match (self.menu, self.message) {
+            // The anchor takes the press; the button only needs a message to look enabled.
+            (Some(menu), Some(message)) => {
+                Anchor::new(tool.on_press(message)).on_press(menu).into()
+            }
+            (_, message) => tool.on_press_maybe(message).into(),
+        };
         match (labelled, self.shortcut.is_empty()) {
-            (true, true) => tool.into(),
-            (true, false) => tip(tool.into(), "", self.shortcut),
-            (false, _) => tip(tool.into(), self.label, self.shortcut),
+            (true, true) => tool,
+            (true, false) => tip(tool, "", self.shortcut),
+            (false, _) => tip(tool, self.label, self.shortcut),
         }
     }
 }

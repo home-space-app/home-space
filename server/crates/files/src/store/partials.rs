@@ -12,12 +12,16 @@ use futures_util::{Stream, StreamExt};
 use sha2::{Digest, Sha256};
 use tokio::{
     fs,
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncReadExt, AsyncWriteExt, BufWriter},
 };
 use uuid::Uuid;
 
 use super::{BlobStore, HASH_BUFFER, StagedBlob, TMP_DIR, UPLOADS_DIR, ignore_missing};
 use crate::{BodyError, FilesError};
+
+/// How much of a chunk is gathered before it is written. The request body arrives in pieces of
+/// a few KiB, and each write of the file is a trip to the blocking pool.
+const WRITE_BUFFER: usize = 2 * 1024 * 1024;
 
 impl BlobStore {
     /// Creates the empty file a resumable upload grows in.
@@ -35,7 +39,8 @@ impl BlobStore {
     }
 
     /// Appends `body` to a resumable upload that currently holds exactly `offset` bytes and
-    /// may grow to at most `size`, passing every piece to `on_written` once it is written.
+    /// may grow to at most `size`, passing every piece to `on_written` once it is accepted.
+    /// Pieces are gathered in a buffer and written to the file before this returns.
     ///
     /// Returns the new length. On error, the pieces written before it stay in the file.
     pub async fn append<S>(
@@ -49,7 +54,7 @@ impl BlobStore {
     where
         S: Stream<Item = Result<Bytes, BodyError>>,
     {
-        let mut file = match fs::OpenOptions::new()
+        let file = match fs::OpenOptions::new()
             .append(true)
             .open(self.partial_path(upload))
             .await
@@ -62,6 +67,7 @@ impl BlobStore {
         if current != offset {
             return Err(FilesError::OffsetMismatch { current });
         }
+        let mut file = BufWriter::with_capacity(WRITE_BUFFER, file);
         futures_util::pin_mut!(body);
         let mut len = offset;
         let written = async {
@@ -80,7 +86,7 @@ impl BlobStore {
         let flushed = file.flush().await;
         written?;
         flushed?;
-        file.sync_all().await?;
+        file.get_ref().sync_all().await?;
         Ok(len)
     }
 

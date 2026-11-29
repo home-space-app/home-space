@@ -58,6 +58,7 @@ use self::{
     context_menu::Placement,
     conversion::Conversion,
     dialogs::{Dialog, Outcome, PlainCopy, Within},
+    files::Picking,
     folder::{Folder, Listing},
     input::{Shortcut, input},
     lost_and_found::LostAndFound,
@@ -115,6 +116,10 @@ pub enum Message {
     Act(Action),
     NewFolder,
     Upload,
+    /// Asks for folders to upload with everything in them.
+    UploadFolder,
+    /// Opens the menu of Upload, choosing between files and folders.
+    UploadMenu(Placement),
     /// Opens the dialog sending files of this computer to a device.
     SendLocal,
     Send(send::Message),
@@ -197,6 +202,8 @@ enum Menu {
     Actions(Placement),
     Crumbs(Placement),
     Account(Placement),
+    /// Upload files or a folder.
+    Upload(Placement),
     Device(Uuid, Placement),
     /// The people picker of the device visibility dialog.
     Users(Placement),
@@ -501,7 +508,18 @@ impl State {
                     Task::none()
                 }
             },
-            Message::Upload => self.pick_upload(),
+            Message::Upload => {
+                self.menu = None;
+                self.pick_upload(Picking::Files)
+            }
+            Message::UploadFolder => {
+                self.menu = None;
+                self.pick_upload(Picking::Folders)
+            }
+            Message::UploadMenu(placement) => {
+                self.menu = Some(Menu::Upload(placement));
+                Task::none()
+            }
             Message::SendLocal => self.open_send(send::Source::Local),
             Message::Send(message) => self.send_update(message),
             Message::Share(message) => self.share_update(message),
@@ -2081,7 +2099,7 @@ impl State {
                     None => Task::none(),
                 },
                 Shortcut::NewFolder => self.handle(Message::NewFolder),
-                Shortcut::Upload => self.pick_upload(),
+                Shortcut::Upload => self.pick_upload(Picking::Files),
                 Shortcut::Refresh => self.handle(Message::Refresh),
                 Shortcut::Search | Shortcut::Next | Shortcut::Previous => Task::none(),
                 Shortcut::SelectPrevious => self.step_selection(false),
@@ -2119,11 +2137,11 @@ impl State {
         )
     }
 
-    fn pick_upload(&self) -> Task<Message> {
+    fn pick_upload(&self, picking: Picking) -> Task<Message> {
         if self.in_lost_and_found() {
             return Task::none();
         }
-        files::pick_upload(self.folder.id)
+        files::pick_upload(self.folder.id, picking)
     }
 
     /// Input events and live server events while the browser is shown.
