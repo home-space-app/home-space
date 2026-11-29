@@ -271,8 +271,15 @@ AppIndicator extension) opens the window again, tells how the sync is doing, pau
 the app. While the window is closed, notifications tell about files sent to the computer and sync
 problems. Settings → This computer turns the tray and the notifications off and starts the app at
 login (`HomeSpace --background`, in the tray), through an XDG autostart entry or, in the Flatpak,
-the Background portal. Without a tray, closing the window quits the app, as on macOS and Windows.
+the Background portal. Without a tray, closing the window quits the app, as on Windows.
 A second start brings the running app's window back instead of starting another one.
+
+On macOS a monochrome house sits in the menu bar. Its menu starts with the sync status, and a
+click there opens the window. While the window is closed the app leaves the Dock and the app
+switcher, and opening Home Space again (Finder, Spotlight) brings the window back. Starting at login writes a launch agent,
+`~/Library/LaunchAgents/io.github.indomitable.home-space.plist`, which System Settings lists under
+Login Items. Notifications go through the notification centre, which asks once and only knows the
+bundled `Home Space.app`; a `cargo run` build drops them.
 
 Release builds come from `clients/desktop/scripts/build-release.sh <macos|linux|windows>`, which
 builds with `--features keyring` for the current CPU and writes to `clients/target/dist/<os>/`:

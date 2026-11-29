@@ -19,12 +19,24 @@ use crate::{
 const ROW_GAP: f32 = 16.0;
 const LINE_GAP: f32 = 2.0;
 const IN_THE_BACKGROUND: &str = "In the background";
+#[cfg(not(target_os = "macos"))]
 const TRAY: &str = "Keep running in the tray";
+#[cfg(not(target_os = "macos"))]
 const TRAY_NOTE: &str = "Closing the window leaves Home Space syncing in the background. Open it \
                          again, pause the sync or quit from its icon in the tray. Needs a desktop \
                          with a tray, such as KDE, or GNOME with the AppIndicator extension.";
+#[cfg(target_os = "macos")]
+const TRAY: &str = "Keep running in the menu bar";
+#[cfg(target_os = "macos")]
+const TRAY_NOTE: &str = "Closing the window leaves Home Space syncing in the background, out of \
+                         the Dock. Open it again, pause the sync or quit from its icon in the \
+                         menu bar.";
 const START_AT_LOGIN: &str = "Start at login";
+#[cfg(not(target_os = "macos"))]
 const START_AT_LOGIN_NOTE: &str = "Home Space starts in the tray when you log in to this computer.";
+#[cfg(target_os = "macos")]
+const START_AT_LOGIN_NOTE: &str =
+    "Home Space starts in the menu bar when you log in to this computer.";
 const NOTIFICATIONS: &str = "Notifications";
 const NOTIFICATIONS_NOTE: &str =
     "While the window is closed, tell me about files sent to this computer and sync problems.";

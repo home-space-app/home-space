@@ -9,7 +9,7 @@ Future improvements. Each item links to its write-up in [`todo/`](todo/).
 | High | L | [Mobile feature parity: device management, sort choice, iOS breadcrumb](todo/mobile-feature-parity.md) |
 | High | M | [Version check: client and server versions, required features, green / yellow / red state, new version toast](todo/version-check.md) |
 | Medium | L | [Native Tailscale: the server and apps join a tailnet by themselves, so the server is reachable from anywhere without being public](todo/tailscale.md) |
-| Medium | L | [Send to device: done; macOS, Windows and web OS notifications left](todo/send-to-device.md) |
+| Medium | L | [Send to device: done; Windows and web OS notifications left](todo/send-to-device.md) |
 | Medium | L | [macOS File Provider: Home Space in Finder with on-demand files, downloaded when opened](todo/macos-file-provider.md) |
 | Medium | L | [Windows Cloud Files: Home Space in File Explorer with on-demand files, downloaded when opened](todo/windows-cloud-files.md) |
 | Medium | L | [Mobile native file provider: done; Android rename, move and delete left](todo/mobile-file-provider.md) |
