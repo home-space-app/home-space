@@ -104,6 +104,8 @@ pub enum Icon {
     SwapVert,
     /// Saves a transfer on the server.
     SaveToServer,
+    /// Uploads a folder with everything in it.
+    UploadFolder,
     /// Sends files to a device.
     Send,
     /// A user.
@@ -202,7 +204,9 @@ impl Icon {
             Self::PersonAdd => include_bytes!("../assets/icons/person_add.svg"),
             Self::Settings => include_bytes!("../assets/icons/settings.svg"),
             Self::SwapVert => include_bytes!("../assets/icons/swap_vert.svg"),
-            Self::SaveToServer => include_bytes!("../assets/icons/drive_folder_upload.svg"),
+            Self::SaveToServer | Self::UploadFolder => {
+                include_bytes!("../assets/icons/drive_folder_upload.svg")
+            }
             Self::Send => include_bytes!("../assets/icons/send.svg"),
             Self::Person => include_bytes!("../assets/icons/person.svg"),
             Self::Add => include_bytes!("../assets/icons/add.svg"),

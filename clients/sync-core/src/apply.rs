@@ -29,6 +29,9 @@ use super::{
 use crate::{Platform, layout::MAX_NAME_BYTES};
 
 const PART_SUFFIX: &str = ".part";
+/// How much of a file goes into a request body at a time; reading the default 4 KiB at a time
+/// costs a trip to the blocking pool per 4 KiB and slows a fast upload.
+const BODY_READ_BYTES: usize = 256 * 1024;
 /// Hex digits of the full name kept in a part file's name when the name itself doesn't fit.
 const PART_HASH_LEN: usize = 16;
 
@@ -588,11 +591,12 @@ pub fn file_body(path: &Path, progress: &Progress) -> reqwest::Body {
             // A retried request sends the file again from the start.
             queue::set(progress, path, 0);
             let (progress, path) = (Arc::clone(progress), path.to_path_buf());
-            let sent = ReaderStream::new(fs::File::from_std(file)).inspect(move |chunk| {
-                if let Ok(chunk) = chunk {
-                    queue::advance(&progress, &path, chunk.len() as u64);
-                }
-            });
+            let sent = ReaderStream::with_capacity(fs::File::from_std(file), BODY_READ_BYTES)
+                .inspect(move |chunk| {
+                    if let Ok(chunk) = chunk {
+                        queue::advance(&progress, &path, chunk.len() as u64);
+                    }
+                });
             reqwest::Body::wrap_stream(sent)
         }
         Err(err) => {

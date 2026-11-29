@@ -143,6 +143,36 @@ fn a_narrow_window_keeps_the_places_as_icons() {
 }
 
 #[test]
+fn upload_opens_its_menu() {
+    let state = state_with_listing();
+
+    let mut ui = simulator(state.view());
+    ui.click("Upload").expect("the button is shown");
+    assert!(
+        ui.into_messages()
+            .any(|message| matches!(message, Message::UploadMenu(_)))
+    );
+}
+
+#[test]
+fn the_upload_menu_offers_files_or_a_folder() {
+    let mut state = state_with_listing();
+
+    let _ = state.update(Message::UploadMenu(Placement::cursor(Point::ORIGIN)));
+    assert!(matches!(state.menu, Some(Menu::Upload(_))));
+    let mut ui = simulator(state.view());
+    assert!(ui.find("Upload files…").is_ok());
+    ui.click("Upload folder…").expect("the entry is shown");
+    assert!(
+        ui.into_messages()
+            .any(|message| matches!(message, Message::UploadFolder))
+    );
+
+    let _ = state.update(Message::UploadFolder);
+    assert!(state.menu.is_none());
+}
+
+#[test]
 fn the_selection_bar_replaces_the_toolbar_and_can_be_cleared() {
     let mut state = state_with_listing();
     let _ = state.update(Message::Toggle(id(FILE_ID)));
@@ -668,6 +698,7 @@ fn nothing_can_be_created_inside_lost_and_found() {
     let _ = state.update(Message::NewFolder);
     let _ = state.update(Message::Shortcut(Shortcut::NewFolder));
     let _ = state.update(Message::Upload);
+    let _ = state.update(Message::UploadFolder);
     let _ = state.update(Message::FileHovered);
 
     assert!(state.dialog.is_none());

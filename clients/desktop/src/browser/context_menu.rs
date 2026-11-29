@@ -11,7 +11,7 @@ use super::{
     Message, devices,
     fit_column::fit_column,
     parts::divider,
-    toolbar::{Action, Limits, actions, menu_item, menu_row},
+    toolbar::{Action, Limits, UPLOAD_SHORTCUT, actions, menu_item, menu_row},
 };
 use crate::{
     icons::{ICON_SIZE, Icon, Tint},
@@ -212,6 +212,28 @@ pub fn device<'a>(id: Uuid, can_sign_out: bool, can_remove: bool) -> Element<'a,
 }
 
 /// A menu of `folders` that opens the chosen one.
+/// The menu of Upload: files, or folders with everything in them.
+pub fn upload<'a>() -> Element<'a, Message> {
+    panel([
+        menu_row(
+            Icon::Upload,
+            Tint::Muted,
+            "Upload files…",
+            UPLOAD_SHORTCUT,
+            theme::tool,
+            Some(Message::Upload),
+        ),
+        menu_row(
+            Icon::UploadFolder,
+            Tint::Muted,
+            "Upload folder…",
+            "",
+            theme::tool,
+            Some(Message::UploadFolder),
+        ),
+    ])
+}
+
 pub fn folders(folders: &[Node]) -> Element<'_, Message> {
     let items = folders.iter().map(|folder| {
         button(

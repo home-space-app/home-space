@@ -363,6 +363,7 @@ impl State {
                 placement,
                 context_menu::account(&self.me, self.protected.any_unlocked()),
             ),
+            Menu::Upload(placement) => (placement, context_menu::upload()),
             Menu::Device(id, placement) => {
                 let (can_sign_out, can_remove) = match &self.page {
                     Page::Devices(devices) => (devices.can_sign_out(id), devices.can_remove(id)),
@@ -583,9 +584,12 @@ impl State {
         let label = container(
             row![
                 Icon::Upload.view(ICON_SIZE, Tint::Accent),
-                text(format!("Drop files to upload to {}", self.folder_name()))
-                    .size(DROP_LABEL_SIZE)
-                    .font(theme::SEMIBOLD),
+                text(format!(
+                    "Drop files or folders to upload to {}",
+                    self.folder_name()
+                ))
+                .size(DROP_LABEL_SIZE)
+                .font(theme::SEMIBOLD),
             ]
             .spacing(SPACING)
             .align_y(Alignment::Center),
