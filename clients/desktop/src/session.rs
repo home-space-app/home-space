@@ -12,17 +12,38 @@ use store_file::{forget, load, save};
 use store_keyring::{forget, load, save};
 
 /// A session kept between runs: in the system keyring with the `keyring` feature, otherwise
-/// in `~/.local/share/home-space/session.json`.
+/// in `session.json` in the [data folder](data_dir).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Saved {
     pub server: String,
     pub refresh_token: String,
 }
 
-/// Where the app keeps its files between runs: `~/.local/share/home-space`.
+/// The app's data folder in the home folder, outside Windows.
+#[cfg(not(windows))]
+const DATA_DIR: &str = ".local/share/home-space";
+/// The app's data folder in `%LOCALAPPDATA%`, on Windows.
+#[cfg(windows)]
+const WINDOWS_DATA_DIR: &str = "HomeSpace";
+#[cfg(windows)]
+const LOCAL_APP_DATA: &str = "LOCALAPPDATA";
+/// What an error says when there is no data folder.
+pub const NO_DATA_DIR: &str = "no folder to keep the app's data in";
+
+/// Where the app keeps its files between runs: `~/.local/share/home-space`, and on Windows,
+/// which has no `HOME`, `%LOCALAPPDATA%\HomeSpace`.
+#[cfg(not(windows))]
 pub fn data_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join(".local/share/home-space"))
+    Some(PathBuf::from(home).join(DATA_DIR))
+}
+
+/// Where the app keeps its files between runs: `~/.local/share/home-space`, and on Windows,
+/// which has no `HOME`, `%LOCALAPPDATA%\HomeSpace`.
+#[cfg(windows)]
+pub fn data_dir() -> Option<PathBuf> {
+    let local = std::env::var_os(LOCAL_APP_DATA).filter(|dir| !dir.is_empty())?;
+    Some(PathBuf::from(local).join(WINDOWS_DATA_DIR))
 }
 
 /// The result of resuming the saved session at startup.
@@ -126,9 +147,9 @@ mod store_file {
     use std::io::{ErrorKind, Write};
     use std::path::PathBuf;
 
-    use super::{Saved, data_dir};
+    use super::{NO_DATA_DIR, Saved, data_dir};
 
-    /// `~/.local/share/home-space/session.json`.
+    /// `session.json` in the data folder.
     fn path() -> Option<PathBuf> {
         Some(data_dir()?.join("session.json"))
     }
@@ -139,7 +160,7 @@ mod store_file {
     }
 
     pub fn save(saved: &Saved) -> Result<(), String> {
-        let path = path().ok_or("HOME is not set")?;
+        let path = path().ok_or(NO_DATA_DIR)?;
         let json = serde_json::to_vec(saved).map_err(|err| err.to_string())?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
