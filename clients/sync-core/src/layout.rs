@@ -121,6 +121,14 @@ impl Layout {
         }
     }
 
+    /// The local folder of the synced remote folder `remote` (`None` for Home), if it has one.
+    pub fn folder_of(&self, remote: Option<NodeId>) -> Option<&Path> {
+        self.folders
+            .iter()
+            .find(|(_, id)| **id == remote)
+            .map(|(path, _)| path.as_path())
+    }
+
     /// The local path of each synced file.
     pub fn files(&self) -> HashMap<NodeId, PathBuf> {
         self.entries

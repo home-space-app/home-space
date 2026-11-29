@@ -197,8 +197,8 @@ impl Client {
     /// Sends chunks of `session` from its offset until the upload ends as `ends` says: with
     /// the stored node, or once the server has all `size` bytes (answering `None`).
     ///
-    /// The chunk after the one being sent is read meanwhile, so the connection does not wait
-    /// for the disk between chunks; it is dropped when the server asks for another offset.
+    /// Each chunk is read just before it is sent, never ahead: a `read` that refuses, as when
+    /// the caller was told to stop, stops the upload before the next chunk goes out.
     #[cfg(not(target_arch = "wasm32"))]
     async fn send_chunks<R, Fut, P>(
         &self,
@@ -219,25 +219,11 @@ impl Client {
         };
         let mut offset = session.offset;
         let mut failures = 0;
-        let mut read_ahead: Option<(u64, std::io::Result<Vec<u8>>)> = None;
         loop {
-            let len = chunk_len(offset);
-            let chunk = match read_ahead.take() {
-                Some((at, chunk)) if at == offset => chunk,
-                _ => read(offset, len).await,
-            }
-            .map_err(|err| ApiError::Transport(format!("reading the file: {err}")))?;
-            let next = offset.saturating_add(len as u64);
-            let ahead = async {
-                if next < size {
-                    Some((next, read(next, chunk_len(next)).await))
-                } else {
-                    None
-                }
-            };
-            let (sent, ahead) = tokio::join!(self.upload_chunk(session.id, offset, chunk), ahead);
-            read_ahead = ahead;
-            match sent {
+            let chunk = read(offset, chunk_len(offset))
+                .await
+                .map_err(|err| ApiError::Transport(format!("reading the file: {err}")))?;
+            match self.upload_chunk(session.id, offset, chunk).await {
                 Ok(result) => {
                     failures = 0;
                     progress(result.offset);
@@ -492,7 +478,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn each_chunk_is_read_once_while_the_one_before_is_sent() {
+    async fn each_chunk_is_read_once() {
         let server = MockServer::start().await;
         let received = Arc::new(std::sync::Mutex::new(Vec::new()));
         Mock::given(method("PATCH"))
@@ -524,7 +510,47 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_chunk_read_ahead_is_dropped_when_the_server_wants_another_offset() {
+    async fn a_read_refused_after_a_chunk_stops_the_upload_before_the_next() {
+        let server = MockServer::start().await;
+        let received = Arc::new(std::sync::Mutex::new(Vec::new()));
+        Mock::given(method("PATCH"))
+            .and(path(format!("{}/{ID}", paths::UPLOADS)))
+            .respond_with(keeping(4, 10, received.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = signed_in(&server).await;
+        let content: Vec<u8> = (0..10u8).collect();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let stopped = || stop.load(std::sync::atomic::Ordering::Relaxed);
+
+        let result = client
+            .continue_upload(
+                fresh_session(),
+                10,
+                |offset, len| {
+                    let start = offset as usize;
+                    let chunk = content[start..start + len].to_vec();
+                    let refused = stopped();
+                    async move {
+                        if refused {
+                            Err(std::io::ErrorKind::Interrupted.into())
+                        } else {
+                            Ok(chunk)
+                        }
+                    }
+                },
+                // Told to stop while the first chunk was on its way.
+                |_| stop.store(true, std::sync::atomic::Ordering::Relaxed),
+            )
+            .await;
+
+        assert!(result.is_err());
+        assert_eq!(*received.lock().expect("lock"), content[..4]);
+    }
+
+    #[tokio::test]
+    async fn the_next_chunk_starts_where_the_server_says() {
         let server = MockServer::start().await;
         let received = Arc::new(std::sync::Mutex::new(Vec::new()));
         Mock::given(method("PATCH"))

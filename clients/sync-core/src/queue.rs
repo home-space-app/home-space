@@ -15,19 +15,21 @@ use protocol::NodeId;
 
 use super::{apply::Folders, plan::Action};
 
-/// The transfers running: the bytes moved so far by each, by local path, and the gate that can
-/// stop them.
+/// The transfers running: the bytes moved so far by each, by local path, and what can stop
+/// them: the gate, or their local folder no longer being synced as planned.
 #[derive(Debug, Default)]
 pub struct Transfers {
     moved: Mutex<HashMap<PathBuf, u64>>,
     gate: Gate,
+    /// Local folders whose transfers stop.
+    cancelled: Mutex<Vec<PathBuf>>,
 }
 
 impl Transfers {
     pub fn new(gate: Gate) -> Self {
         Self {
-            moved: Mutex::default(),
             gate,
+            ..Self::default()
         }
     }
 }
@@ -58,9 +60,38 @@ fn lock(progress: &Progress) -> MutexGuard<'_, HashMap<PathBuf, u64>> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether the transfers running should stop.
-pub fn halted(progress: &Progress) -> bool {
+/// Whether no transfer may run: the gate is closed.
+pub fn closed(progress: &Progress) -> bool {
     progress.gate.is_closed()
+}
+
+/// Whether the transfer of `path` should stop: the gate is closed, or its folder was cancelled.
+pub fn halted(progress: &Progress, path: &Path) -> bool {
+    closed(progress)
+        || progress
+            .cancelled
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|folder| path.starts_with(folder))
+}
+
+/// Stops the transfers under `folder` at their next chunk, until [`clear_cancelled`].
+pub fn cancel(progress: &Progress, folder: &Path) {
+    progress
+        .cancelled
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(folder.to_path_buf());
+}
+
+/// Lets transfers in every folder run again.
+pub fn clear_cancelled(progress: &Progress) {
+    progress
+        .cancelled
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
 }
 
 /// A copy of the bytes moved so far.
@@ -414,6 +445,18 @@ mod tests {
         let progress = HashMap::from([(PathBuf::from("/sync/u.txt"), 40)]);
         let active = item.with_progress(&progress);
         assert_eq!((active.state, active.done), (ItemState::Active, 10));
+    }
+
+    #[test]
+    fn a_cancelled_folder_stops_the_transfers_in_it() {
+        let progress = Progress::default();
+        cancel(&progress, Path::new("/sync/Photos"));
+
+        assert!(halted(&progress, Path::new("/sync/Photos/a.jpg")));
+        assert!(!halted(&progress, Path::new("/sync/Photographs/a.jpg")));
+        assert!(!halted(&progress, Path::new("/sync/b.txt")));
+        clear_cancelled(&progress);
+        assert!(!halted(&progress, Path::new("/sync/Photos/a.jpg")));
     }
 
     #[test]

@@ -725,7 +725,7 @@ impl State {
                 if matches!(
                     message,
                     syncing::Message::Pick(_)
-                        | syncing::Message::Set(_)
+                        | syncing::Message::Exclude(_)
                         | syncing::Message::Unmap(_)
                         | syncing::Message::OpenLocal(_)
                 ) {

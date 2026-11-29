@@ -20,7 +20,7 @@ uuid = "1.29.0"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 bytes = "1"
 reqwest = { workspace = true, features = ["rustls", "stream"] }
-tokio = { workspace = true, features = ["macros", "time"] }
+tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
 time = { workspace = true, features = ["macros"] }

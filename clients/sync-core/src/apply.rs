@@ -272,7 +272,7 @@ pub fn execute_all<'a>(
 ) -> impl futures::Stream<Item = (Action, Result<Vec<Effect>, Failure>)> + 'a {
     stream::iter(actions)
         .map(move |action| async move {
-            let outcome = if halt.load(Ordering::Relaxed) || queue::halted(with.progress) {
+            let outcome = if halt.load(Ordering::Relaxed) || queue::closed(with.progress) {
                 Err(Failure::Halted)
             } else {
                 execute(
@@ -378,7 +378,7 @@ async fn upload(
                 |offset, len| {
                     let path = &path;
                     async move {
-                        if queue::halted(progress) {
+                        if queue::halted(progress, path) {
                             return Err(io::ErrorKind::Interrupted.into());
                         }
                         read_range(path, offset, len).await
@@ -393,7 +393,7 @@ async fn upload(
                 stored
             }
             // Told to stop, not refused: the next pass continues from what the server has.
-            Err(_) if queue::halted(progress) => return Err(Failure::Halted),
+            Err(_) if queue::halted(progress, &path) => return Err(Failure::Halted),
             Err(err) if is_passing(&err) => return Err(err.into()),
             Err(err) => {
                 // The server will not take the rest; the next pass starts over.
@@ -547,7 +547,7 @@ async fn write_part(
     let mut hasher = Sha256::new();
     let mut body = response.bytes_stream();
     while let Some(chunk) = body.next().await {
-        if queue::halted(progress) {
+        if queue::halted(progress, path) {
             return Err(io::ErrorKind::Interrupted.into());
         }
         let chunk = chunk.map_err(io::Error::other)?;

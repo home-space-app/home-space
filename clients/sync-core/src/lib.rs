@@ -29,7 +29,7 @@ mod store;
 
 use std::{
     any::Any,
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     io,
     path::{Path, PathBuf},
     sync::{
@@ -42,7 +42,10 @@ use std::{
 use time::OffsetDateTime;
 
 use futures::{SinkExt, StreamExt, channel::mpsc::Sender};
-use tokio::{sync::mpsc, time::Instant};
+use tokio::{
+    sync::mpsc::{self, error::TryRecvError},
+    time::Instant,
+};
 
 use api_client::{ApiError, Client};
 use protocol::{Event, NodeId};
@@ -106,6 +109,11 @@ pub trait Platform: Send + Sync + 'static {
     /// Takes away a local file whose node is gone from the server. May block.
     fn remove_file(&self, path: &Path) -> io::Result<()> {
         std::fs::remove_file(path)
+    }
+
+    /// Takes away a local folder that is no longer synced, with everything in it. May block.
+    fn remove_folder(&self, path: &Path) -> io::Result<()> {
+        std::fs::remove_dir_all(path)
     }
 
     /// Starts reporting changes under `roots` as `()` on `changed`, for as long as the returned
@@ -279,6 +287,43 @@ pub enum Command {
     /// server's tree again, and every local file hashed again, catching what the caches
     /// missed.
     Verify(Option<NodeId>),
+    /// Sets the folder `remote` to not sync, doing with its local copy as `files` says.
+    Exclude { remote: NodeId, files: LocalFiles },
+}
+
+/// What becomes of the local copy of a folder that stops syncing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalFiles {
+    /// It stays as it is, no longer followed.
+    Keep,
+    /// It goes, through [`Platform::remove_folder`], along with what was recorded about it.
+    Remove,
+}
+
+impl Command {
+    /// Whether the command changes what is synced, so that a pass running ends early: nothing
+    /// more starts, and the work planned with the old setting is not carried on.
+    fn ends_pass(&self) -> bool {
+        matches!(
+            self,
+            Self::Map(_)
+                | Self::Pin { .. }
+                | Self::Unmap(_)
+                | Self::Purge(_)
+                | Self::Exclude { .. }
+                | Self::Shutdown
+        )
+    }
+
+    /// The remote folder (`None` for Home) whose local folder the command changes, if any.
+    fn changed_folder(&self) -> Option<Option<NodeId>> {
+        match self {
+            Self::Map(mapping) | Self::Pin { mapping, .. } => Some(mapping.remote),
+            Self::Unmap(remote) => Some(*remote),
+            Self::Purge(remote) | Self::Exclude { remote, .. } => Some(Some(*remote)),
+            _ => None,
+        }
+    }
 }
 
 /// Sends commands to the running engine.
@@ -321,13 +366,14 @@ pub async fn run(
     let (changed, mut local_changes) = mpsc::unbounded_channel();
     let mut watcher = engine.watch(&changed);
     let mut due = Some(Instant::now());
-    let mut interrupted: Option<Command> = None;
     let mut ticket = 0;
     loop {
         let wake = due.unwrap_or_else(|| Instant::now() + RESCAN);
         tokio::select! {
+            // Commands first: one held back by a pass is handled before the next pass starts.
+            biased;
             command = async {
-                match interrupted.take() {
+                match engine.held.pop_front() {
                     Some(command) => Some(command),
                     None => received.recv().await,
                 }
@@ -368,7 +414,6 @@ pub async fn run(
                     }
                     Err(SignedOut) => break,
                 }
-                interrupted = engine.interrupted.take();
                 // Our own writes during the pass were reported too; they need no pass.
                 while local_changes.try_recv().is_ok() {}
             }
@@ -424,8 +469,8 @@ struct Engine {
     /// Set when the engine goes away, so a scan on a blocking thread stops with it; the
     /// app cannot quit while one runs.
     stop: Arc<AtomicBool>,
-    /// A command that arrived while a scan ran and cut it short, to be handled next.
-    interrupted: Option<Command>,
+    /// Commands that arrived during a pass, to be handled once it ends.
+    held: VecDeque<Command>,
 }
 
 impl Drop for Engine {
@@ -478,7 +523,7 @@ impl Engine {
             queue: Vec::new(),
             progress: Progress::default(),
             stop: Arc::new(AtomicBool::new(false)),
-            interrupted: None,
+            held: VecDeque::new(),
         })
     }
 
@@ -535,27 +580,24 @@ impl Engine {
                 }
                 false
             }
-            Command::Map(mapping) => {
-                if let Some(local) = &mapping.local {
-                    let others: Vec<&Path> = self
-                        .mappings
-                        .iter()
-                        .filter(|m| m.remote != mapping.remote)
-                        .filter_map(|m| m.local.as_deref())
-                        .collect();
-                    let data = self.platform.protected_dir();
-                    if let Some(reason) = layout::conflict(local, &others, data.as_deref()) {
-                        let _ = output.send(Update::Rejected(reason)).await;
-                        return false;
-                    }
-                }
-                if let Err(err) = self.store.set_mapping(&mapping) {
-                    let _ = output.send(Update::Rejected(err.to_string())).await;
+            Command::Map(mapping) => self.set_mapping(mapping, output).await,
+            Command::Exclude { remote, files } => {
+                // Where its local copy is, before the setting moves it out of the layout.
+                let local = Layout::new(&self.mirror.nodes, &self.mappings)
+                    .folder_of(Some(remote))
+                    .map(Path::to_path_buf);
+                let mapping = Mapping {
+                    remote: Some(remote),
+                    local: None,
+                };
+                if !self.set_mapping(mapping, output).await {
                     return false;
                 }
-                self.mappings.retain(|m| m.remote != mapping.remote);
-                self.mappings.push(mapping);
-                self.reload = true;
+                if files == LocalFiles::Remove
+                    && let Some(local) = local
+                {
+                    self.forget_folder(&local).await;
+                }
                 true
             }
             Command::Unmap(remote) => {
@@ -565,9 +607,65 @@ impl Engine {
                 }
                 self.mappings.retain(|m| m.remote != remote);
                 self.verify.remove(&remote);
+                // Synced through a folder above it now: what is in it was not read while it
+                // had a setting of its own.
+                if let Some(id) = remote
+                    && self.synced_through_parent(id)
+                {
+                    self.unread.insert(id);
+                }
                 true
             }
         }
+    }
+
+    /// Records `mapping`, unless its local folder overlaps another one; returns whether it
+    /// was recorded. Only what the new setting syncs is read again.
+    async fn set_mapping(&mut self, mapping: Mapping, output: &mut Sender<Update>) -> bool {
+        if let Some(local) = &mapping.local {
+            let others: Vec<&Path> = self
+                .mappings
+                .iter()
+                .filter(|m| m.remote != mapping.remote)
+                .filter_map(|m| m.local.as_deref())
+                .collect();
+            let data = self.platform.protected_dir();
+            if let Some(reason) = layout::conflict(local, &others, data.as_deref()) {
+                let _ = output.send(Update::Rejected(reason)).await;
+                return false;
+            }
+        }
+        if let Err(err) = self.store.set_mapping(&mapping) {
+            let _ = output.send(Update::Rejected(err.to_string())).await;
+            return false;
+        }
+        match (mapping.remote, &mapping.local) {
+            // Home holds everything; it is read from scratch.
+            (None, Some(_)) => self.reload = true,
+            (Some(id), Some(_)) => {
+                self.unread.insert(id);
+            }
+            // Nothing under a folder set to not sync is followed.
+            (_, None) => {}
+        }
+        self.mappings.retain(|m| m.remote != mapping.remote);
+        self.mappings.push(mapping);
+        true
+    }
+
+    /// Whether the folder `id` would sync through the nearest folder above it that has a
+    /// setting of its own.
+    fn synced_through_parent(&self, id: NodeId) -> bool {
+        let mut parent = self.mirror.nodes.get(&id).map(|node| node.parent);
+        while let Some(at) = parent {
+            if let Some(mapping) = self.mappings.iter().find(|m| m.remote == at) {
+                return mapping.local.is_some();
+            }
+            parent = at
+                .and_then(|at| self.mirror.nodes.get(&at))
+                .map(|node| node.parent);
+        }
+        false
     }
 
     fn pin(&mut self, mapping: &Mapping, known: Option<RemoteNode>) -> rusqlite::Result<()> {
@@ -617,8 +715,8 @@ impl Engine {
         }
         self.problems.retain(|path, _| !path.starts_with(root));
         self.unreadable.retain(|(path, _)| !path.starts_with(root));
-        let target = root.to_path_buf();
-        let removed = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(target)).await;
+        let (platform, target) = (Arc::clone(&self.platform), root.to_path_buf());
+        let removed = tokio::task::spawn_blocking(move || platform.remove_folder(&target)).await;
         if let Ok(Err(err)) = removed
             && err.kind() != io::ErrorKind::NotFound
         {
@@ -794,7 +892,7 @@ impl Engine {
         }
         self.activity = Activity::Syncing;
         self.report(output, &layout, &actions, None).await;
-        let outage = self.execute(output, &layout, actions).await?;
+        let outage = self.execute(output, &layout, actions, commands).await?;
         self.activity = Activity::Idle;
         self.queue.clear();
         self.report_now(output).await;
@@ -802,7 +900,7 @@ impl Engine {
     }
 
     /// Scans the local folders, or gives up with `None` when a command arrives meanwhile
-    /// (kept in `interrupted`), since the scan of a big folder takes long.
+    /// (held for after the pass), since the scan of a big folder takes long.
     async fn scan(
         &mut self,
         layout: &Layout,
@@ -846,7 +944,7 @@ impl Engine {
         let _ = task.await;
         self.stop.store(false, Ordering::Relaxed);
         // Without a command the app is going away, which ends the loop.
-        self.interrupted = command;
+        self.held.extend(command);
         None
     }
 
@@ -900,14 +998,19 @@ impl Engine {
 
     /// Runs the actions phase by phase; transfers run several at a time. Returns when to
     /// try again if the server turned out to be unreachable.
+    ///
+    /// Commands arriving meanwhile are held for after the pass (see [`Engine::hold`]).
     async fn execute(
         &mut self,
         output: &mut Sender<Update>,
         layout: &Layout,
         actions: Vec<Action>,
+        commands: &mut mpsc::UnboundedReceiver<Command>,
     ) -> Result<Option<Duration>, SignedOut> {
         let mut folders: Folders = layout.folders.clone();
         let mut breaker = Breaker::default();
+        let mut listening = true;
+        queue::clear_cancelled(&self.progress);
         // Everything not finished yet, which the badges show as pending.
         let mut unfinished = actions.clone();
         let mut reported = Instant::now();
@@ -917,7 +1020,7 @@ impl Engine {
             }
         };
         for phase in [Phase::Move, Phase::Create, Phase::Transfer, Phase::Delete] {
-            if breaker.is_tripped() || self.gate.is_closed() {
+            if breaker.is_halted() || self.gate.is_closed() {
                 break;
             }
             let now: Vec<Action> = actions
@@ -951,6 +1054,11 @@ impl Engine {
                             reported.elapsed() >= PROGRESS
                         }
                         _ = tick.tick() => true,
+                        command = commands.recv(), if listening => {
+                            listening = command.is_some();
+                            self.hold(command, layout, &breaker.halt);
+                            false
+                        }
                     };
                     if due {
                         reported = Instant::now();
@@ -961,7 +1069,17 @@ impl Engine {
             } else {
                 // One at a time, so each action sees the folders the previous ones created.
                 for action in now {
-                    if breaker.is_tripped() || self.gate.is_closed() {
+                    loop {
+                        match commands.try_recv() {
+                            Ok(command) => self.hold(Some(command), layout, &breaker.halt),
+                            Err(TryRecvError::Empty) => break,
+                            Err(TryRecvError::Disconnected) => {
+                                self.hold(None, layout, &breaker.halt);
+                                break;
+                            }
+                        }
+                    }
+                    if breaker.is_halted() || self.gate.is_closed() {
                         break;
                     }
                     let outcome = apply::execute(
@@ -983,7 +1101,32 @@ impl Engine {
                 self.report_current(output, &unfinished).await;
             }
         }
+        queue::clear_cancelled(&self.progress);
         Ok(self.conclude(&folders, breaker))
+    }
+
+    /// Keeps `command`, which arrived during a pass, for after it. One that changes what is
+    /// synced ends the pass early: nothing more starts, and the transfers in the local folder it
+    /// changes stop at their next chunk. Without a command the app is going away, which also
+    /// ends the pass.
+    fn hold(&mut self, command: Option<Command>, layout: &Layout, halt: &AtomicBool) {
+        let Some(command) = command else {
+            halt.store(true, Ordering::Relaxed);
+            return;
+        };
+        if self.is_echo(&command) {
+            return;
+        }
+        if command.ends_pass() {
+            halt.store(true, Ordering::Relaxed);
+        }
+        if let Some(folder) = command
+            .changed_folder()
+            .and_then(|remote| layout.folder_of(remote))
+        {
+            queue::cancel(&self.progress, folder);
+        }
+        self.held.push_back(command);
     }
 
     /// Records how the pass ended: an outage, returning when to try again, or the paths that
@@ -1212,7 +1355,7 @@ struct Breaker {
     held: Vec<(Action, Fault)>,
     /// Why the pass stopped as an outage.
     tripped: Option<String>,
-    /// Set once tripped, so no further transfer starts.
+    /// Set once tripped, or when the pass is to end early, so no further action starts.
     halt: Arc<AtomicBool>,
 }
 
@@ -1226,8 +1369,9 @@ impl Breaker {
         self.held.push((action, fault));
     }
 
-    fn is_tripped(&self) -> bool {
-        self.tripped.is_some()
+    /// Whether no further action may start: tripped, or the pass was told to end.
+    fn is_halted(&self) -> bool {
+        self.halt.load(Ordering::Relaxed)
     }
 }
 
@@ -1366,10 +1510,11 @@ mod tests {
             },
         };
         let (mut output, mut updates) = futures::channel::mpsc::channel(16);
+        let (_commands, mut received) = mpsc::unbounded_channel();
 
         assert!(
             engine
-                .execute(&mut output, &layout, vec![action])
+                .execute(&mut output, &layout, vec![action], &mut received)
                 .await
                 .is_ok()
         );
@@ -1528,5 +1673,224 @@ mod tests {
         engine.handle(Command::Unmap(None), &mut output).await;
 
         assert!(engine.verify.is_empty());
+    }
+
+    fn folder_node(n: u128, name: &str) -> RemoteNode {
+        RemoteNode {
+            id: NodeId::from(uuid::Uuid::from_u128(n)),
+            parent: None,
+            kind: NodeKind::Folder,
+            name: name.to_owned(),
+            size: 0,
+            sha256: None,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    /// An engine syncing Home to `root`, with the folder "Photos" in Home.
+    async fn with_photos(root: &Path) -> (Engine, Sender<Update>, NodeId) {
+        let mut engine = engine();
+        let (mut output, _updates) = futures::channel::mpsc::channel(16);
+        let photos = folder_node(5, "Photos");
+        let id = photos.id;
+        engine.mirror.nodes.insert(id, photos);
+        engine
+            .handle(
+                Command::Map(Mapping {
+                    remote: None,
+                    local: Some(root.to_path_buf()),
+                }),
+                &mut output,
+            )
+            .await;
+        engine.reload = false;
+        (engine, output, id)
+    }
+
+    #[tokio::test]
+    async fn a_folder_changed_during_a_pass_ends_it_and_stops_its_transfers() {
+        let (mut engine, _output, photos) = with_photos(Path::new("/sync")).await;
+        let layout = Layout::new(&engine.mirror.nodes, &engine.mappings);
+        let halt = AtomicBool::new(false);
+
+        engine.hold(
+            Some(Command::Exclude {
+                remote: photos,
+                files: LocalFiles::Keep,
+            }),
+            &layout,
+            &halt,
+        );
+
+        assert!(halt.load(Ordering::Relaxed));
+        assert!(queue::halted(
+            &engine.progress,
+            Path::new("/sync/Photos/a.jpg")
+        ));
+        assert!(!queue::halted(
+            &engine.progress,
+            Path::new("/sync/notes.txt")
+        ));
+        assert_eq!(engine.held.len(), 1);
+        queue::clear_cancelled(&engine.progress);
+        assert!(!queue::halted(
+            &engine.progress,
+            Path::new("/sync/Photos/a.jpg")
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_retry_during_a_pass_waits_for_its_end() {
+        let (mut engine, _output, _) = with_photos(Path::new("/sync")).await;
+        let layout = Layout::new(&engine.mirror.nodes, &engine.mappings);
+        let halt = AtomicBool::new(false);
+
+        engine.hold(Some(Command::Retry(None)), &layout, &halt);
+
+        assert!(!halt.load(Ordering::Relaxed));
+        assert!(!queue::halted(
+            &engine.progress,
+            Path::new("/sync/Photos/a.jpg")
+        ));
+        assert_eq!(engine.held.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_app_going_away_ends_a_pass() {
+        let (mut engine, _output, _) = with_photos(Path::new("/sync")).await;
+        let layout = Layout::new(&engine.mirror.nodes, &engine.mappings);
+        let halt = AtomicBool::new(false);
+
+        engine.hold(None, &layout, &halt);
+
+        assert!(halt.load(Ordering::Relaxed));
+        assert!(engine.held.is_empty());
+    }
+
+    /// Home synced to a new temporary folder holding Photos/a.jpg, recorded as synced.
+    async fn synced_photos() -> (Engine, Sender<Update>, NodeId, PathBuf) {
+        let root =
+            std::env::temp_dir().join(format!("home-space-exclude-{}", uuid::Uuid::new_v4()));
+        let file = root.join("Photos").join("a.jpg");
+        std::fs::create_dir_all(file.parent().expect("parent")).expect("folder");
+        std::fs::write(&file, "a").expect("file");
+        let (engine, output, photos) = with_photos(&root).await;
+        let base = Base::new(
+            NodeId::from(uuid::Uuid::from_u128(6)),
+            file,
+            &LocalEntry {
+                kind: NodeKind::File,
+                size: 1,
+                mtime: 0,
+                sha256: Some("sha".to_owned()),
+                unhashed: false,
+            },
+        );
+        engine.store.put_base(&base).expect("base");
+        (engine, output, photos, root)
+    }
+
+    #[tokio::test]
+    async fn a_folder_set_to_not_sync_can_take_its_local_copy_along() {
+        let (mut engine, mut output, photos, root) = synced_photos().await;
+
+        let changed = engine
+            .handle(
+                Command::Exclude {
+                    remote: photos,
+                    files: LocalFiles::Remove,
+                },
+                &mut output,
+            )
+            .await;
+
+        assert!(changed);
+        assert!(!root.join("Photos").exists());
+        assert!(engine.store.bases().expect("bases").is_empty());
+        let mapping = engine.mappings.iter().find(|m| m.remote == Some(photos));
+        assert_eq!(mapping.map(|m| m.local.clone()), Some(None));
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[tokio::test]
+    async fn a_folder_set_to_not_sync_can_keep_its_local_copy() {
+        let (mut engine, mut output, photos, root) = synced_photos().await;
+
+        engine
+            .handle(
+                Command::Exclude {
+                    remote: photos,
+                    files: LocalFiles::Keep,
+                },
+                &mut output,
+            )
+            .await;
+
+        assert!(root.join("Photos").join("a.jpg").exists());
+        assert_eq!(engine.store.bases().expect("bases").len(), 1);
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[tokio::test]
+    async fn a_folder_synced_again_is_read_again() {
+        let (mut engine, mut output, photos) = with_photos(Path::new("/sync")).await;
+        engine
+            .handle(
+                Command::Map(Mapping {
+                    remote: Some(photos),
+                    local: None,
+                }),
+                &mut output,
+            )
+            .await;
+        assert!(engine.unread.is_empty());
+
+        engine
+            .handle(Command::Unmap(Some(photos)), &mut output)
+            .await;
+
+        assert!(engine.unread.contains(&photos));
+        assert!(!engine.reload);
+    }
+
+    #[tokio::test]
+    async fn a_folder_synced_elsewhere_is_read_on_its_own() {
+        let (mut engine, mut output, photos) = with_photos(Path::new("/sync")).await;
+
+        engine
+            .handle(
+                Command::Map(Mapping {
+                    remote: Some(photos),
+                    local: Some(PathBuf::from("/elsewhere")),
+                }),
+                &mut output,
+            )
+            .await;
+
+        assert!(engine.unread.contains(&photos));
+        assert!(!engine.reload);
+    }
+
+    #[tokio::test]
+    async fn a_folder_no_mapping_reaches_is_not_read_when_it_stops_syncing() {
+        let mut engine = engine();
+        let (mut output, _updates) = futures::channel::mpsc::channel(16);
+        let photos = folder_node(5, "Photos");
+        let id = photos.id;
+        engine.mirror.nodes.insert(id, photos);
+        engine
+            .handle(
+                Command::Map(Mapping {
+                    remote: Some(id),
+                    local: Some(PathBuf::from("/photos")),
+                }),
+                &mut output,
+            )
+            .await;
+        engine.unread.clear();
+
+        engine.handle(Command::Unmap(Some(id)), &mut output).await;
+
+        assert!(engine.unread.is_empty());
     }
 }
