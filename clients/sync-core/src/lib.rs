@@ -50,6 +50,15 @@ use tokio::{
 use api_client::{ApiError, Client};
 use protocol::{Event, NodeId};
 
+pub use self::{
+    apply::{BODY_READ_BYTES, part_path, read_range},
+    layout::local_name,
+    model::{Base, Mapping, RemoteNode, nanos},
+    queue::{Fault, Gate, ItemState, Operation, QueueItem as Item, Summary, Transfers},
+    scan::{hash_file, is_ignored},
+    status::Badge,
+    store::Store,
+};
 use self::{
     apply::{Effect, Failure, Folders},
     layout::Layout,
@@ -58,15 +67,6 @@ use self::{
     remote::{Delta, Mirror},
     scan::Scan,
     status::Badges,
-};
-pub use self::{
-    apply::{part_path, read_range},
-    layout::local_name,
-    model::{Base, Mapping, RemoteNode, nanos},
-    queue::{Fault, Gate, ItemState, Operation, QueueItem as Item, Summary, Transfers},
-    scan::{hash_file, is_ignored},
-    status::Badge,
-    store::Store,
 };
 
 const TRANSFERS: usize = 4;
@@ -303,16 +303,18 @@ pub enum LocalFiles {
 impl Command {
     /// Whether the command changes what is synced, so that a pass running ends early: nothing
     /// more starts, and the work planned with the old setting is not carried on.
+    ///
+    /// Every variant is listed, so that a new one has to decide.
     fn ends_pass(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Self::Map(_)
-                | Self::Pin { .. }
-                | Self::Unmap(_)
-                | Self::Purge(_)
-                | Self::Exclude { .. }
-                | Self::Shutdown
-        )
+            | Self::Pin { .. }
+            | Self::Unmap(_)
+            | Self::Purge(_)
+            | Self::Exclude { .. }
+            | Self::Shutdown => true,
+            Self::RemoteChanged(_) | Self::Retry(_) | Self::Wake(_) | Self::Verify(_) => false,
+        }
     }
 
     /// The remote folder (`None` for Home) whose local folder the command changes, if any.
@@ -321,7 +323,11 @@ impl Command {
             Self::Map(mapping) | Self::Pin { mapping, .. } => Some(mapping.remote),
             Self::Unmap(remote) => Some(*remote),
             Self::Purge(remote) | Self::Exclude { remote, .. } => Some(Some(*remote)),
-            _ => None,
+            Self::RemoteChanged(_)
+            | Self::Retry(_)
+            | Self::Wake(_)
+            | Self::Verify(_)
+            | Self::Shutdown => None,
         }
     }
 }

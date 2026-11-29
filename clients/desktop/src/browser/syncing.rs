@@ -267,7 +267,6 @@ impl Syncing {
     /// The sync entries of the context menu for `selected`, below the actions: only a single
     /// folder has any. Those that change what syncs are off while [`Syncing::locked`].
     pub fn entries(&self, selected: &[&Node]) -> Vec<Entry> {
-        let change = |message| (!self.locked()).then_some(BrowserMessage::Sync(message));
         let [node] = selected else {
             return Vec::new();
         };
@@ -284,31 +283,31 @@ impl Syncing {
                 Entry {
                     icon: Icon::Sync,
                     label: "Change local folder…",
-                    message: change(Message::Pick(id)),
+                    message: unless_locked(&self.status, Message::Pick(id)),
                 },
                 Entry {
                     icon: Icon::SyncDisabled,
                     label: STOP_SYNCING,
-                    message: change(Message::Unmap(id)),
+                    message: unless_locked(&self.status, Message::Unmap(id)),
                 },
             ],
             Some(false) => vec![Entry {
                 icon: Icon::Sync,
                 label: SYNC_AGAIN,
-                message: change(Message::Unmap(id)),
+                message: unless_locked(&self.status, Message::Unmap(id)),
             }],
             None => {
                 let mut entries = vec![Entry {
                     icon: Icon::Sync,
                     label: "Sync to local folder…",
-                    message: change(Message::Pick(id)),
+                    message: unless_locked(&self.status, Message::Pick(id)),
                 }];
                 // Only a folder synced through a parent can be left out of it.
                 if self.status.badge(id).is_some() {
                     entries.push(Entry {
                         icon: Icon::SyncDisabled,
                         label: DONT_SYNC,
-                        message: change(Message::Exclude(node.id)),
+                        message: unless_locked(&self.status, Message::Exclude(node.id)),
                     });
                 }
                 entries
@@ -499,7 +498,7 @@ pub fn confirm<'a>(confirm: &'a Confirm, status: &Status) -> Element<'a, Browser
             parts::primary(
                 Some(Icon::Sync),
                 "Sync",
-                (!is_locked(status)).then_some(BrowserMessage::Sync(Message::Confirm(true))),
+                unless_locked(status, Message::Confirm(true)),
             ),
         ],
     )
@@ -509,9 +508,6 @@ pub fn confirm<'a>(confirm: &'a Confirm, status: &Status) -> Element<'a, Browser
 /// is, or go to the trash.
 pub fn leave<'a>(leaving: &'a Leaving, status: &Status) -> Element<'a, BrowserMessage> {
     let name = leaving.name.as_str();
-    let answer = |files| {
-        (!is_locked(status)).then_some(BrowserMessage::Sync(Message::Excluded(Some(files))))
-    };
     let copy = match &leaving.local {
         Some(local) => format!("Its local copy in {}", display_path(local)),
         None => "Its local copy".to_owned(),
@@ -534,8 +530,15 @@ pub fn leave<'a>(leaving: &'a Leaving, status: &Status) -> Element<'a, BrowserMe
                 "Cancel",
                 Some(BrowserMessage::Sync(Message::Excluded(None))),
             ),
-            outlined(None, KEEP_LOCAL, answer(LocalFiles::Keep)),
-            parts::danger(TRASH_LOCAL, answer(LocalFiles::Remove)),
+            outlined(
+                None,
+                KEEP_LOCAL,
+                unless_locked(status, Message::Excluded(Some(LocalFiles::Keep))),
+            ),
+            parts::danger(
+                TRASH_LOCAL,
+                unless_locked(status, Message::Excluded(Some(LocalFiles::Remove))),
+            ),
         ],
     )
 }
@@ -543,6 +546,11 @@ pub fn leave<'a>(leaving: &'a Leaving, status: &Status) -> Element<'a, BrowserMe
 /// Whether what syncs where cannot be changed with `status`: see [`Syncing::locked`].
 fn is_locked(status: &Status) -> bool {
     status.activity == Activity::Checking
+}
+
+/// `message` as a sync message, or `None` (a disabled control) while [`is_locked`].
+fn unless_locked(status: &Status, message: Message) -> Option<BrowserMessage> {
+    (!is_locked(status)).then_some(BrowserMessage::Sync(message))
 }
 
 /// Counts the files under `path` and their size.
@@ -668,22 +676,33 @@ fn card_row<'a>(
 /// Where Home syncs on this computer.
 fn local_folder_card(status: &Status, stacked: bool) -> Element<'_, BrowserMessage> {
     let open = |message: Message| BrowserMessage::Sync(message);
-    let change = |message: Message| (!is_locked(status)).then_some(open(message));
     let actions = match status.mapping(None).map(|mapping| &mapping.local) {
         None => row![outlined(
             None,
             "Choose folder…",
-            change(Message::Pick(None))
+            unless_locked(status, Message::Pick(None))
         )],
-        Some(None) => row![ghost(None, SYNC_AGAIN, change(Message::Unmap(None)))],
+        Some(None) => row![ghost(
+            None,
+            SYNC_AGAIN,
+            unless_locked(status, Message::Unmap(None))
+        )],
         Some(Some(local)) => row![
             ghost(
                 Some(Icon::Web),
                 "Open local folder",
                 Some(open(Message::OpenLocal(local.clone())))
             ),
-            ghost(None, STOP_SYNCING, change(Message::Unmap(None))),
-            outlined(None, "Change local folder…", change(Message::Pick(None))),
+            ghost(
+                None,
+                STOP_SYNCING,
+                unless_locked(status, Message::Unmap(None))
+            ),
+            outlined(
+                None,
+                "Change local folder…",
+                unless_locked(status, Message::Pick(None))
+            ),
         ],
     };
     let where_it_is: Element<'_, BrowserMessage> =
@@ -743,7 +762,6 @@ fn own_setting_row<'a>(
 ) -> Element<'a, BrowserMessage> {
     let remote = mapping.remote;
     let open = |message: Message| Some(BrowserMessage::Sync(message));
-    let change = |message: Message| (!is_locked(status)).then_some(BrowserMessage::Sync(message));
     let (icon, target, actions) = match &mapping.local {
         Some(local) => {
             let verifying = status.is_verifying(remote);
@@ -757,15 +775,27 @@ fn own_setting_row<'a>(
                         verify_label(verifying),
                         (!verifying).then_some(verify(remote))
                     ),
-                    ghost(None, "Change…", change(Message::Pick(remote))),
-                    ghost(None, STOP_SYNCING, change(Message::Unmap(remote))),
+                    ghost(
+                        None,
+                        "Change…",
+                        unless_locked(status, Message::Pick(remote))
+                    ),
+                    ghost(
+                        None,
+                        STOP_SYNCING,
+                        unless_locked(status, Message::Unmap(remote))
+                    ),
                 ],
             )
         }
         None => (
             Icon::FolderOutline.view(ICON_SIZE, Tint::AccentFaded),
             SET_TO_NOT_SYNC.to_owned(),
-            row![ghost(None, SYNC_AGAIN, change(Message::Unmap(remote)))],
+            row![ghost(
+                None,
+                SYNC_AGAIN,
+                unless_locked(status, Message::Unmap(remote))
+            )],
         ),
     };
     let text = column![

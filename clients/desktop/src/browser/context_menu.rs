@@ -216,7 +216,6 @@ pub fn device<'a>(id: Uuid, can_sign_out: bool, can_remove: bool) -> Element<'a,
     ])
 }
 
-/// A menu of `folders` that opens the chosen one.
 /// The menu of Upload: files, or folders with everything in them.
 pub fn upload<'a>() -> Element<'a, Message> {
     panel([
@@ -239,6 +238,7 @@ pub fn upload<'a>() -> Element<'a, Message> {
     ])
 }
 
+/// A menu of `folders` that opens the chosen one.
 pub fn folders(folders: &[Node]) -> Element<'_, Message> {
     let items = folders.iter().map(|folder| {
         button(

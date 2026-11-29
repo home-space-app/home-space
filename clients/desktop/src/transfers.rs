@@ -28,14 +28,11 @@ use crate::{
     ellipsis::ellipsized,
     icons::{ICON_SIZE, Icon, Tint},
     protected::{Inside, files as protected_files},
-    sync::{part_path, read_range},
+    sync::{BODY_READ_BYTES, part_path, read_range},
     theme,
 };
 
 const CHANNEL_SIZE: usize = 64;
-/// How much of a file goes into a request body at a time; reading the default 4 KiB at a time
-/// costs a trip to the blocking pool per 4 KiB and slows a fast upload.
-const BODY_READ_BYTES: usize = 256 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_DEPTH: usize = 64;
 const TOO_DEEP: &str = "folder tree is too deep";
