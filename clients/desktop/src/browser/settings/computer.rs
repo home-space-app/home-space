@@ -31,9 +31,16 @@ const TRAY: &str = "Keep running in the menu bar";
 const TRAY_NOTE: &str = "Closing the window leaves Home Space syncing in the background, out of \
                          the Dock. Open it again, pause the sync or quit from its icon in the \
                          menu bar.";
+#[cfg(not(target_os = "macos"))]
 const MONOCHROME: &str = "Monochrome tray icon";
+#[cfg(not(target_os = "macos"))]
 const MONOCHROME_NOTE: &str = "A plain house, light or dark to suit the panel, like most icons in \
                                the tray. Off, the tray shows the app's coloured icon.";
+#[cfg(target_os = "macos")]
+const MONOCHROME: &str = "Monochrome menu bar icon";
+#[cfg(target_os = "macos")]
+const MONOCHROME_NOTE: &str = "A plain house in the colour of the menu bar, like most icons \
+                               there. Off, the menu bar shows the app's coloured icon.";
 const START_AT_LOGIN: &str = "Start at login";
 #[cfg(not(target_os = "macos"))]
 const START_AT_LOGIN_NOTE: &str = "Home Space starts in the tray when you log in to this computer.";
@@ -122,7 +129,7 @@ impl State {
                 Some(Message::SetTray(!self.prefs.tray)),
             ));
         }
-        if tray::STYLES {
+        if tray::SUPPORTED {
             let on = self.prefs.monochrome_tray();
             body = body.push(choice(
                 MONOCHROME,
@@ -185,7 +192,7 @@ mod tests {
         };
         let mut ui = iced_test::simulator(state.view());
         assert_eq!(ui.find(TRAY).is_ok(), tray::SUPPORTED);
-        assert_eq!(ui.find(MONOCHROME).is_ok(), tray::STYLES);
+        assert_eq!(ui.find(MONOCHROME).is_ok(), tray::SUPPORTED);
         assert_eq!(ui.find(START_AT_LOGIN).is_ok(), autostart::SUPPORTED);
         assert_eq!(ui.find(NOTIFICATIONS).is_ok(), tray::SUPPORTED);
     }

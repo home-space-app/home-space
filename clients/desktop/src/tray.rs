@@ -6,8 +6,9 @@
 //! in the menu bar, whose click opens the menu, and the app leaves the Dock while it runs there
 //! alone. Elsewhere closing the window quits the app.
 //!
-//! On Linux the icon is the app's, in its colours, or the house alone in one shade that stands out
-//! on the panel, which the user chooses; the menu bar of macOS draws the house in its own colour.
+//! The icon is the app's, in its colours, or the house alone, as the user chooses. On Linux the
+//! house is drawn in a shade that stands out on the panel; the menu bar of macOS draws it in its
+//! own colour.
 
 use iced::{Subscription, theme::Mode};
 
@@ -34,10 +35,6 @@ pub enum Event {
     Quit,
 }
 
-/// Whether the user can choose between the coloured and the monochrome icon. The menu bar of
-/// macOS has only the monochrome one, in its own colour.
-pub const STYLES: bool = cfg!(target_os = "linux");
-
 /// How the icon looks and what its menu says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Look {
@@ -45,7 +42,7 @@ pub struct Look {
     pub status: String,
     pub badge: Badge,
     pub sync: SyncControl,
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
     pub style: Style,
 }
 
@@ -55,7 +52,8 @@ pub enum Style {
     /// The app's icon, in its colours.
     #[default]
     Colour,
-    /// The house alone, in one shade that stands out on the panel, as most tray icons are.
+    /// The house alone, in one shade that stands out on the panel, as most tray icons are. The
+    /// menu bar of macOS picks the shade itself.
     Monochrome(Shade),
 }
 
@@ -80,10 +78,10 @@ impl Style {
     }
 }
 
-/// Whether the icon is monochrome until the user chooses: on the desktops whose trays have
-/// monochrome icons, KDE and GNOME.
+/// Whether the icon is monochrome until the user chooses: in the menu bar of macOS, and on the
+/// desktops whose trays have monochrome icons, KDE and GNOME.
 pub fn monochrome_by_default() -> bool {
-    panel::monochrome_desktop()
+    cfg!(target_os = "macos") || panel::monochrome_desktop()
 }
 
 /// The dot on the icon.
@@ -669,7 +667,7 @@ mod imp {
         NSSize, NSString, ns_string,
     };
 
-    use super::{Badge, Event, Look, OPEN, PAUSE, QUIT, RESUME, SyncControl, dot};
+    use super::{Badge, Event, Look, OPEN, PAUSE, QUIT, RESUME, Style, SyncControl, dot};
     use crate::APP_TITLE;
 
     /// The icon's size in the menu bar, in points.
@@ -679,6 +677,11 @@ mod imp {
     const ICONS: [&[u8]; 2] = [
         include_bytes!("../packaging/icons/menubar/home-space.png"),
         include_bytes!("../packaging/icons/menubar/home-space@2x.png"),
+    ];
+    /// The app's icon in its colours, for the same size, at one and at two pixels a point.
+    const COLOUR_ICONS: [&[u8]; 2] = [
+        include_bytes!("../packaging/icons/hicolor/24x24/apps/home-space.png"),
+        include_bytes!("../packaging/icons/hicolor/48x48/apps/home-space.png"),
     ];
     /// The app's icon at the head of the menu, in points.
     const HEADER_POINTS: f64 = 32.0;
@@ -883,7 +886,7 @@ mod imp {
 
         fn show(&self, look: &Look, mtm: MainThreadMarker) {
             if let Some(button) = self.item.button(mtm) {
-                button.setImage(Some(self.images.get(look.badge)));
+                button.setImage(Some(self.images.get(look.style, look.badge)));
                 let tip = if look.status.is_empty() {
                     APP_TITLE.to_owned()
                 } else {
@@ -992,8 +995,14 @@ mod imp {
         Retained::into_super(title)
     }
 
-    /// The icon, plain and with each dot.
+    /// The icon in each style.
     struct Images {
+        monochrome: Badged,
+        colour: Badged,
+    }
+
+    /// The icon in one style, plain and with each dot.
+    struct Badged {
         plain: Retained<NSImage>,
         paused: Retained<NSImage>,
         problem: Retained<NSImage>,
@@ -1001,25 +1010,39 @@ mod imp {
 
     impl Images {
         fn new() -> Self {
-            let image = |badge| {
-                let image = image(&ICONS, POINTS, badge);
+            Self {
                 // The menu bar draws only its shape, light or dark as the bar is; the dot is a
                 // hole and a disc in it, whose meaning the menu tells.
-                image.setTemplate(true);
+                monochrome: Badged::new(&ICONS, true),
+                colour: Badged::new(&COLOUR_ICONS, false),
+            }
+        }
+
+        fn get(&self, style: Style, badge: Badge) -> &NSImage {
+            let badged = match style {
+                Style::Monochrome(_) => &self.monochrome,
+                Style::Colour => &self.colour,
+            };
+            match badge {
+                Badge::None => &badged.plain,
+                Badge::Paused => &badged.paused,
+                Badge::Problem => &badged.problem,
+            }
+        }
+    }
+
+    impl Badged {
+        /// The icon of `pngs` with each dot; a `template` the menu bar draws in its colour.
+        fn new(pngs: &[&[u8]], template: bool) -> Self {
+            let image = |badge| {
+                let image = image(pngs, POINTS, badge);
+                image.setTemplate(template);
                 image
             };
             Self {
                 plain: image(Badge::None),
                 paused: image(Badge::Paused),
                 problem: image(Badge::Problem),
-            }
-        }
-
-        fn get(&self, badge: Badge) -> &NSImage {
-            match badge {
-                Badge::None => &self.plain,
-                Badge::Paused => &self.paused,
-                Badge::Problem => &self.problem,
             }
         }
     }
@@ -1062,7 +1085,7 @@ mod imp {
 
         #[test]
         fn every_size_decodes_and_encodes_again() {
-            for png in ICONS.into_iter().chain(HEADER_ICONS) {
+            for png in ICONS.into_iter().chain(COLOUR_ICONS).chain(HEADER_ICONS) {
                 let (rgba, width, height) = crate::decode_png(png).expect("decoded");
                 let encoded = encode_png(&rgba, width, height).expect("encoded");
                 assert_eq!(crate::decode_png(&encoded), Some((rgba, width, height)));
