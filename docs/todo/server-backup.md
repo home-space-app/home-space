@@ -7,7 +7,8 @@
 >
 > **Decided (2026-11-29):** the bucket is **append-only**: a run only adds new or changed content
 > and never deletes anything. Small files are **packed** into large objects; big files get their
-> own object.
+> own object. Encryption is **optional**, with a secret key the operator sets; without it files go
+> up in plain.
 
 ## Problem
 
@@ -33,6 +34,9 @@ and be able to rebuild from that bucket alone after the server is gone.
 - Backup state may also live in the database, but the **index in the bucket stays the source of
   truth**, because restore needs it.
 - A **backup log** in the database, shown in the web client.
+- Optional **encryption** before upload with a secret key the operator sets (AES suggested, or a
+  better algorithm). No secret means plain files. Protected folders need no special case: the
+  server encrypts their (already encrypted) content again when a secret is set.
 - After a server loss, the operator points a fresh install at the bucket, pulls the index and
   **restores**.
 
@@ -42,13 +46,13 @@ and be able to rebuild from that bucket alone after the server is gone.
 |---|---|
 | Target | One S3 (or S3-compatible) bucket per server, set by the operator in the configuration, with an optional key prefix. Credentials in env vars like the object storage plan, never in the database |
 | Schedule | In the database, edited in the web admin panel: off, daily at a time, or every N hours. "Back up now" button |
-| Content objects | Files of 16 MiB or more get their own object, `data/<sha256>.age`. Smaller files are **packed** into objects of about 64 MiB, `packs/<pack-id>.age`; the index says which pack, offset and length hold each file (see [Packing](#packing-small-files)) |
+| Content objects | Files of 16 MiB or more get their own object, `data/<sha256>`. Smaller files are **packed** into objects of about 64 MiB, `packs/<pack-id>`; the index says which pack, offset and length hold each file (see [Packing](#packing-small-files)) |
 | Deduplication | By content hash. A file renamed, moved or copied between users is not uploaded again, and identical files are stored once |
 | Content tier | Configurable storage class, default `GLACIER_IR` (see [Glacier classes](#which-cold-tier)) |
 | Index | In `STANDARD`. Each run adds a small **delta** (what changed), and every 30th run a **full** index. `index/latest` names the newest full index and the deltas after it. Lists every user, folder and file with path, size, sha256, mtime and where its content is |
 | Comparison | Pull `index/latest` and its index files, diff with the current `nodes` by path and hash, upload content whose hash the bucket does not have yet. No `LIST` or `HEAD` calls |
 | Append only | Nothing is ever deleted from the bucket. A deleted file only leaves the snapshot; its content stays, so any earlier run can still be restored. The backup credentials need no delete permission |
-| Encryption | Content and index are encrypted on the server before upload (age, with a key the operator keeps), so the bucket provider sees neither names nor data |
+| Encryption | Optional. When the operator sets a secret key, every file and every index file is encrypted on the server before upload (XChaCha20-Poly1305, a key per file derived from the secret, see [Encryption](#encryption)). Without a secret, everything goes up in plain. Protected folders are not special: their ciphertext is encrypted again when a secret is set |
 | Log | `backup_runs` table: start, end, state, counts, bytes, error. Admin page in the web client |
 | Restore | `homespace-ctl backup restore` on a fresh install: read the index, request Glacier retrieval if needed, download and verify every file, rebuild users and the tree |
 | Code | A new `server/crates/backup` crate built on the `object_store` crate, the same one the object storage plan uses |
@@ -57,12 +61,12 @@ and be able to rebuild from that bucket alone after the server is gone.
 
 ```
 <prefix>/
-  meta/format                         # {"format": 1, "server": "0.16.0", "recipient": "age1…"}
+  meta/format                         # {"format": 1, "server": "0.16.0", "encryption": "xchacha20poly1305" | "none", "key_check": "…"}
   index/latest                        # tiny: {"full": "<run>", "deltas": ["<run>", …]}
-  index/<run-id>.full.jsonl.zst.age   # STANDARD, every 30th run (and the first)
-  index/<run-id>.delta.jsonl.zst.age  # STANDARD, every other run
-  data/<sha256>.age                   # GLACIER_IR (configurable), one file of 16 MiB or more
-  packs/<pack-id>.age                 # GLACIER_IR (configurable), many small files, about 64 MiB
+  index/<run-id>.full.jsonl.zst   # STANDARD, every 30th run (and the first)
+  index/<run-id>.delta.jsonl.zst  # STANDARD, every other run
+  data/<sha256>                   # GLACIER_IR (configurable), one file of 16 MiB or more
+  packs/<pack-id>                 # GLACIER_IR (configurable), many small files, about 64 MiB
 ```
 
 Every object is written once and never changed or deleted, except `index/latest`, a pointer of a
@@ -92,44 +96,32 @@ Cold classes are priced for few large objects:
 A home server is mostly small files (documents, photos, thumbnails of notes), so one object per
 file would make requests and per-object minimums the main cost. So:
 
-- **Files of 16 MiB or more** (configurable) get their own object, `data/<sha256>.age`, uploaded
+- **Files of 16 MiB or more** (configurable) get their own object, `data/<sha256>`, uploaded
   as a multipart upload.
-- **Smaller files** are written one after another into a pack, `packs/<pack-id>.age`, until it
+- **Smaller files** are written one after another into a pack, `packs/<pack-id>`, until it
   reaches about 64 MiB (configurable, 32 to 256), then the pack is closed and a new one begins. A
   pack is streamed as a multipart upload, so it needs no local temporary file.
-- Each file inside a pack is **encrypted on its own** (its own age stream), and the index records
-  `pack`, `offset` and `length` for it. Restoring one file from an Instant Retrieval pack is a
-  single ranged `GET`; nothing has to be unpacked.
+- Each file inside a pack is stored (and, with a secret, **encrypted**) on its own, and the index
+  records `pack`, `offset` and `length` for it. Restoring one file from an Instant Retrieval pack
+  is a single ranged `GET`; nothing has to be unpacked.
 - A file is packed once. A later run that finds the same hash points at the same pack entry.
 
 ### The index
 
-One line per entry, zstd-compressed and then encrypted. A full index of a server with a million
-files is a few tens of MB; a delta is usually a few KB.
+One line per entry, zstd-compressed (and encrypted when a secret is set). A full index of a server
+with a million files is a few tens of MB; a delta is usually a few KB.
 
 ```jsonl
 {"t":"run","id":"…","kind":"full","started":"2026-11-29T02:00:00Z","server":"0.16.0","tenant":1}
 {"t":"user","id":"…","username":"ana","display_name":"Ana","quota_bytes":null}
 {"t":"folder","owner":"…","path":"/Photos/2026"}
 {"t":"file","owner":"…","path":"/Photos/2026/IMG_0001.jpg","size":4182231,"sha256":"…","mime":"image/jpeg","modified_at":"…","backed_up_at":"…","pack":"…","offset":1048576,"length":4182455}
-{"t":"file","owner":"…","path":"/Videos/trip.mp4","size":912337122,"sha256":"…","mime":"video/mp4","modified_at":"…","backed_up_at":"…","object":"data/<sha256>.age"}
+{"t":"file","owner":"…","path":"/Videos/trip.mp4","size":912337122,"sha256":"…","mime":"video/mp4","modified_at":"…","backed_up_at":"…","object":"data/<sha256>"}
 ```
 
 A delta has the same lines plus `{"t":"removed","owner":"…","path":"…"}` (and the same for users
 and folders). The snapshot of a run is its full index with every delta up to that run applied in
 order.
-
-### The index
-
-One line per entry, zstd-compressed and then encrypted, so even a server with a million files
-gives an index of a few tens of MB:
-
-```jsonl
-{"t":"run","id":"…","started":"2026-11-29T02:00:00Z","server":"0.16.0","tenant":1}
-{"t":"user","id":"…","username":"ana","display_name":"Ana","quota_bytes":null}
-{"t":"folder","owner":"…","path":"/Photos/2026"}
-{"t":"file","owner":"…","path":"/Photos/2026/IMG_0001.jpg","size":4182231,"sha256":"…","mime":"image/jpeg","modified_at":"…","backed_up_at":"…"}
-```
 
 - `path` is the full path in the owner's tree, as the user asked. Node ids are kept out on
   purpose: a restore makes new ones anyway.
@@ -154,12 +146,13 @@ gives an index of a few tens of MB:
 2. Read `index/latest`, its full index and deltas, and build the last snapshot plus the set of
    hashes the bucket already holds (with where). Add the packs and objects that earlier failed
    runs finished but never got into an index (`backup_content` in the database, see below). On the
-   first run there is nothing: everything is new. If `meta/format` names another encryption
-   recipient, stop with an error rather than mix keys.
+   first run there is nothing: everything is new. If `meta/format` says another encryption
+   setting, or its `key_check` does not match the configured secret, stop with an error rather
+   than mix keys or plain and encrypted content.
 3. Stream the current files from the database, ordered by owner and path, and compare them with
    the snapshot by path and hash: new, changed, unchanged, removed.
-4. For each new or changed file whose hash the bucket does not have: read the blob, encrypt it,
-   and either upload it as its own object (16 MiB or more) or append it to the open pack. Several
+4. For each new or changed file whose hash the bucket does not have: read the blob, encrypt it
+   when a secret is set, and either upload it as its own object (16 MiB or more) or append it to the open pack. Several
    uploads in parallel (default 4, one open pack per worker), throttled by an optional bandwidth
    limit. When a pack or object completes, its entries go into `backup_content`, so a run that
    dies later does not upload them again.
@@ -211,6 +204,61 @@ As nothing is deleted, the minimum storage times never cost extra. Packing keeps
 overhead and request costs low in every class. S3-compatible providers (Backblaze B2, Hetzner,
 Wasabi, MinIO) mostly have one class; the setting is then ignored with a warning in the log.
 
+## Encryption
+
+The bucket is outside the operator's hands, so the operator can set a **secret key** and the
+server encrypts everything before it leaves. Without a secret, files and index go up in plain
+(zstd only), and the admin page shows "Backups are not encrypted".
+
+**Algorithm: XChaCha20-Poly1305** (authenticated encryption), in the STREAM construction with
+64 KiB segments, as `age` and libsodium's secretstream do. The user suggested AES; it would work
+(AES-256-GCM in the same construction), but XChaCha20-Poly1305 is the better default here:
+
+- it is fast and constant-time in software, while AES needs CPU instructions that many home
+  servers lack (a Raspberry Pi 4, older NAS boxes) and is slow or leaks timing without them;
+- its 192-bit nonce can be random with no limit on how many files one key encrypts, where GCM's
+  96-bit nonce needs care past a few billion messages;
+- it is authenticated: a changed or truncated object fails to decrypt instead of restoring wrong
+  data. Segments make it streamable, so a 4 GB video never has to fit in memory, and a broken
+  segment is found where it is.
+
+The format records the algorithm, so AES-256-GCM can be added as a second choice if wanted (open
+question 8). Crates: RustCrypto `chacha20poly1305` with its `stream` feature, `hkdf`, `sha2`.
+
+**Keys.**
+
+- The secret is 32 random bytes, given as `HOMESPACE_BACKUP_SECRET` (base64) or
+  `HOMESPACE_BACKUP_SECRET_FILE` (for Docker secrets). `homespace-ctl backup init --encrypt`
+  generates one and prints it once. A passphrase is also accepted and stretched with Argon2id
+  (salt in `meta/format`), but a generated key is recommended.
+- Each file (each own object, each entry in a pack, each index file) gets its own key:
+  `HKDF-SHA256(secret, salt = 32 random bytes stored in front of it, info = "home-space backup v1")`.
+  A leaked file key exposes one file, and nonces never repeat across files.
+- Object names would leak the plaintext hash (anyone could check whether a known file is in the
+  backup), so with a secret `data/<name>` uses `HMAC-SHA256(secret, sha256)` instead of the hash.
+  Deduplication still works, as the same content gives the same name.
+- `meta/format` keeps a `key_check` (an HMAC of a fixed string), so a wrong secret is caught
+  before a run or restore starts, not after hours of failed decrypts.
+
+**What is encrypted.** With a secret, the content of every file and every index file (names,
+paths, users, hashes, sizes). Not encrypted: `meta/format`, `index/latest` (only run ids), object
+sizes and upload times, which the provider sees anyway.
+
+**Protected folders.** The server holds only their ciphertext and sealed names
+([protected-folders.md](protected-folders.md)), and the backup treats them like any other file:
+the bytes and `sealed_name` are backed up as they are, and encrypted again when a secret is set.
+A restore brings back the same ciphertext, which the user still opens with their security key.
+
+**Changing the setting.** The bucket is append-only, so content is never re-encrypted in place.
+Turning encryption on or off, or changing the secret, needs a new prefix
+(`HOMESPACE_BACKUP_URL=s3://bucket/home-space-2`): the next run there is a full backup with the new
+setting. The old prefix stays readable with the old secret. The server refuses to write to a
+prefix whose `meta/format` disagrees with the configuration.
+
+**Losing the secret loses the backup.** The secret sits on the server (it must, to encrypt), so
+after a server loss it has to come from somewhere else. The admin page shows a red reminder until
+the operator ticks "I have stored the backup secret somewhere other than this server".
+
 ## Configuration
 
 Like the object storage plan, the target and its credentials are the operator's, set in the
@@ -224,13 +272,11 @@ HOMESPACE_BACKUP_ENDPOINT=                           # for S3-compatible provide
 HOMESPACE_BACKUP_ACCESS_KEY_ID=…
 HOMESPACE_BACKUP_SECRET_ACCESS_KEY=…                 # or the usual AWS_* chain / instance role
 HOMESPACE_BACKUP_STORAGE_CLASS=GLACIER_IR
-HOMESPACE_BACKUP_RECIPIENT=age1…                     # public key; the private key stays off the server
+HOMESPACE_BACKUP_SECRET=…                            # optional; or HOMESPACE_BACKUP_SECRET_FILE
 ```
 
-Only the public age key is on the server, so a stolen server cannot read old backups; the private
-key is needed only for restore and is printed once by `homespace-ctl backup init`, which also
-creates `meta/format`. The operator must store it somewhere else; the admin page says so in red
-until they tick "I have saved the restore key".
+`homespace-ctl backup init [--encrypt]` checks the credentials, writes `meta/format` and, with
+`--encrypt`, generates and prints the secret.
 
 The schedule, parallelism, pack size and bandwidth limit live in the database
 (`backup_settings`, one row per tenant), so the admin panel can change them without a restart.
@@ -250,7 +296,7 @@ CREATE TABLE backup_settings (
     full_every     INTEGER NOT NULL DEFAULT 30 CHECK (full_every BETWEEN 1 AND 365),
     parallel       INTEGER NOT NULL DEFAULT 4 CHECK (parallel BETWEEN 1 AND 32),
     max_kbps       INTEGER,         -- NULL: unlimited
-    key_saved_at   TIMESTAMPTZ      -- the operator confirmed the restore key is stored
+    secret_saved_at TIMESTAMPTZ     -- the operator confirmed the secret is stored elsewhere
 );
 
 CREATE TABLE backup_runs (
@@ -290,7 +336,7 @@ CREATE TABLE backup_content (
     tenant_id BIGINT NOT NULL,
     sha256    BYTEA NOT NULL,
     size      BIGINT NOT NULL,
-    object    TEXT NOT NULL,        -- data/<sha256>.age or packs/<pack-id>.age
+    object    TEXT NOT NULL,        -- data/<sha256> or packs/<pack-id>
     "offset"  BIGINT,               -- in a pack; NULL for an own object
     length    BIGINT,
     run_id    UUID NOT NULL,        -- the run that uploaded it
@@ -308,7 +354,7 @@ Admin only (the admin panel's guard), and every change asks to re-authenticate:
 | Method and path | Purpose |
 |---|---|
 | `GET /admin/backup` | Configured or not, target (bucket and prefix, no secrets), storage class, settings, last run, next scheduled run, bucket size (all content, and content no longer in the latest snapshot) from `backup_content` |
-| `PUT /admin/backup/settings` | Schedule, parallelism, pack size, bandwidth; confirm the restore key is saved |
+| `PUT /admin/backup/settings` | Schedule, parallelism, pack size, bandwidth; confirm the secret is stored elsewhere |
 | `POST /admin/backup/runs` | Back up now; 409 while a run is going |
 | `GET /admin/backup/runs?cursor=` | The log, newest first |
 | `GET /admin/backup/runs/{id}` | One run with its issues |
@@ -322,8 +368,8 @@ feature is there).
 Web admin panel, new **Backup** tab:
 
 - **Status card**: "Last backup 02:00, succeeded, 1,204 new files, 3.2 GB uploaded", next run,
-  bucket and storage class, total size in the bucket, a warning while the restore key is not
-  confirmed. **Back up now** (the first time: "Run the first full backup").
+  bucket and storage class, total size in the bucket, "Encrypted" or "Not encrypted", and a
+  warning while the secret is not confirmed as stored elsewhere. **Back up now** (the first time: "Run the first full backup").
 - **Schedule**: Off / Daily at [time] / Every [N] hours; advanced: parallel uploads, pack size,
   bandwidth limit.
 - **Log**: a table of runs (start, duration, trigger, state, files, bytes); a run expands to its
@@ -338,7 +384,7 @@ fresh install with an empty database and storage root:
 
 ```
 homespace-ctl backup list                       # runs in the bucket (from index/latest and the index files): date, files, size
-homespace-ctl backup restore [--run <id>] [--tenant <id>] --key <age identity file>
+homespace-ctl backup restore [--run <id>] [--tenant <id>] [--secret-file <file>]
 homespace-ctl backup verify [--rebuild]         # every index entry has its object, sizes match
 ```
 
@@ -356,9 +402,9 @@ homespace-ctl backup verify [--rebuild]         # every index entry has its obje
 4. Creates the users (with no password: each gets a reset link, or signs in through the
    identity provider), their root folders, Lost & Found and recycle bin, then every folder.
 5. Downloads each own object, and each pack once (or with ranged `GET`s when only some of its
-   files are needed), decrypts each file, checks its SHA-256, writes it into the storage root and
-   inserts the node, keeping `modified_at`. Several in parallel; a file that fails is
-   retried and finally reported, and the rest continue.
+   files are needed), decrypts each file when the backup is encrypted, checks its SHA-256,
+   writes it into the storage root and inserts the node, keeping `modified_at`. Several in
+   parallel; a file that fails is retried and finally reported, and the rest continue.
 6. Prints a summary and writes it to the log of the new server as a run with
    `trigger = 'restore'`.
 
@@ -377,7 +423,9 @@ admin panel could offer it, since the index gives everything needed.
 - Restore round trip: back up a seeded server over several runs, restore the latest and an
   earlier run into an empty server, compare every user, path and hash. Refusal on a non-empty
   server.
-- Encryption: an index or object from another recipient is refused with a clear error.
+- Encryption: round trip with and without a secret; a wrong secret is refused by `key_check`; a
+  changed byte in an object fails authentication; a prefix with another setting is refused;
+  object names do not contain plaintext hashes; a protected-folder file restores byte for byte.
 - Web: the admin Backup tab with a fake API (Playwright, like the other admin pages).
 
 ## Phases
@@ -409,7 +457,7 @@ admin panel could offer it, since the index gives everything needed.
    planned?
 7. **Default storage class.** `GLACIER_IR` (instant restore) or `DEEP_ARCHIVE` (cheapest, 12 to
    48 hours to restore)?
-8. **Encryption.** Encrypt on the server with an age key whose private half stays off the server
-   (the plan), rely on the bucket's own encryption, or make it optional?
+8. **Algorithm.** XChaCha20-Poly1305 only (the plan), or also offer AES-256-GCM as a choice?
+   And accept passphrases (Argon2id) next to generated keys, or generated keys only?
 9. **Object storage backend.** When the server itself already stores content in S3 (object storage
    plan), should the backup copy server-side between buckets when they are at the same provider?
