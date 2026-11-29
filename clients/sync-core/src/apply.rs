@@ -31,7 +31,7 @@ use crate::{Platform, layout::MAX_NAME_BYTES};
 const PART_SUFFIX: &str = ".part";
 /// How much of a file goes into a request body at a time; reading the default 4 KiB at a time
 /// costs a trip to the blocking pool per 4 KiB and slows a fast upload.
-const BODY_READ_BYTES: usize = 256 * 1024;
+pub const BODY_READ_BYTES: usize = 256 * 1024;
 /// Hex digits of the full name kept in a part file's name when the name itself doesn't fit.
 const PART_HASH_LEN: usize = 16;
 
