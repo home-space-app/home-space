@@ -101,7 +101,7 @@ pub fn subscription(client: &Client, user: UserId, gate: Gate) -> Subscription<U
 fn run(client: Client, user: UserId, gate: Gate) -> impl Stream<Item = Update> {
     iced::stream::channel(BUFFER, async move |mut output: Sender<Update>| {
         let store = session::data_dir()
-            .ok_or_else(|| "HOME is not set".to_owned())
+            .ok_or_else(|| session::NO_DATA_DIR.to_owned())
             .and_then(|dir| {
                 Store::open(&dir.join(format!("sync-{user}.db"))).map_err(|err| err.to_string())
             });

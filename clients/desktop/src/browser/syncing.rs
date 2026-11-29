@@ -51,6 +51,8 @@ const SHOW_ALL: &str = "Show all";
 const RETRY_NOW: &str = "Retry now";
 const VERIFY: &str = "Verify";
 const VERIFYING: &str = "Verifying…";
+/// The home folder, as the paths shown start with it.
+const HOME_SHORT: &str = "~";
 const DONT_SYNC: &str = "Don't sync";
 const KEEP_LOCAL: &str = "Keep local files";
 const TRASH_LOCAL: &str = "Move to trash";
@@ -968,13 +970,12 @@ fn plural(count: usize) -> String {
 
 /// `path` for display, with the home folder shortened to `~`.
 pub fn display_path(path: &Path) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    match home
+    match std::env::home_dir()
         .as_deref()
         .and_then(|home| path.strip_prefix(home).ok())
     {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Some(rest) => format!("~/{}", rest.display()),
+        Some(rest) if rest.as_os_str().is_empty() => HOME_SHORT.to_owned(),
+        Some(rest) => Path::new(HOME_SHORT).join(rest).display().to_string(),
         None => path.display().to_string(),
     }
 }
@@ -1405,8 +1406,12 @@ mod tests {
 
     #[test]
     fn paths_in_the_home_folder_are_shortened() {
-        let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
-        assert_eq!(display_path(&home.join("Sync/Photos")), "~/Sync/Photos");
+        let home = std::env::home_dir().expect("a home folder");
+        let short = Path::new(HOME_SHORT).join("Sync").join("Photos");
+        assert_eq!(
+            display_path(&home.join("Sync").join("Photos")),
+            short.display().to_string()
+        );
         assert_eq!(display_path(&home), "~");
         assert_eq!(display_path(Path::new("/Volumes/Ext")), "/Volumes/Ext");
     }

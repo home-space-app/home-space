@@ -261,7 +261,7 @@ cd ../../server && HOMESPACE_WEB_ROOT=../clients/web/dist cargo run -p app
 ```
 
 The desktop client (`clients/desktop`, iced) runs with `cargo run -p desktop`. It keeps the
-session in `~/.local/share/home-space/session.json`, so rebuilt dev binaries sign in again without
+session in `~/.local/share/home-space/session.json` (`%LOCALAPPDATA%\HomeSpace` on Windows), so rebuilt dev binaries sign in again without
 a keychain prompt; build with `--features keyring` to keep it in the system keyring instead
 (macOS Keychain, Secret Service).
 
