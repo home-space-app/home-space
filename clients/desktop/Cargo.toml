@@ -70,6 +70,9 @@ zbus = { version = "5.19.0", default-features = false, features = ["async-io"] }
 # The colour scheme, which iced misreports for windows reopened from the tray (see color_scheme.rs);
 # the same version and features as iced's own, so no second copy.
 mundy = { version = "0.2.3", default-features = false, features = ["async-io", "color-scheme"] }
+# Draws the monochrome tray icon from packaging/home-space-menubar.svg in the shade for the panel;
+# the version iced's svg feature already builds.
+resvg = { version = "0.45.1", default-features = false }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 icu_datetime = "2.4.0"

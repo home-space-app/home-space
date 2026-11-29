@@ -33,6 +33,8 @@ pub struct App {
     screen: Screen,
     /// The system's colour scheme, once it is known.
     mode: Mode,
+    /// How the tray icon is drawn, for the user's choice and the colour scheme.
+    tray_style: tray::Style,
     /// A `home-space://` link to open once the user is signed in.
     link: Option<AppLink>,
     /// The window, while it is open. With the tray, the app runs on without one.
@@ -85,6 +87,7 @@ impl App {
         let mut app = Self {
             screen: Screen::Login(state),
             mode: Mode::None,
+            tray_style: tray_style(Mode::None),
             link,
             window: None,
             size: WINDOW,
@@ -116,6 +119,7 @@ impl App {
         match (&mut self.screen, message) {
             (_, Message::Mode(mode)) => {
                 self.mode = mode;
+                self.tray_style = tray_style(mode);
                 Task::none()
             }
             (_, Message::CloseRequested(id)) => {
@@ -185,14 +189,21 @@ impl App {
                     }
                 }
             }
-            (Screen::Browser(state), Message::Browser(message)) => match state.update(message) {
-                browser::Update::Task(task) => task.map(Message::Browser),
-                browser::Update::SignedOut { server } => {
-                    let (state, task) = login::State::signed_out(server);
-                    self.screen = Screen::Login(state);
-                    task.map(Message::Login)
+            (Screen::Browser(state), Message::Browser(message)) => {
+                let restyle = message.changes_tray_icon();
+                let task = match state.update(message) {
+                    browser::Update::Task(task) => task.map(Message::Browser),
+                    browser::Update::SignedOut { server } => {
+                        let (state, task) = login::State::signed_out(server);
+                        self.screen = Screen::Login(state);
+                        task.map(Message::Login)
+                    }
+                };
+                if restyle {
+                    self.tray_style = tray_style(self.mode);
                 }
-            },
+                task
+            }
             _ => Task::none(),
         }
     }
@@ -272,7 +283,7 @@ impl App {
 
     /// What the tray icon shows now.
     fn look(&self) -> tray::Look {
-        match &self.screen {
+        let look = match &self.screen {
             Screen::Login(state) => tray::Look {
                 status: if state.resume_failed() {
                     RESUMING
@@ -283,6 +294,10 @@ impl App {
                 ..tray::Look::default()
             },
             Screen::Browser(state) => state.tray_look(),
+        };
+        tray::Look {
+            style: self.tray_style,
+            ..look
         }
     }
 
@@ -360,6 +375,11 @@ impl App {
             Mode::Dark => Some(theme::app(true)),
         }
     }
+}
+
+/// How the tray icon is drawn, as the user chose, in the colour scheme `mode`.
+fn tray_style(mode: Mode) -> tray::Style {
+    tray::Style::new(BackgroundPrefs::load().monochrome_tray(), mode)
 }
 
 /// `message` after `delay`.

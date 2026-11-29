@@ -5,8 +5,11 @@
 //! extension); without a tray to show it, closing the window quits the app. On macOS it is an item
 //! in the menu bar, whose click opens the menu, and the app leaves the Dock while it runs there
 //! alone. Elsewhere closing the window quits the app.
+//!
+//! On Linux the icon is the app's, in its colours, or the house alone in one shade that stands out
+//! on the panel, which the user chooses; the menu bar of macOS draws the house in its own colour.
 
-use iced::Subscription;
+use iced::{Subscription, theme::Mode};
 
 /// Whether this system can have the tray icon at all.
 pub const SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
@@ -31,6 +34,10 @@ pub enum Event {
     Quit,
 }
 
+/// Whether the user can choose between the coloured and the monochrome icon. The menu bar of
+/// macOS has only the monochrome one, in its own colour.
+pub const STYLES: bool = cfg!(target_os = "linux");
+
 /// How the icon looks and what its menu says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Look {
@@ -38,6 +45,45 @@ pub struct Look {
     pub status: String,
     pub badge: Badge,
     pub sync: SyncControl,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub style: Style,
+}
+
+/// How the icon is drawn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Style {
+    /// The app's icon, in its colours.
+    #[default]
+    Colour,
+    /// The house alone, in one shade that stands out on the panel, as most tray icons are.
+    Monochrome(Shade),
+}
+
+/// The shade of the monochrome icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shade {
+    /// Light, for a dark panel.
+    Light,
+    /// Dark, for a light panel.
+    Dark,
+}
+
+impl Style {
+    /// The style for the user's choice of a `monochrome` icon, on a panel of the desktop in the
+    /// colour scheme `mode`.
+    pub fn new(monochrome: bool, mode: Mode) -> Self {
+        if monochrome {
+            Self::Monochrome(panel::shade(mode))
+        } else {
+            Self::Colour
+        }
+    }
+}
+
+/// Whether the icon is monochrome until the user chooses: on the desktops whose trays have
+/// monochrome icons, KDE and GNOME.
+pub fn monochrome_by_default() -> bool {
+    panel::monochrome_desktop()
 }
 
 /// The dot on the icon.
@@ -71,6 +117,106 @@ pub fn window_shown(shown: bool) {
 }
 
 pub use imp::Handle;
+
+/// What the desktop's panel, which shows the tray, is like.
+mod panel {
+    use iced::theme::Mode;
+
+    use super::Shade;
+
+    /// The desktops whose trays have monochrome icons, as `XDG_CURRENT_DESKTOP` names them.
+    const MONOCHROME: [&str; 2] = ["KDE", "GNOME"];
+
+    pub fn monochrome_desktop() -> bool {
+        current_desktops()
+            .iter()
+            .any(|desktop| MONOCHROME.contains(&desktop.as_str()))
+    }
+
+    /// The shade that stands out on the panel. GNOME's top bar is dark in either colour scheme;
+    /// a Plasma style can be light or dark whatever the scheme is; other panels follow it.
+    pub fn shade(mode: Mode) -> Shade {
+        let desktops = current_desktops();
+        let has = |name: &str| desktops.iter().any(|desktop| desktop == name);
+        let plasma = if has("KDE") { plasma_style() } else { None };
+        shade_of(has("GNOME"), plasma.as_deref(), mode)
+    }
+
+    fn shade_of(gnome: bool, plasma_style: Option<&str>, mode: Mode) -> Shade {
+        match (gnome, plasma_style, mode) {
+            (true, _, _) | (false, Some("breeze-dark"), _) => Shade::Light,
+            (false, Some("breeze-light"), _) | (false, _, Mode::Light) => Shade::Dark,
+            (false, _, Mode::Dark | Mode::None) => Shade::Light,
+        }
+    }
+
+    /// The desktops the session runs, from `XDG_CURRENT_DESKTOP` such as `ubuntu:GNOME`.
+    fn current_desktops() -> Vec<String> {
+        std::env::var("XDG_CURRENT_DESKTOP")
+            .unwrap_or_default()
+            .split(':')
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The Plasma style the panel has, from `~/.config/plasmarc`, when it is not the default.
+    fn plasma_style() -> Option<String> {
+        let home = std::env::var_os("HOME")?;
+        let text =
+            std::fs::read_to_string(std::path::Path::new(&home).join(".config/plasmarc")).ok()?;
+        theme_name(&text).map(str::to_owned)
+    }
+
+    /// The `name` in the `[Theme]` group of a `plasmarc`.
+    fn theme_name(plasmarc: &str) -> Option<&str> {
+        let mut in_theme = false;
+        for line in plasmarc.lines().map(str::trim) {
+            if line.starts_with('[') {
+                in_theme = line == "[Theme]";
+            } else if in_theme && let Some(name) = line.strip_prefix("name=") {
+                return Some(name.trim());
+            }
+        }
+        None
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn gnomes_top_bar_is_dark_in_either_scheme() {
+            assert_eq!(shade_of(true, None, Mode::Light), Shade::Light);
+            assert_eq!(shade_of(true, None, Mode::Dark), Shade::Light);
+        }
+
+        #[test]
+        fn other_panels_follow_the_scheme() {
+            assert_eq!(shade_of(false, None, Mode::Light), Shade::Dark);
+            assert_eq!(shade_of(false, None, Mode::Dark), Shade::Light);
+            assert_eq!(shade_of(false, Some("default"), Mode::Light), Shade::Dark);
+        }
+
+        #[test]
+        fn a_plasma_style_of_its_own_shade_wins_over_the_scheme() {
+            assert_eq!(
+                shade_of(false, Some("breeze-dark"), Mode::Light),
+                Shade::Light
+            );
+            assert_eq!(
+                shade_of(false, Some("breeze-light"), Mode::Dark),
+                Shade::Dark
+            );
+        }
+
+        #[test]
+        fn the_plasma_style_is_read_from_its_group() {
+            let plasmarc = "[Wallpapers]\nname=other\n\n[Theme]\nname=breeze-dark\n";
+            assert_eq!(theme_name(plasmarc), Some("breeze-dark"));
+            assert_eq!(theme_name("[Wallpapers]\nname=other\n"), None);
+        }
+    }
+}
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const OPEN: &str = "Open Home Space";
@@ -179,10 +325,19 @@ mod imp {
     };
     use ksni::{MenuItem, ToolTip, TrayMethods, menu::StandardItem};
 
-    use super::{Badge, Event, Look, OPEN, PAUSE, QUIT, RESUME, SyncControl, dot};
+    use resvg::{tiny_skia, usvg};
+
+    use super::{Badge, Event, Look, OPEN, PAUSE, QUIT, RESUME, Shade, Style, SyncControl, dot};
     use crate::{APP_ID, APP_TITLE};
 
+    /// The house alone, drawn in one shade for the monochrome icon.
+    const HOUSE: &str = include_str!("../packaging/home-space-menubar.svg");
+    /// The shades of the monochrome icon: the text colours of Breeze Dark and Breeze.
+    const LIGHT: [u8; 3] = [0xFC, 0xFC, 0xFC];
+    const DARK: [u8; 3] = [0x23, 0x26, 0x29];
+
     /// The sizes trays draw the icon at; each picks the nearest.
+    const SIZES: [u32; 4] = [22, 32, 48, 64];
     const ICONS: [&[u8]; 4] = [
         include_bytes!("../packaging/icons/hicolor/22x22/apps/home-space.png"),
         include_bytes!("../packaging/icons/hicolor/32x32/apps/home-space.png"),
@@ -203,7 +358,15 @@ mod imp {
     impl Handle {
         /// Shows `look`.
         pub async fn show(self, look: Look) {
-            let _ = self.0.update(|item| item.look = look).await;
+            let _ = self
+                .0
+                .update(|item| {
+                    if item.look.style != look.style {
+                        item.icons = Icons::new(look.style);
+                    }
+                    item.look = look;
+                })
+                .await;
         }
     }
 
@@ -219,7 +382,7 @@ mod imp {
             let item = Item {
                 look: Look::default(),
                 events,
-                icons: Icons::new(),
+                icons: Icons::new(Style::default()),
             };
             // A tray that is not up yet, at login, comes later through `watcher_online`. Inside
             // Flatpak the app may not own the item's well-known name.
@@ -359,11 +522,14 @@ mod imp {
     }
 
     impl Icons {
-        fn new() -> Self {
-            let decoded: Vec<_> = ICONS
-                .iter()
-                .filter_map(|png| crate::decode_png(png))
-                .collect();
+        fn new(style: Style) -> Self {
+            let decoded: Vec<_> = match style {
+                Style::Colour => ICONS
+                    .iter()
+                    .filter_map(|png| crate::decode_png(png))
+                    .collect(),
+                Style::Monochrome(shade) => monochrome(shade),
+            };
             let with = |badge: Badge| {
                 decoded
                     .iter()
@@ -380,6 +546,36 @@ mod imp {
                 problem: with(Badge::Problem),
             }
         }
+    }
+
+    /// The house at each size, in `shade`, as RGBA images. Trays draw the pixels as they are,
+    /// so the shade is picked for the panel here; the dots keep their colours.
+    fn monochrome(shade: Shade) -> Vec<(Vec<u8>, u32, u32)> {
+        let colour = match shade {
+            Shade::Light => LIGHT,
+            Shade::Dark => DARK,
+        };
+        let Ok(tree) = usvg::Tree::from_str(HOUSE, &usvg::Options::default()) else {
+            return Vec::new();
+        };
+        SIZES
+            .iter()
+            .filter_map(|&size| {
+                let mut pixmap = tiny_skia::Pixmap::new(size, size)?;
+                let scale = tiny_skia::Transform::from_scale(
+                    size as f32 / tree.size().width(),
+                    size as f32 / tree.size().height(),
+                );
+                resvg::render(&tree, scale, &mut pixmap.as_mut());
+                // Only the coverage counts, which the alpha keeps.
+                let rgba = pixmap
+                    .pixels()
+                    .iter()
+                    .flat_map(|pixel| [colour[0], colour[1], colour[2], pixel.alpha()])
+                    .collect();
+                Some((rgba, size, size))
+            })
+            .collect()
     }
 
     /// The RGBA image as the tray takes it: ARGB32 in network byte order.
@@ -403,14 +599,33 @@ mod imp {
 
         #[test]
         fn every_size_decodes() {
-            let icons = Icons::new();
-            assert_eq!(icons.plain.len(), ICONS.len());
+            for style in [Style::Colour, Style::Monochrome(Shade::Light)] {
+                let icons = Icons::new(style);
+                assert_eq!(icons.plain.len(), ICONS.len());
+                assert!(
+                    icons
+                        .plain
+                        .iter()
+                        .all(|icon| icon.data.len() == (icon.width * icon.height * 4) as usize)
+                );
+            }
+        }
+
+        #[test]
+        fn the_monochrome_house_is_one_shade_with_its_door_cut_out() {
+            let (rgba, width, _) = monochrome(Shade::Dark).pop().expect("rendered");
+            let alpha = |x: u32, y: u32| rgba[((y * width + x) * 4 + 3) as usize];
             assert!(
-                icons
-                    .plain
+                rgba.as_chunks::<4>()
+                    .0
                     .iter()
-                    .all(|icon| icon.data.len() == (icon.width * icon.height * 4) as usize)
+                    .all(|pixel| pixel[..3] == DARK)
             );
+            // In the viewBox of 52: the wall left of the door, the door, and the sky.
+            let at = |unit: u32| width * unit / 52;
+            assert_eq!(alpha(at(15), at(44)), 255);
+            assert_eq!(alpha(at(26), at(44)), 0);
+            assert_eq!(alpha(1, 1), 0);
         }
 
         #[test]
@@ -864,9 +1079,9 @@ mod imp {
         #[test]
         fn the_light_tells_how_the_sync_is_doing() {
             let look = |badge, sync| Look {
-                status: String::new(),
                 badge,
                 sync,
+                ..Look::default()
             };
             assert_eq!(
                 Light::of(&look(Badge::None, SyncControl::None)),

@@ -140,6 +140,13 @@ pub enum Message {
     RecoveryKey,
 }
 
+impl Message {
+    /// Whether the message changes how the tray icon is drawn.
+    pub fn changes_tray_icon(&self) -> bool {
+        matches!(self, Self::Computer(computer::Message::SetMonochrome(_)))
+    }
+}
+
 /// What the page asks of the browser.
 pub enum Outcome {
     Task(Task<Message>),

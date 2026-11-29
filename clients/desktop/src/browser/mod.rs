@@ -193,6 +193,13 @@ pub enum Message {
     PauseSync(bool),
 }
 
+impl Message {
+    /// Whether the message changes how the tray icon is drawn, which the app draws it with.
+    pub fn changes_tray_icon(&self) -> bool {
+        matches!(self, Self::Settings(message) if message.changes_tray_icon())
+    }
+}
+
 pub enum Update {
     Task(Task<Message>),
     /// Signed out of `server`, which the login screen offers again.

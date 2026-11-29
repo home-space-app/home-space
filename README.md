@@ -272,6 +272,9 @@ the app. While the window is closed, notifications tell about files sent to the 
 problems. Settings → This computer turns the tray and the notifications off and starts the app at
 login (`HomeSpace --background`, in the tray), through an XDG autostart entry or, in the Flatpak,
 the Background portal. Without a tray, closing the window quits the app, as on Windows.
+The icon is the app's coloured one, or a monochrome house like most tray icons, the default on KDE
+and GNOME: Settings → This computer switches it. The house is light or dark for the panel: light
+on GNOME's top bar, and on KDE as the Plasma style or the colour scheme is.
 A second start brings the running app's window back instead of starting another one.
 
 On macOS a monochrome house sits in the menu bar. Its menu starts with the sync status, and a
