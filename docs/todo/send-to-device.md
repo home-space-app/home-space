@@ -3,9 +3,11 @@
 > **Status (2026-11-16):** done in every client and documented in
 > [../send-to-device.md](../send-to-device.md). It differs from the proposal below where the
 > decisions at the end say so. Desktop, web, Android and iOS send and receive; several files or a
-> folder download as a zip (`/transfers/{id}/archive`). Still open: OS notifications on the
-> desktop and browser notifications on the web (both only notify inside the app), "download
-> automatically from my own devices", and the open questions at the end.
+> folder download as a zip (`/transfers/{id}/archive`). The Linux desktop shows an OS
+> notification for a transfer received while its window is closed (it runs on in the tray). Still
+> open: OS notifications on macOS and Windows and browser notifications on the web (they only
+> notify inside the app), "download automatically from my own devices", and the open questions at
+> the end.
 
 ## Problem
 

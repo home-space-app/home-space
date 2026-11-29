@@ -19,10 +19,10 @@ use tokio::sync::mpsc;
 use api_client::Client;
 use protocol::UserId;
 pub use sync_core::{
-    Activity, BODY_READ_BYTES, Badge, Command, Commands, Fault, Item, ItemState, LocalFiles,
+    Activity, BODY_READ_BYTES, Badge, Command, Commands, Fault, Gate, Item, ItemState, LocalFiles,
     Mapping, Operation, Outage, Status, Summary, Update, part_path, read_range,
 };
-use sync_core::{Gate, Platform, Store};
+use sync_core::{Platform, Store};
 
 use crate::session;
 
@@ -74,6 +74,8 @@ impl Platform for Desktop {
 struct Account {
     client: Client,
     user: UserId,
+    /// Holds the sync back while it is paused; not part of the identity.
+    gate: Gate,
 }
 
 impl Hash for Account {
@@ -83,18 +85,20 @@ impl Hash for Account {
     }
 }
 
-/// Runs the sync for the signed-in `user` until the session ends.
-pub fn subscription(client: &Client, user: UserId) -> Subscription<Update> {
+/// Runs the sync for the signed-in `user` until the session ends; nothing moves while `gate` is
+/// closed.
+pub fn subscription(client: &Client, user: UserId, gate: Gate) -> Subscription<Update> {
     Subscription::run_with(
         Account {
             client: client.clone(),
             user,
+            gate,
         },
-        |account| run(account.client.clone(), account.user),
+        |account| run(account.client.clone(), account.user, account.gate.clone()),
     )
 }
 
-fn run(client: Client, user: UserId) -> impl Stream<Item = Update> {
+fn run(client: Client, user: UserId, gate: Gate) -> impl Stream<Item = Update> {
     iced::stream::channel(BUFFER, async move |mut output: Sender<Update>| {
         let store = session::data_dir()
             .ok_or_else(|| "HOME is not set".to_owned())
@@ -102,9 +106,7 @@ fn run(client: Client, user: UserId) -> impl Stream<Item = Update> {
                 Store::open(&dir.join(format!("sync-{user}.db"))).map_err(|err| err.to_string())
             });
         match store {
-            Ok(store) => {
-                sync_core::run(client, store, Arc::new(Desktop), Gate::default(), output).await
-            }
+            Ok(store) => sync_core::run(client, store, Arc::new(Desktop), gate, output).await,
             Err(error) => {
                 let status = sync_core::unavailable(&error);
                 let _ = output.send(Update::Status(Arc::new(status))).await;

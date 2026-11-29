@@ -61,6 +61,16 @@ ctap-hid-fido2 = "3.6.1"
 hidapi = "2.6.7"
 
 # macOS formats dates through Foundation instead (see src/locale.rs).
+# The tray icon (StatusNotifierItem), notifications and the Background portal, over the session
+# D-Bus. Both on async-io, the runtime the keyring's zbus already uses: zbus on tokio would need
+# a tokio runtime around every keyring call.
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.8", default-features = false, features = ["async-io"] }
+zbus = { version = "5.19.0", default-features = false, features = ["async-io"] }
+# The colour scheme, which iced misreports for windows reopened from the tray (see color_scheme.rs);
+# the same version and features as iced's own, so no second copy.
+mundy = { version = "0.2.3", default-features = false, features = ["async-io", "color-scheme"] }
+
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 icu_datetime = "2.4.0"
 icu_locale = "2.4.0"

@@ -265,6 +265,15 @@ session in `~/.local/share/home-space/session.json`, so rebuilt dev binaries sig
 a keychain prompt; build with `--features keyring` to keep it in the system keyring instead
 (macOS Keychain, Secret Service).
 
+On Linux the desktop client keeps running in the system tray once its window is closed, so the
+sync goes on in the background. The tray icon (a StatusNotifierItem: KDE, or GNOME with the
+AppIndicator extension) opens the window again, tells how the sync is doing, pauses it and quits
+the app. While the window is closed, notifications tell about files sent to the computer and sync
+problems. Settings → This computer turns the tray and the notifications off and starts the app at
+login (`HomeSpace --background`, in the tray), through an XDG autostart entry or, in the Flatpak,
+the Background portal. Without a tray, closing the window quits the app, as on macOS and Windows.
+A second start brings the running app's window back instead of starting another one.
+
 Release builds come from `clients/desktop/scripts/build-release.sh <macos|linux|windows>`, which
 builds with `--features keyring` for the current CPU and writes to `clients/target/dist/<os>/`:
 

@@ -2,6 +2,8 @@
 //! app with one, for what only the app can open. The app registers the scheme with the system
 //! (the `.desktop` file on Linux, the bundle on macOS, the user's registry on Windows), takes a
 //! link from its arguments, and a second start with a link hands it to the app already running.
+//! A second start without one brings the window of the running app back instead, which may be in
+//! the tray with no window at all.
 //!
 //! The running app listens on a loopback port. The port and a random token are in a file of the
 //! app's data folder, readable only by the user; a link comes in only with the token.
@@ -33,6 +35,37 @@ const HANDOFF_TIMEOUT: Duration = Duration::from_secs(2);
 /// The longest line a hand-over may send: the token and a link.
 const MAX_LINE: u64 = 4096;
 const TAKEN: &str = "ok";
+const SHOW: &str = "show";
+const PING: &str = "ping";
+
+/// What a later start hands over to the app already running.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Handoff {
+    /// Opens what the link names.
+    Link(AppLink),
+    /// Shows the window.
+    Show,
+    /// Only asks whether the app runs, for a start in the background, which leaves it be.
+    Ping,
+}
+
+impl Handoff {
+    fn line(&self) -> String {
+        match self {
+            Self::Link(link) => link.to_url(),
+            Self::Show => SHOW.to_owned(),
+            Self::Ping => PING.to_owned(),
+        }
+    }
+
+    fn parse(line: &str) -> Option<Self> {
+        match line {
+            SHOW => Some(Self::Show),
+            PING => Some(Self::Ping),
+            link => AppLink::parse(link).map(Self::Link),
+        }
+    }
+}
 
 /// The link the app was started with, if any.
 pub fn from_args() -> Option<AppLink> {
@@ -41,8 +74,8 @@ pub fn from_args() -> Option<AppLink> {
         .find_map(|arg| AppLink::parse(&arg))
 }
 
-/// Hands `link` to the app already running; whether it took it.
-pub fn hand_over(link: &AppLink) -> bool {
+/// Hands `handoff` to the app already running; whether it took it.
+pub fn hand_over(handoff: &Handoff) -> bool {
     let Some((port, token)) = read_handoff() else {
         return false;
     };
@@ -52,20 +85,20 @@ pub fn hand_over(link: &AppLink) -> bool {
     };
     let _ = stream.set_read_timeout(Some(HANDOFF_TIMEOUT));
     let _ = stream.set_write_timeout(Some(HANDOFF_TIMEOUT));
-    if writeln!(stream, "{token} {}", link.to_url()).is_err() {
+    if writeln!(stream, "{token} {}", handoff.line()).is_err() {
         return false;
     }
     let mut answer = String::new();
     BufReader::new(stream).read_line(&mut answer).is_ok() && answer.trim() == TAKEN
 }
 
-/// The links later starts hand over, while the app runs.
-pub fn listen() -> Subscription<AppLink> {
+/// What later starts hand over, while the app runs; never a [`Handoff::Ping`].
+pub fn listen() -> Subscription<Handoff> {
     Subscription::run(listening)
 }
 
-fn listening() -> impl Stream<Item = AppLink> {
-    iced::stream::channel(8, async move |mut output: mpsc::Sender<AppLink>| {
+fn listening() -> impl Stream<Item = Handoff> {
+    iced::stream::channel(8, async move |mut output: mpsc::Sender<Handoff>| {
         let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await else {
             return;
         };
@@ -83,8 +116,9 @@ fn listening() -> impl Stream<Item = AppLink> {
                 continue;
             };
             let read = tokio::time::timeout(HANDOFF_TIMEOUT, take(stream, &token)).await;
-            if let Ok(Some(link)) = read
-                && output.send(link).await.is_err()
+            if let Ok(Some(handoff)) = read
+                && handoff != Handoff::Ping
+                && output.send(handoff).await.is_err()
             {
                 return;
             }
@@ -92,24 +126,24 @@ fn listening() -> impl Stream<Item = AppLink> {
     })
 }
 
-/// Reads a hand-over from `stream`: the token, then the link, which it confirms.
-async fn take(stream: tokio::net::TcpStream, token: &str) -> Option<AppLink> {
+/// Reads a hand-over from `stream`: the token, then what is handed over, which it confirms.
+async fn take(stream: tokio::net::TcpStream, token: &str) -> Option<Handoff> {
     let (read, mut write) = stream.into_split();
     let mut line = String::new();
     tokio::io::BufReader::new(read.take(MAX_LINE))
         .read_line(&mut line)
         .await
         .ok()?;
-    let (sent, link) = line.trim().split_once(' ')?;
+    let (sent, handoff) = line.trim().split_once(' ')?;
     if sent != token {
         return None;
     }
-    let link = AppLink::parse(link)?;
+    let handoff = Handoff::parse(handoff)?;
     write
         .write_all(format!("{TAKEN}\n").as_bytes())
         .await
         .ok()?;
-    Some(link)
+    Some(handoff)
 }
 
 fn handoff_path() -> PathBuf {
@@ -206,7 +240,10 @@ mod tests {
             answer
         });
         let (stream, _) = listener.accept().await.expect("accepted");
-        assert_eq!(take(stream, "secret").await, Some(link.clone()));
+        assert_eq!(
+            take(stream, "secret").await,
+            Some(Handoff::Link(link.clone()))
+        );
         assert_eq!(client.join().expect("joined").trim(), TAKEN);
 
         let wrong = link.to_url();
@@ -217,5 +254,15 @@ mod tests {
         let (stream, _) = listener.accept().await.expect("accepted");
         assert_eq!(take(stream, "secret").await, None);
         client.join().expect("joined");
+    }
+
+    #[test]
+    fn a_hand_over_reads_back_as_it_was_sent() {
+        let link =
+            AppLink::folder("https://files.example.com", NodeId(Uuid::from_u128(5))).expect("link");
+        for handoff in [Handoff::Link(link), Handoff::Show, Handoff::Ping] {
+            assert_eq!(Handoff::parse(&handoff.line()), Some(handoff));
+        }
+        assert_eq!(Handoff::parse("open sesame"), None);
     }
 }

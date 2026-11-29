@@ -252,9 +252,10 @@ impl State {
                 ),
                 Page::SyncSettings => (
                     SYNC_SETTINGS,
-                    syncing::settings_action(status),
+                    syncing::settings_action(status, self.syncing.is_paused()),
                     syncing::settings(
                         status,
+                        self.syncing.is_paused(),
                         self.syncing.notice.as_deref(),
                         self.content_width() < SETTINGS_STACK_BELOW,
                     ),

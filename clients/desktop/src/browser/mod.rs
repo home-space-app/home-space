@@ -49,6 +49,7 @@ use client_core::{
     labels::HOME,
     listing::{Sort, SortKey},
     send::files_to_upload,
+    transfers::{received_detail, received_title},
     viewers,
 };
 use protocol::{Me, Node, NodeId, NodeKind, ProtectionState, TrashItem, paths};
@@ -70,12 +71,14 @@ use self::{
 use crate::{
     app_link::AppLink,
     events,
+    notification::Notice,
     protected::{
         self, Inside, KEY_CHECK, LOCK_CHECK, LOCKED_MEANWHILE, Protected, Protection,
         convert::{self, Stopped},
     },
     sync,
     transfers::{self, Batch, Direction, DownloadFile, Transfers, UploadPlan},
+    tray,
     viewers::viewers,
 };
 
@@ -186,6 +189,8 @@ pub enum Message {
     LastKeyRemoved(Result<(), ApiError>),
     /// Opens what a `home-space://` link names, such as a folder handed over by the browser.
     OpenLink(AppLink),
+    /// Pauses the sync, or resumes it with `false`, from the tray.
+    PauseSync(bool),
 }
 
 pub enum Update {
@@ -282,6 +287,8 @@ pub struct State {
     protected_listed: bool,
     /// Folders unprotected one after another before their last encryption key goes.
     unprotecting_all: Option<UnprotectingAll>,
+    /// What to notify while the window is closed, until the app takes it.
+    notices: Vec<Notice>,
 }
 
 /// Folders left to unprotect before their last encryption keys go.
@@ -322,6 +329,7 @@ impl State {
             unlock_when_listed: None,
             protected_listed: false,
             unprotecting_all: None,
+            notices: Vec::new(),
         };
         // The window may have been resized before the browser opened.
         let size = window::latest()
@@ -358,6 +366,23 @@ impl State {
                 Update::Task(Task::batch([task, self.follow_selection()]))
             }
         }
+    }
+
+    /// What the tray icon shows about the sync.
+    pub fn tray_look(&self) -> tray::Look {
+        self.syncing.tray_look()
+    }
+
+    /// Takes what happened that the user would be notified of while the window is closed.
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        std::mem::take(&mut self.notices)
+    }
+
+    /// The window closed while the app goes on in the tray: the protected folders lock and
+    /// their decrypted copies go, as when the app quits.
+    pub fn window_closed(&mut self) {
+        self.menu = None;
+        self.forget_protected();
     }
 
     fn session_ended(&self) -> bool {
@@ -701,6 +726,14 @@ impl State {
                     ) => devices.load(&self.client).map(Message::Devices),
                     _ => Task::none(),
                 };
+                if let protocol::Event::TransferReceived { transfer } = &event
+                    && Some(transfer.recipient_device) == self.client.device_id()
+                {
+                    self.notices.push(Notice::new(
+                        received_title(transfer, self.me.id),
+                        received_detail(transfer, time::OffsetDateTime::now_utc()),
+                    ));
+                }
                 let transfers = match event {
                     // One for this computer is announced, unless the Transfers page shows it.
                     protocol::Event::TransferReceived { transfer }
@@ -878,6 +911,7 @@ impl State {
                 }
                 self.load_protected()
             }
+            Message::PauseSync(pause) => self.handle(Message::Sync(syncing::Message::Pause(pause))),
             Message::OpenLink(AppLink::Folder { server, folder }) => {
                 if !same_server(server.as_str(), self.client.base_url()) {
                     self.folder.error = Some(format!(
@@ -2172,7 +2206,7 @@ impl State {
                 events::Live::Event(event) => Message::Server(*event),
                 events::Live::SignedOut => Message::SignedOut,
             }),
-            sync::subscription(&self.client, self.me.id)
+            sync::subscription(&self.client, self.me.id, self.syncing.gate())
                 .map(|update| Message::Sync(syncing::Message::Engine(update))),
         ])
     }
