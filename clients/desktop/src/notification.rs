@@ -4,22 +4,38 @@
 //! `cargo run`); on Windows as balloons from the tray icon, which Windows shows as notifications.
 //! Elsewhere they are dropped.
 
-/// A notification: a headline and a line under it.
+/// The longest summary shown, in characters; Windows keeps 63 of a balloon's title.
+const MAX_SUMMARY: usize = 63;
+/// The longest body shown, in characters; Windows keeps 255 of a balloon's text.
+const MAX_BODY: usize = 255;
+/// Ends a text that was cut.
+const ELLIPSIS: char = '\u{2026}';
+
+/// A notification: a headline and a line under it. Their text comes partly from other users
+/// (names of people, devices and files), so it is kept to one plain line of a bounded length.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
-    pub summary: String,
-    pub body: String,
+    summary: String,
+    body: String,
     /// Shown only briefly and not kept in the desktop's list of notifications.
     pub brief: bool,
 }
 
 impl Notice {
-    pub fn new(summary: impl Into<String>, body: impl Into<String>) -> Self {
+    pub fn new(summary: impl AsRef<str>, body: impl AsRef<str>) -> Self {
         Self {
-            summary: summary.into(),
-            body: body.into(),
+            summary: clean(summary.as_ref(), MAX_SUMMARY),
+            body: clean(body.as_ref(), MAX_BODY),
             brief: false,
         }
+    }
+
+    pub fn summary(&self) -> &str {
+        &self.summary
+    }
+
+    pub fn body(&self) -> &str {
+        &self.body
     }
 
     /// The notice, shown only briefly: it tells, and is of no use once read.
@@ -36,197 +52,73 @@ pub async fn show(notice: Notice) {
     imp::show(&notice).await;
 }
 
-#[cfg(target_os = "linux")]
-mod imp {
-    use std::collections::HashMap;
+/// `text` on one line, without control or bidirectional formatting characters, cut to `limit`
+/// characters. A line break or tab becomes a space; a bidirectional override could make
+/// `photo\u{202E}gpj.exe` read as `photoexe.jpg`.
+fn clean(text: &str, limit: usize) -> String {
+    let mut chars = text
+        .chars()
+        .filter_map(|c| match c {
+            c if c.is_whitespace() && c.is_control() => Some(' '),
+            c if c.is_control() || is_bidi_control(c) => None,
+            c => Some(c),
+        })
+        .peekable();
+    let mut cleaned: String = chars.by_ref().take(limit).collect();
+    if chars.peek().is_some() {
+        cleaned.pop();
+        cleaned.push(ELLIPSIS);
+    }
+    cleaned
+}
 
-    use zbus::{Connection, zvariant::Value};
+/// The characters that embed, override or isolate a direction of text, and the marks.
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
 
-    use super::Notice;
-    use crate::APP_TITLE;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    const SERVICE: &str = "org.freedesktop.Notifications";
-    const PATH: &str = "/org/freedesktop/Notifications";
-    /// The server's default time on screen.
-    const DEFAULT_TIMEOUT: i32 = -1;
-    /// The time on screen of a brief notice, in milliseconds. GNOME keeps its own, but drops a
-    /// transient notice from its list.
-    const BRIEF_TIMEOUT: i32 = 3_000;
-
-    pub async fn show(notice: &Notice) {
-        let _ = notify(notice).await;
+    #[test]
+    fn control_characters_are_dropped_and_breaks_become_spaces() {
+        let notice = Notice::new("Ann\u{7}\u{1B}[31m sent", "a.txt\nfrom\tLaptop");
+        assert_eq!(notice.summary(), "Ann[31m sent");
+        assert_eq!(notice.body(), "a.txt from Laptop");
     }
 
-    async fn notify(notice: &Notice) -> zbus::Result<()> {
-        let connection = Connection::session().await?;
-        let app_id = crate::app_id();
-        // The desktop entry lets the desktop group the notifications under the app.
-        let mut hints = HashMap::from([("desktop-entry", Value::from(app_id.as_str()))]);
-        let timeout = if notice.brief {
-            hints.insert("transient", Value::from(true));
-            BRIEF_TIMEOUT
-        } else {
-            DEFAULT_TIMEOUT
-        };
-        let actions: Vec<&str> = Vec::new();
-        connection
-            .call_method(
-                Some(SERVICE),
-                PATH,
-                Some(SERVICE),
-                "Notify",
-                &(
-                    APP_TITLE,
-                    0u32,
-                    app_id.as_str(),
-                    notice.summary.as_str(),
-                    notice.body.as_str(),
-                    actions,
-                    hints,
-                    timeout,
-                ),
-            )
-            .await?;
-        Ok(())
+    #[test]
+    fn a_bidirectional_override_is_dropped() {
+        let notice = Notice::new("photo\u{202E}gpj.exe", "");
+        assert_eq!(notice.summary(), "photogpj.exe");
+    }
+
+    #[test]
+    fn a_long_text_is_cut_with_an_ellipsis() {
+        let notice = Notice::new("é".repeat(MAX_SUMMARY + 10), "b".repeat(MAX_BODY));
+        assert_eq!(notice.summary().chars().count(), MAX_SUMMARY);
+        assert!(notice.summary().ends_with(ELLIPSIS));
+        assert_eq!(notice.body(), "b".repeat(MAX_BODY));
     }
 }
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as imp;
 
 #[cfg(target_os = "macos")]
-mod imp {
-    use std::{
-        sync::{Mutex, Once},
-        time::Duration,
-    };
-
-    use block2::RcBlock;
-    use iced::futures::channel::oneshot;
-    use objc2::{
-        AllocAnyThread, define_class, msg_send,
-        rc::Retained,
-        runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject},
-    };
-    use objc2_foundation::{NSArray, NSBundle, NSError, NSString};
-    use objc2_user_notifications::{
-        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification,
-        UNNotificationPresentationOptions, UNNotificationRequest, UNUserNotificationCenter,
-        UNUserNotificationCenterDelegate,
-    };
-
-    use super::Notice;
-
-    /// How long a brief notice stays, after which it is taken back from the notification centre.
-    const BRIEF: Duration = Duration::from_secs(5);
-
-    pub async fn show(notice: &Notice) {
-        let Some(answer) = authorize() else {
-            return;
-        };
-        if !answer.await.unwrap_or(false) {
-            return;
-        }
-        let Some(id) = deliver(notice) else {
-            return;
-        };
-        if notice.brief {
-            tokio::time::sleep(BRIEF).await;
-            withdraw(&id);
-        }
-    }
-
-    /// The notification centre; `None` without a bundle, where asking for it raises.
-    fn center() -> Option<Retained<UNUserNotificationCenter>> {
-        NSBundle::mainBundle().bundleIdentifier()?;
-        let center = UNUserNotificationCenter::currentNotificationCenter();
-        static DELEGATE: Once = Once::new();
-        DELEGATE.call_once(|| {
-            let delegate = Delegate::new();
-            center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-            // The centre does not keep its delegate, which has to live as long as the app.
-            std::mem::forget(delegate);
-        });
-        Some(center)
-    }
-
-    /// Asks the user, the first time, whether the app may notify; the answer comes later.
-    fn authorize() -> Option<oneshot::Receiver<bool>> {
-        let center = center()?;
-        let (answer, answered) = oneshot::channel();
-        let answer = Mutex::new(Some(answer));
-        let handler = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
-            if let Some(answer) = answer.lock().ok().and_then(|mut answer| answer.take()) {
-                let _ = answer.send(granted.as_bool());
-            }
-        });
-        center.requestAuthorizationWithOptions_completionHandler(
-            UNAuthorizationOptions::Alert,
-            &handler,
-        );
-        Some(answered)
-    }
-
-    /// Shows `notice`; the id it is shown under.
-    fn deliver(notice: &Notice) -> Option<String> {
-        let center = center()?;
-        let content = UNMutableNotificationContent::new();
-        content.setTitle(&NSString::from_str(&notice.summary));
-        content.setBody(&NSString::from_str(&notice.body));
-        let id = uuid::Uuid::new_v4().to_string();
-        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-            &NSString::from_str(&id),
-            &content,
-            None,
-        );
-        center.addNotificationRequest_withCompletionHandler(&request, None);
-        Some(id)
-    }
-
-    /// Takes the notice shown under `id` away.
-    fn withdraw(id: &str) {
-        if let Some(center) = center() {
-            let ids = NSArray::from_retained_slice(&[NSString::from_str(id)]);
-            center.removeDeliveredNotificationsWithIdentifiers(&ids);
-        }
-    }
-
-    define_class!(
-        /// Has notices shown while the app is in front too: the window has just closed when
-        /// the first one tells that the app goes on in the menu bar.
-        #[unsafe(super(NSObject))]
-        #[name = "HomeSpaceNotificationDelegate"]
-        struct Delegate;
-
-        unsafe impl NSObjectProtocol for Delegate {}
-
-        unsafe impl UNUserNotificationCenterDelegate for Delegate {
-            #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
-            fn will_present(
-                &self,
-                _center: &UNUserNotificationCenter,
-                _notification: &UNNotification,
-                handler: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
-            ) {
-                handler.call((UNNotificationPresentationOptions::Banner
-                    | UNNotificationPresentationOptions::List,));
-            }
-        }
-    );
-
-    impl Delegate {
-        fn new() -> Retained<Self> {
-            let this = Self::alloc().set_ivars(());
-            unsafe { msg_send![super(this), init] }
-        }
-    }
-}
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as imp;
 
 #[cfg(target_os = "windows")]
-mod imp {
-    pub async fn show(notice: &super::Notice) {
-        crate::tray::notify(notice);
-    }
-}
+mod windows;
+#[cfg(target_os = "windows")]
+use windows as imp;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-mod imp {
-    pub async fn show(_notice: &super::Notice) {}
-}
+mod unsupported;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+use unsupported as imp;

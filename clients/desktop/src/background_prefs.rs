@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{session::data_dir, tray};
+use crate::{atomic_file, session::data_dir, tray};
 
 const FILE: &str = "background.json";
 
@@ -93,7 +93,8 @@ fn save_to(prefs: &BackgroundPrefs, path: &Path) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
     }
-    std::fs::write(path, text).map_err(|err| format!("could not save {}: {err}", path.display()))
+    atomic_file::write(path, text.as_bytes())
+        .map_err(|err| format!("could not save {}: {err}", path.display()))
 }
 
 #[cfg(test)]

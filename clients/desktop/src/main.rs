@@ -2,6 +2,7 @@
 
 mod app;
 mod app_link;
+mod atomic_file;
 mod autostart;
 mod background_prefs;
 mod browser;
