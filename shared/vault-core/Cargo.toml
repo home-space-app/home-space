@@ -1,7 +1,7 @@
 [package]
 name = "vault-core"
 description = "Encryption of protected folders: key wrapping, sealed names, age content."
-version = "0.15.0"
+version = "0.15.2"
 edition = "2024"
 license = "MIT"
 publish = false
