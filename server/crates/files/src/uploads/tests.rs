@@ -6,7 +6,7 @@ use tokio::io::AsyncReadExt;
 use db::Db;
 
 use super::*;
-use crate::{Actor, BlobStore, FileServices, FilesConfig};
+use crate::{Actor, BlobStore, FileServices, FilesConfig, StoreOptions};
 use db::NodeId;
 use events::Events;
 
@@ -70,7 +70,16 @@ fn new_file(name: &str) -> UploadTarget {
 async fn start(fx: &Fixture, size: u64) -> Uuid {
     fx.files
         .uploads
-        .create_upload(fx.alice, None, new_file("a.txt"), size, None, None)
+        .create_upload(
+            fx.alice,
+            None,
+            crate::UploadRequest {
+                target: new_file("a.txt"),
+                size,
+                content_type: None,
+                modified_at: None,
+            },
+        )
         .await
         .expect("create")
         .id
@@ -180,7 +189,16 @@ async fn sizes_over_the_limit_are_rejected(pool: PgPool) {
     let result = fx
         .files
         .uploads
-        .create_upload(fx.alice, None, new_file("a.txt"), 1025, None, None)
+        .create_upload(
+            fx.alice,
+            None,
+            crate::UploadRequest {
+                target: new_file("a.txt"),
+                size: 1025,
+                content_type: None,
+                modified_at: None,
+            },
+        )
         .await;
     assert!(matches!(result, Err(FilesError::TooLarge { limit: 1024 })));
     let id = start(&fx, 2).await;
@@ -221,10 +239,12 @@ async fn a_replace_upload_versions_the_existing_file(pool: PgPool) {
         .nodes
         .upload(
             Actor::user(fx.alice),
-            None,
-            "a.txt",
-            None,
-            None,
+            crate::NewFile {
+                parent: None,
+                name: "a.txt",
+                content_type: None,
+                modified_at: None,
+            },
             chunk("old"),
         )
         .await
@@ -236,10 +256,12 @@ async fn a_replace_upload_versions_the_existing_file(pool: PgPool) {
         .create_upload(
             fx.alice,
             None,
-            UploadTarget::Replace(file.id),
-            5,
-            None,
-            None,
+            crate::UploadRequest {
+                target: UploadTarget::Replace(file.id),
+                size: 5,
+                content_type: None,
+                modified_at: None,
+            },
         )
         .await
         .expect("create")
@@ -256,7 +278,16 @@ async fn invalid_names_are_rejected_up_front(pool: PgPool) {
     let result = fx
         .files
         .uploads
-        .create_upload(fx.alice, None, new_file("a/b"), 1, None, None)
+        .create_upload(
+            fx.alice,
+            None,
+            crate::UploadRequest {
+                target: new_file("a/b"),
+                size: 1,
+                content_type: None,
+                modified_at: None,
+            },
+        )
         .await;
     assert!(matches!(result, Err(FilesError::InvalidName)));
 }
@@ -268,7 +299,16 @@ async fn cancelling_a_devices_uploads_leaves_the_others(pool: PgPool) {
     let from_laptop = fx
         .files
         .uploads
-        .create_upload(fx.alice, Some(laptop), new_file("a.txt"), 4, None, None)
+        .create_upload(
+            fx.alice,
+            Some(laptop),
+            crate::UploadRequest {
+                target: new_file("a.txt"),
+                size: 4,
+                content_type: None,
+                modified_at: None,
+            },
+        )
         .await
         .expect("laptop")
         .id;

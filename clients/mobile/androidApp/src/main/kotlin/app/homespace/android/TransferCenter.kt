@@ -48,6 +48,7 @@ import uniffi.homespace_core.TransferRow
 import uniffi.homespace_core.TransferStatus
 import uniffi.homespace_core.encodeUriList
 import uniffi.homespace_core.uriListFromText
+import androidx.core.content.edit
 
 private const val SEND_DIR = "send"
 /** Text shared from another app, written out so it goes like a file. */
@@ -252,8 +253,7 @@ fun describeShared(context: Context, uris: List<Uri>): SharedFiles {
  */
 fun writeSharedText(context: Context, text: String, device: String, now: java.util.Date = java.util.Date()): SharedFiles {
     val stamp = java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", java.util.Locale.US).format(now)
-    // Not a folder, and nothing a computer the file syncs to would refuse.
-    val from = device.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "-").trim().ifEmpty { "Android" }
+    val from = safeName(device).ifEmpty { "Android" }
     val links = uriListFromText(text)
     val name = if (links != null) "${from}_$stamp.$URI_LIST_EXTENSION" else "${from}_$stamp"
     val file = File(context.cacheDir, "$SHARED_TEXT_DIR/${UUID.randomUUID()}")
@@ -267,6 +267,20 @@ fun writeSharedText(context: Context, text: String, device: String, now: java.ut
     val mime = if (links != null) URI_LIST else TEXT_PLAIN
     return SharedFiles(listOf(Uri.fromFile(file)), listOf(name), file.length(), listOf(mime), text, links)
 }
+
+/**
+ * Shared text under `name`, which the user typed, instead of the one [writeSharedText] gave it.
+ * A list of links keeps its extension; a name with nothing left to it keeps the given one.
+ */
+fun SharedFiles.named(name: String): SharedFiles {
+    val safe = safeName(name).ifEmpty { return this }
+    val suffix = ".$URI_LIST_EXTENSION"
+    val full = if (links != null && !safe.endsWith(suffix, ignoreCase = true)) safe + suffix else safe
+    return copy(names = listOf(full))
+}
+
+/** `name` as no folder, and nothing a computer the file syncs to would refuse. */
+private fun safeName(name: String): String = name.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "-").trim()
 
 /** Deletes the file [writeSharedText] made for `shared`, if it made one. */
 fun forgetSharedText(shared: SharedFiles?) {
@@ -371,7 +385,7 @@ fun notifyIncoming(context: Context, received: List<TransferRow>, quiet: Boolean
     val manager = NotificationManagerCompat.from(context)
     // Those no longer waiting were dealt with, here or on another device.
     (notified - waiting.map { it.id }.toSet()).forEach { manager.cancel(it, INCOMING_NOTIFICATION) }
-    prefs.edit().putStringSet(NOTIFIED, waiting.map { it.id }.toSet()).apply()
+    prefs.edit { putStringSet(NOTIFIED, waiting.map { it.id }.toSet()) }
     val fresh = waiting.filter { it.id !in notified }
     if (fresh.isEmpty() || quiet || needsNotificationPermission(context)) return
     manager.createNotificationChannel(
@@ -423,7 +437,7 @@ fun forgetIncomingNotices(context: Context) {
     val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     val manager = NotificationManagerCompat.from(context)
     prefs.getStringSet(NOTIFIED, emptySet()).orEmpty().forEach { manager.cancel(it, INCOMING_NOTIFICATION) }
-    prefs.edit().remove(NOTIFIED).apply()
+    prefs.edit { remove(NOTIFIED) }
 }
 
 /**
@@ -437,7 +451,12 @@ fun shouldAskForNotifications(context: Context): Boolean =
 
 /** Remembers that the permission to post notifications was asked for. */
 fun markNotificationsAsked(context: Context) {
-    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(ASKED_NOTIFICATIONS, true).apply()
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+        putBoolean(
+            ASKED_NOTIFICATIONS,
+            true
+        )
+    }
 }
 
 /** Keeps the process going, with a notification, until the sends from this phone are done. */

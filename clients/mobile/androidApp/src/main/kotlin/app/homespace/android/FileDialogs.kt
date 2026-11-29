@@ -36,7 +36,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
@@ -80,6 +79,7 @@ private val DETAILS_TILE_SIZE = 72.dp
 private val PICKER_ROW_HEIGHT = 56.dp
 internal const val WORKING = "Working…"
 private const val HOME = "Home"
+private const val TEXT_EXTENSION = "txt"
 /** How many names a summary of shared files spells out. */
 private const val SUMMARY_NAMES = 3
 
@@ -91,6 +91,8 @@ sealed interface FileAction {
     data class Delete(val entries: List<Entry>) : FileAction
     /** A new folder in the folder `parentId`, or Home when null. */
     data class NewFolder(val parentId: String?) : FileAction
+    /** A new, empty text file in the folder `parentId`, or Home when null, to write in the editor. */
+    data class NewTextFile(val parentId: String?) : FileAction
     /** Files and folders of the server, to send to a device. */
     data class Send(val entries: List<Entry>) : FileAction
     /** Files picked on this phone, to send to a device. */
@@ -111,6 +113,8 @@ internal fun FileDialog(
     onSessionEnded: () -> Unit,
     /** What the details sheet's buttons ask for. */
     onRowAction: (Entry, RowAction) -> Unit,
+    /** A text file was created, to open in the editor. */
+    onCreatedText: (Entry) -> Unit,
 ) {
     when (action) {
         is FileAction.Details -> DetailsSheet(action.entry, client, onDismiss, onSessionEnded, onRowAction)
@@ -127,6 +131,13 @@ internal fun FileDialog(
             confirm = "Create",
             initial = "",
             save = { client.createFolder(action.parentId, it) },
+            onDismiss, onDone, onSessionEnded,
+        )
+        is FileAction.NewTextFile -> NameDialog(
+            title = "New text file",
+            confirm = "Create",
+            initial = "",
+            save = { onCreatedText(client.createTextFile(action.parentId, textFileName(it))) },
             onDismiss, onDone, onSessionEnded,
         )
         is FileAction.Move -> MoveDialog(action.entries, client, onDismiss, onDone, onSessionEnded)
@@ -152,6 +163,10 @@ internal fun FileDialog(
         is FileAction.Share -> ShareLinkDialog(action.entries, owner, client, onDismiss, onSessionEnded)
     }
 }
+
+/** `name` as typed for a new text file: `.txt` is added when it has no extension. */
+internal fun textFileName(name: String): String =
+    if (name.lastIndexOf('.') > 0) name else "$name.$TEXT_EXTENSION"
 
 /** Sends files picked on this phone, which go up in the background once a device is chosen. */
 @Composable
@@ -279,7 +294,7 @@ private fun DetailsSheet(
     // Fully open, because a half-open sheet runs under the navigation bar.
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberExpandedSheetState(),
     ) {
         Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState())) {
             Column(
@@ -454,8 +469,25 @@ private fun DeleteDialog(
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val title = entries.singleOrNull()?.let { "Move “${it.name}” to recycle bin?" }
-        ?: "Move ${entries.size} items to recycle bin?"
+    // What is in, holds or is a protected folder skips the recycle bin; null until known.
+    var forGood by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(entries) {
+        forGood = try {
+            client.deletesForGood(entries.map { it.id })
+        } catch (_: CoreException.Unauthorized) {
+            onSessionEnded()
+            return@LaunchedEffect
+        } catch (e: CoreException) {
+            error = e.fileMessage()
+            return@LaunchedEffect
+        }
+    }
+    val title = when (forGood) {
+        true -> entries.singleOrNull()?.let { "Delete “${it.name}” for good?" }
+            ?: "Delete ${entries.size} items for good?"
+        else -> entries.singleOrNull()?.let { "Move “${it.name}” to recycle bin?" }
+            ?: "Move ${entries.size} items to recycle bin?"
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(painterResource(R.drawable.ic_delete), contentDescription = null) },
@@ -464,6 +496,10 @@ private fun DeleteDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     when {
+                        forGood == null -> "…"
+                        forGood == true ->
+                            "What is in a protected folder is deleted for good, with its old versions: " +
+                                "it does not go to the recycle bin. This cannot be undone."
                         entries.any { it.kind == EntryKind.FOLDER } ->
                             "Files inside folders are moved too. You can restore them from the recycle bin."
                         entries.size == 1 -> "You can restore it from the recycle bin."
@@ -475,7 +511,7 @@ private fun DeleteDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = !saving,
+                enabled = !saving && forGood != null,
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 onClick = {
                     saving = true
@@ -492,7 +528,7 @@ private fun DeleteDialog(
                         }
                     }
                 },
-            ) { Text(if (saving) WORKING else "Move to bin") }
+            ) { Text(if (saving) WORKING else if (forGood == true) "Delete for good" else "Move to bin") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
@@ -596,7 +632,6 @@ fun ServerFolderDialog(
 }
 
 /** A full-screen dialog to pick a destination, going down from Home. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FolderPickerDialog(
     title: String,
@@ -619,13 +654,17 @@ private fun FolderPickerDialog(
     var creating by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     val destination = trail.lastOrNull()?.id
+    // Protected folders are left out: nothing is moved or uploaded into one from here.
+    var protectedIds by remember { mutableStateOf<Set<String>?>(null) }
 
     LaunchedEffect(destination, refresh) {
         folders = null
         listError = null
         try {
+            val leftOut = protectedIds ?: runCatching { client.protectedFolders() }.getOrDefault(emptyList())
+                .map { it.id }.toSet().also { protectedIds = it }
             folders = client.list(destination)
-                .filter { it.kind == EntryKind.FOLDER && it.id !in hidden }
+                .filter { it.kind == EntryKind.FOLDER && it.id !in hidden && it.id !in leftOut }
         } catch (_: CoreException.Unauthorized) {
             onSessionEnded()
         } catch (e: CoreException) {

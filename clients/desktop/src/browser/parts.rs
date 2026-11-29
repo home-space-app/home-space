@@ -67,6 +67,10 @@ const DIALOG_TITLE_SIZE: f32 = 18.0;
 const DIALOG_BUTTON_GAP: f32 = 8.0;
 const DIALOG_HEAD_GAP: f32 = 2.0;
 const FIELD_GAP: f32 = 4.0;
+const SWITCH_WIDTH: f32 = 34.0;
+const SWITCH_HEIGHT: f32 = 20.0;
+const SWITCH_INSET: f32 = 2.0;
+const THUMB: f32 = 16.0;
 pub(crate) const FIELD_PADDING: [f32; 2] = [9.0, 10.0];
 
 /// A hairline across the box.
@@ -168,6 +172,15 @@ pub(super) fn alert_info<'a, M: 'a>(
     action: Option<Element<'a, M>>,
 ) -> Element<'a, M> {
     alert(icon, Tint::Accent, message, action, theme::alert_info)
+}
+
+/// A notice over the page with more in it than a line, such as how a long job goes.
+pub(super) fn notice_info<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    container(content)
+        .padding(ALERT_PADDING)
+        .width(Length::Fill)
+        .style(theme::alert_info)
+        .into()
 }
 
 fn alert<'a, M: 'a>(
@@ -410,7 +423,7 @@ pub(super) fn dialog_with_aside<'a, M: 'a>(
 
 /// `input` with the `label` above it and, if any, a `hint` below.
 pub(crate) fn field<'a, M: 'a>(
-    label: &'a str,
+    label: impl text::IntoFragment<'a>,
     input: impl Into<Element<'a, M>>,
     hint: Option<String>,
 ) -> Element<'a, M> {
@@ -436,4 +449,24 @@ pub(super) fn small_primary<'a, M: Clone + 'a>(
     .padding(SMALL_PADDING)
     .style(theme::primary)
     .into()
+}
+
+/// An on/off switch, which sends `message` when flipped; with `None` it cannot be flipped.
+pub(super) fn switch<'a, M: Clone + 'a>(on: bool, message: Option<M>) -> Element<'a, M> {
+    let thumb = container(space())
+        .width(THUMB)
+        .height(THUMB)
+        .style(theme::switch_thumb);
+    let track = if on {
+        row![space::horizontal(), thumb]
+    } else {
+        row![thumb, space::horizontal()]
+    };
+    button(track.width(Length::Fill))
+        .padding(SWITCH_INSET)
+        .width(SWITCH_WIDTH)
+        .height(SWITCH_HEIGHT)
+        .style(theme::switch(on))
+        .on_press_maybe(message)
+        .into()
 }

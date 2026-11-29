@@ -22,9 +22,13 @@ use protocol::{
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::{
     ApiError, AppState,
-    extract::AuthUser,
+    extract::{AuthUser, Tenant},
     support::{body::limited_body_stream, outcome::stored},
 };
+
+/// Why an upload into a protected folder cannot keep both files.
+const KEEP_BOTH_REFUSAL: &str =
+    "Inside a protected folder the client names the new file itself; keeping both is refused.";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -90,9 +94,23 @@ fn upload_info(upload: db::Upload) -> UploadInfo {
 
 async fn create(
     State(state): State<AppState>,
+    tenant: Tenant,
     user: AuthUser,
     ApiJson(request): ApiJson<CreateUpload>,
 ) -> Result<Response, ApiError> {
+    // The server would number a taken name, which inside a protected folder is the client's
+    // sealing of it and would no longer open.
+    if let (true, None, None, Some(parent)) = (
+        request.keep_both,
+        request.transfer_item_id,
+        request.node_id,
+        request.parent_id,
+    ) {
+        tenant
+            .vault
+            .refuse_protected(user.id, &[parent], KEEP_BOTH_REFUSAL)
+            .await?;
+    }
     let target = match (request.transfer_item_id, request.node_id) {
         (Some(item), _) => UploadTarget::TransferItem(item),
         (None, Some(id)) => UploadTarget::Replace(id),
@@ -112,10 +130,12 @@ async fn create(
         .create_upload(
             user.id,
             user.device_id,
-            target,
-            request.size,
-            request.mime.as_deref(),
-            request.modified_at,
+            files::UploadRequest {
+                target,
+                size: request.size,
+                content_type: request.mime.as_deref(),
+                modified_at: request.modified_at,
+            },
         )
         .await?;
     let body = Json(session(status, state.files.uploads.chunk_bytes()));

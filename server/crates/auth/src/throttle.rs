@@ -10,6 +10,7 @@
 use std::net::{IpAddr, Ipv6Addr};
 
 use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
 
 use db::{Db, TenantId};
 
@@ -257,6 +258,16 @@ fn doubling_block(failures: u32, free: u32, longest: Duration) -> Option<Duratio
         .and_then(|factor| FIRST_LOGIN_BLOCK.checked_mul(factor))
         .unwrap_or(longest);
     Some(wait.min(longest))
+}
+
+/// The source of attempts made through a session, such as confirming it is the user.
+pub(crate) fn session_source(session_id: Uuid) -> String {
+    format!("session:{session_id}")
+}
+
+/// The source of attempts from a device the user signed in from before.
+pub(crate) fn device_source(device_id: Uuid) -> String {
+    format!("device:{device_id}")
 }
 
 /// What failed sign-ins from `address` are counted under: the address itself for IPv4 and

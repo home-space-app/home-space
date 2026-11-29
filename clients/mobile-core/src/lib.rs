@@ -17,6 +17,7 @@ use client_core::{
 };
 use protocol::{DeviceInfo, NodeId, NodeKind, OnConflict, paths};
 
+mod account;
 #[cfg(target_os = "android")]
 mod android;
 mod autoupload;
@@ -25,15 +26,18 @@ mod devices;
 mod events;
 mod files;
 mod offline;
+mod protected;
 mod provider;
 mod received;
 mod shares;
 mod transfers;
 mod trash;
 mod uploads;
+mod vault;
 mod version;
 mod viewers;
 
+pub use account::{Account, AppEnrolment, ConfirmMethod, QrMatrix, SignInKey};
 pub use autoupload::{
     AutoUpload, AutoUploadListener, LocalItem, LocalSources, PassSummary, SourceKind, SyncSettings,
     UploadSource,
@@ -42,8 +46,15 @@ pub use devices::{AudienceChoice, DeviceAudience, OtherUser, UserDevice};
 pub use events::{EventStream, EventsListener, LiveEvent};
 pub use files::DownloadListener;
 pub use offline::{OfflineProblem, OfflineState, OfflineStatus};
+pub use protected::{
+    BinnedFile, ConversionListener, ConversionStep, Converted, LockKind, PickedUpload,
+    PreparedProtection, ProtectedInfo, ProtectionStage,
+};
 pub use shares::{ShareExpiry, ShareForm, ShareFormState, ShareSaved};
 pub use transfers::{SendFile, SendTarget, TransferLists, TransferRow, TransferStatus};
+pub use vault::{
+    EncryptionKey, EncryptionKeys, KeyFailure, PreparedUnlocker, SecurityKeys, VaultOpener,
+};
 pub use version::{UpdateLabels, UpdateOffer, VersionCheck, VersionTone};
 pub use viewers::{Gallery, ImageFile, PdfFile, TextFile, TextFormat, ViewerInfo, ViewerKind};
 
@@ -123,6 +134,13 @@ pub enum CoreError {
     /// The download was stopped by [`CoreClient::cancel_download`] or by signing out.
     #[error("the download was cancelled")]
     Cancelled,
+    /// The change needs the user to confirm it is them first, in one of `methods`; then it can
+    /// be sent again. With none of them, they confirm in the web app.
+    #[error("{detail}")]
+    ReauthenticationRequired {
+        detail: String,
+        methods: Vec<ConfirmMethod>,
+    },
 }
 
 /// A foreign implementation threw something other than a `CoreError`.
@@ -139,6 +157,14 @@ impl From<ApiError> for CoreError {
     fn from(err: ApiError) -> Self {
         if err == ApiError::Unauthorized {
             Self::Unauthorized
+        } else if let ApiError::ReauthenticationRequired { message, methods } = err {
+            Self::ReauthenticationRequired {
+                detail: message,
+                methods: methods
+                    .into_iter()
+                    .filter_map(ConfirmMethod::from_auth)
+                    .collect(),
+            }
         } else if err.is_unreachable() {
             Self::Unreachable {
                 detail: last_cause(&err.to_string()).to_owned(),
@@ -352,6 +378,8 @@ pub struct CoreClient {
     /// The device this client signs in as, if it names one.
     device: Option<uuid::Uuid>,
     transfers: Arc<transfers::Running>,
+    /// The protected folders and the keys of the unlocked ones.
+    protection: protected::Shared,
 }
 
 #[uniffi::export]
@@ -520,11 +548,14 @@ impl CoreClient {
         let inner = self.inner.clone();
         let lost_and_found = *self.lost_and_found.lock().expect("lost and found lock");
         let files = self.files.clone();
+        let protection = self.protection.clone();
         off_ui_thread(async move {
-            let mut nodes = match (parent, lost_and_found) {
+            let nodes = match (parent, lost_and_found) {
                 (None, Some(found)) => inner.list_home(found).await,
                 _ => inner.list(parent).await,
             }?;
+            // Inside an unlocked protected folder, the names open here.
+            let mut nodes = protected::opened(&inner, &protection, parent, nodes).await?;
             listing::sort_nodes(&mut nodes, listing::Sort::default());
             let mut entries: Vec<Entry> = nodes.into_iter().map(Entry::from).collect();
             files.mark_copies(&inner, &mut entries).await;
@@ -571,8 +602,15 @@ impl CoreClient {
     ) -> Result<Entry, CoreError> {
         let parent = parent_id.as_deref().map(parse_id).transpose()?;
         let inner = self.inner.clone();
-        let node = off_ui_thread(async move { inner.create_folder(parent, &name).await }).await?;
-        Ok(node.into())
+        let protection = self.protection.clone();
+        off_ui_thread(async move {
+            let sent =
+                protected::name_for(&inner, &protection, parent, NodeKind::Folder, name.clone())
+                    .await?;
+            let node = inner.create_folder(parent, &sent).await?;
+            Ok(Entry::from(protected::Named(node, name).into_node()))
+        })
+        .await
     }
 
     /// The fields of the details panel. The device is left out if the device list won't load.
@@ -612,8 +650,19 @@ impl CoreClient {
     pub async fn rename(&self, id: String, name: String) -> Result<Entry, CoreError> {
         let id = parse_id(&id)?;
         let inner = self.inner.clone();
-        let node = off_ui_thread(async move { inner.rename(id, &name).await }).await?;
-        Ok(node.into())
+        let protection = self.protection.clone();
+        off_ui_thread(async move {
+            let sent = if protected::any(&inner, &protection).await? {
+                let node = inner.get(id).await?;
+                protected::name_for(&inner, &protection, node.parent_id, node.kind, name.clone())
+                    .await?
+            } else {
+                name.clone()
+            };
+            let node = inner.rename(id, &sent).await?;
+            Ok(Entry::from(protected::Named(node, name).into_node()))
+        })
+        .await
     }
 
     /// Moves into `parent_id`, or to Home when `None`. Not a rename's `PATCH`: that silently
@@ -678,6 +727,8 @@ impl CoreClient {
         let inner = self.inner.clone();
         let files = self.files.clone();
         self.transfers.cancel_all();
+        protected::sign_out(&self.protection);
+        self.forget_opened(None);
         off_ui_thread(async move {
             files.cancel_all();
             let unfinished = files.wipe().await;
@@ -699,6 +750,7 @@ impl CoreClient {
             files: Arc::default(),
             device: None,
             transfers: Arc::default(),
+            protection: protected::Shared::default(),
         }
     }
 
@@ -1478,6 +1530,17 @@ mod tests {
     pub(crate) async fn signed_in(server: &MockServer) -> CoreClient {
         mount_login(server).await;
         let (client, _) = session_client(server);
+        client.login("me".into(), "secret".into()).await.unwrap();
+        client
+    }
+
+    /// Signed in through `localhost`, a name security keys can make credentials for.
+    pub(crate) async fn signed_in_by_name(server: &MockServer) -> CoreClient {
+        mount_login(server).await;
+        let base = server.uri().replace("127.0.0.1", "localhost");
+        let client =
+            CoreClient::with_session(base, device(), Arc::new(Recorder::default()), test_dir())
+                .expect("client");
         client.login("me".into(), "secret".into()).await.unwrap();
         client
     }

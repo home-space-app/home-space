@@ -46,6 +46,14 @@ pub const ME_REAUTHENTICATE_WEBAUTHN: &str = "/api/v1/me/reauthenticate/webauthn
 pub const LOGIN_WEBAUTHN: &str = "/api/v1/auth/login/webauthn";
 pub const PASSKEY_START: &str = "/api/v1/auth/passkey/start";
 pub const PASSKEY_FINISH: &str = "/api/v1/auth/passkey/finish";
+/// `GET` the caller's vault of protected folders.
+pub const VAULT: &str = "/api/v1/vault";
+/// `POST` enables a folder key or sets the recovery key.
+pub const VAULT_UNLOCKERS: &str = "/api/v1/vault/unlockers";
+/// `POST` replaces the vault key and rewraps everything under it.
+pub const VAULT_ROTATE: &str = "/api/v1/vault/rotate";
+/// `GET` lists the caller's protected folders, `POST` protects one.
+pub const PROTECTED: &str = "/api/v1/protected";
 pub const NODES: &str = "/api/v1/nodes";
 pub const NODES_MOVE: &str = "/api/v1/nodes/move";
 pub const FOLDERS: &str = "/api/v1/folders";
@@ -82,6 +90,8 @@ pub const SHARE_ACCESS_PARAM: &str = "access";
 pub const SHARE_FOLDER_PARAM: &str = "folder_id";
 /// Where the web client opens a share link.
 pub const WEB_SHARE: &str = "/s";
+/// Where the web client shows the user's settings.
+pub const WEB_SETTINGS: &str = "/settings";
 /// Header of `PATCH /uploads/{id}` naming where the chunk starts, and of upload responses
 /// naming how many bytes the server has.
 pub const UPLOAD_OFFSET: &str = "Upload-Offset";
@@ -107,6 +117,31 @@ pub fn admin_user_password(id: crate::UserId) -> String {
 /// `PATCH` renames, `DELETE` removes one of the user's passkeys and security keys.
 pub fn me_webauthn_key(id: uuid::Uuid) -> String {
     format!("{ME_WEBAUTHN}/{id}")
+}
+
+/// `DELETE` removes one of the vault's unlockers.
+pub fn vault_unlocker(id: uuid::Uuid) -> String {
+    format!("{VAULT_UNLOCKERS}/{id}")
+}
+
+/// `DELETE` forgets the protection of a folder that is being protected or unprotected.
+pub fn protected_folder(id: NodeId) -> String {
+    format!("{PROTECTED}/{id}")
+}
+
+/// `POST` marks a folder whose content the client has encrypted as protected.
+pub fn protected_finish(id: NodeId) -> String {
+    format!("{PROTECTED}/{id}/finish")
+}
+
+/// `POST` starts replacing a protected folder's content with its decrypted form.
+pub fn protected_unprotect(id: NodeId) -> String {
+    format!("{PROTECTED}/{id}/unprotect")
+}
+
+/// `POST` stores a password folder's secret wrapped for a new password.
+pub fn protected_password(id: NodeId) -> String {
+    format!("{PROTECTED}/{id}/password")
 }
 
 pub fn admin_user_second_factors(id: crate::UserId) -> String {
@@ -237,6 +272,16 @@ pub fn file_content(id: NodeId) -> String {
     format!("{FILES}/{id}/content")
 }
 
+/// An id as it appears in web client URLs: 22-char base64url instead of hyphenated hex.
+pub fn short_id(id: NodeId) -> String {
+    URL_SAFE_NO_PAD.encode(id.0.as_bytes())
+}
+
+/// The web client page of a folder, or of Home for `None`.
+pub fn web_folder(id: Option<NodeId>) -> String {
+    id.map_or_else(|| "/".to_owned(), |id| format!("/folder/{}", short_id(id)))
+}
+
 #[cfg(test)]
 mod tests {
     use uuid::Uuid;
@@ -252,14 +297,4 @@ mod tests {
         );
         assert!(ancestors(id).ends_with("/ancestors"));
     }
-}
-
-/// An id as it appears in web client URLs: 22-char base64url instead of hyphenated hex.
-pub fn short_id(id: NodeId) -> String {
-    URL_SAFE_NO_PAD.encode(id.0.as_bytes())
-}
-
-/// The web client page of a folder, or of Home for `None`.
-pub fn web_folder(id: Option<NodeId>) -> String {
-    id.map_or_else(|| "/".to_owned(), |id| format!("/folder/{}", short_id(id)))
 }

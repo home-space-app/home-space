@@ -61,6 +61,9 @@ pub enum ProblemType {
     ReauthenticationRequired,
     /// The account signs in through single sign-on and has no password.
     NoPassword,
+    /// The account is linked to the identity provider, which signs it in and keeps its second
+    /// factors and passkeys, so it can't sign in or add them here.
+    ExternalAccount,
     /// The password was right, and the account also needs a second factor. With `two_step`
     /// the problem carries a `login_token` for `POST /auth/login/verify` and the `methods`.
     SecondFactorRequired,
@@ -78,6 +81,14 @@ pub enum ProblemType {
     WebAuthnUnavailable,
     /// The account has as many passkeys and security keys as it may.
     TooManyKeys,
+    /// The key is the last that unlocks the account's protected folders; removing it would
+    /// make them unreadable.
+    LastUnlocker,
+    /// The vault was rotated or created meanwhile; read it again and wrap with its key.
+    VaultChanged,
+    /// The item is a protected folder or inside one (or holds one), which this cannot be done
+    /// with.
+    Protected,
     /// A folder cannot be moved into itself or into one of its folders.
     MoveIntoItself,
     /// The item is a folder, and only a file can do this.
@@ -114,7 +125,7 @@ pub enum ProblemType {
 
 impl ProblemType {
     /// Every problem type, for documentation and tests.
-    pub const ALL: [Self; 47] = [
+    pub const ALL: [Self; 51] = [
         Self::BadRequest,
         Self::BodyInterrupted,
         Self::UnsupportedMediaType,
@@ -140,6 +151,7 @@ impl ProblemType {
         Self::WrongPassword,
         Self::ReauthenticationRequired,
         Self::NoPassword,
+        Self::ExternalAccount,
         Self::SecondFactorRequired,
         Self::InvalidCode,
         Self::TotpExists,
@@ -147,6 +159,9 @@ impl ProblemType {
         Self::WebAuthnFailed,
         Self::WebAuthnUnavailable,
         Self::TooManyKeys,
+        Self::LastUnlocker,
+        Self::VaultChanged,
+        Self::Protected,
         Self::MoveIntoItself,
         Self::NotAFile,
         Self::InvalidName,
@@ -293,6 +308,12 @@ impl ProblemType {
                 C::BadRequest,
                 "The account has no password",
             ),
+            Self::ExternalAccount => (
+                409,
+                "external-account",
+                C::Conflict,
+                "The account signs in through the identity provider",
+            ),
             Self::SecondFactorRequired => (
                 403,
                 "second-factor-required",
@@ -329,6 +350,24 @@ impl ProblemType {
                 "too-many-keys",
                 C::Conflict,
                 "The account has too many passkeys and security keys",
+            ),
+            Self::LastUnlocker => (
+                409,
+                "last-unlocker",
+                C::Conflict,
+                "This is the last key that unlocks the protected folders",
+            ),
+            Self::VaultChanged => (
+                409,
+                "vault-changed",
+                C::Conflict,
+                "The vault changed meanwhile",
+            ),
+            Self::Protected => (
+                409,
+                "protected",
+                C::Conflict,
+                "Not possible with a protected folder",
             ),
             Self::MoveIntoItself => (
                 422,

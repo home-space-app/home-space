@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.12.3"
+version = "0.15.2"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -19,6 +19,7 @@ search = { path = "crates/search" }
 shares = { path = "crates/shares" }
 api = { path = "crates/api" }
 protocol = { path = "../shared/protocol", features = ["server"] }
+zeroize = "1.9.1"
 
 aes-gcm = "0.11.1"
 anyhow = "1.0.104"

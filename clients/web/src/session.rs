@@ -67,12 +67,7 @@ fn device() -> Option<DeviceInfo> {
     let id = match saved {
         Some(id) => id,
         None => {
-            let id = web_sys::window()?
-                .crypto()
-                .ok()?
-                .random_uuid()
-                .parse::<Uuid>()
-                .ok()?;
+            let id = new_device_id()?;
             storage.set_item(DEVICE_ID_KEY, &id.to_string()).ok()?;
             id
         }
@@ -87,6 +82,20 @@ fn device() -> Option<DeviceInfo> {
         version: Some(crate::update::VERSION.to_owned()),
         requires: Vec::new(),
     })
+}
+
+/// A new random id for this browser. `crypto.randomUUID()` exists only in a secure context
+/// (HTTPS or localhost); elsewhere, such as a server reached over plain HTTP on the LAN, the id
+/// is a version 4 UUID made from `crypto.getRandomValues()`, which every context has.
+fn new_device_id() -> Option<Uuid> {
+    let window = web_sys::window()?;
+    let crypto = window.crypto().ok()?;
+    if window.is_secure_context() {
+        return crypto.random_uuid().parse().ok();
+    }
+    let mut bytes = [0u8; 16];
+    crypto.get_random_values_with_u8_array(&mut bytes).ok()?;
+    Some(uuid::Builder::from_random_bytes(bytes).into_uuid())
 }
 
 /// The id this browser has as a device, when it has one.
@@ -201,7 +210,7 @@ impl Auth {
             Err(failure) => return failure.message().map_or(Ok(false), Err),
         };
         let me = client()
-            .passkey_finish(challenge_id, &answer)
+            .passkey_finish(challenge_id, answer)
             .await
             .map_err(|err| err.to_string())?;
         self.user.set(Some(me));

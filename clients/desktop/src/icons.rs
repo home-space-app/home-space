@@ -91,8 +91,10 @@ pub enum Icon {
     Stop,
     /// Clears finished rows from a list.
     ClearAll,
-    /// A device only its owner can send to.
+    /// A device only its owner can send to; a locked protected folder.
     Lock,
+    /// An unlocked protected folder.
+    LockOpen,
     /// A device everyone can send to.
     Public,
     /// A device some users can send to.
@@ -102,6 +104,8 @@ pub enum Icon {
     SwapVert,
     /// Saves a transfer on the server.
     SaveToServer,
+    /// Uploads a folder with everything in it.
+    UploadFolder,
     /// Sends files to a device.
     Send,
     /// A user.
@@ -119,6 +123,8 @@ pub enum Icon {
     Event,
     ZoomIn,
     ZoomOut,
+    /// The settings page.
+    Settings,
 }
 
 /// How an icon is tinted.
@@ -192,11 +198,15 @@ impl Icon {
             Self::Stop => include_bytes!("../assets/icons/stop.svg"),
             Self::ClearAll => include_bytes!("../assets/icons/clear_all.svg"),
             Self::Lock => include_bytes!("../assets/icons/lock.svg"),
+            Self::LockOpen => include_bytes!("../assets/icons/lock_open.svg"),
             Self::Public => include_bytes!("../assets/icons/public.svg"),
             Self::Group => include_bytes!("../assets/icons/group.svg"),
             Self::PersonAdd => include_bytes!("../assets/icons/person_add.svg"),
+            Self::Settings => include_bytes!("../assets/icons/settings.svg"),
             Self::SwapVert => include_bytes!("../assets/icons/swap_vert.svg"),
-            Self::SaveToServer => include_bytes!("../assets/icons/drive_folder_upload.svg"),
+            Self::SaveToServer | Self::UploadFolder => {
+                include_bytes!("../assets/icons/drive_folder_upload.svg")
+            }
             Self::Send => include_bytes!("../assets/icons/send.svg"),
             Self::Person => include_bytes!("../assets/icons/person.svg"),
             Self::Add => include_bytes!("../assets/icons/add.svg"),

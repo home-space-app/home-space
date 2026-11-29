@@ -144,7 +144,7 @@ async fn session(
             () = &mut expiry => Step::Close(close_code::AGAIN, CREDENTIALS_EXPIRED),
             notice = ended.recv() => connection.on_session_notice(notice).await,
             _ = ping.tick() => connection.on_ping().await,
-            event = events.recv() => forward(event),
+            event = events.recv() => connection.forward(event).await,
             incoming = socket.recv() => connection.on_message(incoming).await,
         };
         match step {
@@ -163,19 +163,6 @@ async fn session(
         }
     }
     connection.went_offline().await;
-}
-
-/// One of the user's events as a message to the client; a client that fell behind is told to
-/// resync.
-fn forward(event: Result<Event, RecvError>) -> Step {
-    let event = match event {
-        Ok(event) => event,
-        Err(RecvError::Lagged(_)) => Event::Resync,
-        Err(RecvError::Closed) => return Step::Stop,
-    };
-    serde_json::to_string(&event)
-        .ok()
-        .map_or(Step::Wait, |text| Step::Send(Message::text(text)))
 }
 
 /// The socket's side of a session: whose it is, and the device it keeps online.
@@ -204,6 +191,19 @@ impl Connection {
             unregistered: None,
             heard: Instant::now(),
         }
+    }
+
+    /// One of the user's events as a message to the client; a client that fell behind is told
+    /// to resync.
+    async fn forward(&self, event: Result<Event, RecvError>) -> Step {
+        let event = match event {
+            Ok(event) => event,
+            Err(RecvError::Lagged(_)) => Event::Resync,
+            Err(RecvError::Closed) => return Step::Stop,
+        };
+        serde_json::to_string(&event)
+            .ok()
+            .map_or(Step::Wait, |text| Step::Send(Message::text(text)))
     }
 
     /// Someone's sessions ended: closes the socket if its own did.

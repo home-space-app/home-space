@@ -8,15 +8,15 @@ use iced::{
 };
 
 use client_core::{labels::HOME, listing::collapsed_crumbs, received::SHARED_WITH_ME};
-use protocol::Node;
+use protocol::{FolderLock, Node, NodeKind, ProtectionState};
 
 use super::{
-    Menu, Message, Page, State, anchor::Anchor, context_menu, context_menu::Placement, devices,
-    dialogs, grid, parts, search, send, share, shared, sidebar, sync_queue, syncing, toolbar,
-    toolbar::SyncChip, transfer_list, transfer_save, viewer,
+    Menu, Message, Page, State, anchor::Anchor, context_menu, context_menu::Placement, grid, parts,
+    search, shared, sidebar, sync_queue, syncing, toolbar, toolbar::SyncChip, viewer,
 };
 use crate::{
     icons::{ICON_SIZE, Icon, Tint},
+    protected::Protection,
     sync, theme,
 };
 
@@ -58,7 +58,11 @@ const TRASH: &str = "Recycle bin";
 const SYNC_QUEUE: &str = "Sync queue";
 const SYNC_SETTINGS: &str = "Sync settings";
 const DEVICES: &str = "Devices";
+const SETTINGS: &str = "Settings";
 const TRANSFERS: &str = "Transfers";
+const LOCKED_ICON: f32 = 48.0;
+const LOCKED_GAP: f32 = 12.0;
+const LOCKED_TEXT_WIDTH: f32 = 420.0;
 const CRUMB_SEPARATOR: &str = "›";
 const CRUMB_OVERFLOW: &str = "…";
 
@@ -115,28 +119,22 @@ impl State {
             layers.extend(self.menu_layers(menu, &selected));
         }
         if let Some(confirm) = &self.syncing.confirm {
-            layers.push(modal(
-                syncing::confirm(confirm, self.syncing.status()),
-                Message::Sync(syncing::Message::Confirm(false)),
-            ));
+            layers.push(modal(syncing::confirm(confirm, self.syncing.status())));
+        }
+        if let Some(leaving) = &self.syncing.leaving {
+            layers.push(modal(syncing::leave(leaving, self.syncing.status())));
         }
         if let Some(dialog) = &self.dialog {
-            layers.push(modal(
-                dialog.view().map(Message::Dialog),
-                Message::Dialog(dialogs::Message::Cancel),
-            ));
+            layers.push(modal(dialog.view().map(Message::Dialog)));
+        }
+        if let Some(dialog) = &self.protect {
+            layers.push(modal(dialog.view().map(Message::Protect)));
         }
         if let Some(send) = &self.send {
-            layers.push(modal(
-                send.view().map(Message::Send),
-                Message::Send(send::Message::Cancel),
-            ));
+            layers.push(modal(send.view().map(Message::Send)));
         }
         if let Some(share) = &self.share {
-            layers.push(modal(
-                share.view(&self.client).map(Message::Share),
-                Message::Share(share::Message::Cancel),
-            ));
+            layers.push(modal(share.view(&self.client).map(Message::Share)));
             if let Some(Menu::SharePeople(placement)) = self.menu {
                 layers.extend(menu_layers(share.picker().map(Message::Share), placement));
             }
@@ -144,44 +142,33 @@ impl State {
         match &self.page {
             Page::Devices(devices) => {
                 if let Some(dialog) = devices.dialog() {
-                    layers.push(modal(
-                        dialog.map(Message::Devices),
-                        Message::Devices(devices::Message::Cancel),
-                    ));
+                    layers.push(modal(dialog.map(Message::Devices)));
                 }
                 if let (Some(Menu::Users(placement)), Some(picker)) = (self.menu, devices.picker())
                 {
                     layers.extend(menu_layers(picker.map(Message::Devices), placement));
                 }
             }
+            Page::Settings(settings) => {
+                if let Some(dialog) = settings.dialog() {
+                    layers.push(modal(dialog.map(Message::Settings)));
+                }
+            }
             Page::Shared(shared) => {
                 if let Some(dialog) = shared.dialog() {
-                    layers.push(modal(
-                        dialog.map(Message::Shared),
-                        Message::Shared(shared::Message::SaveDialog(
-                            transfer_save::Message::Cancel,
-                        )),
-                    ));
+                    layers.push(modal(dialog.map(Message::Shared)));
                 }
             }
             Page::Transfers => {
                 if let Some(dialog) = self.transfer_list.dialog() {
-                    layers.push(modal(
-                        dialog.map(Message::Transfers),
-                        Message::Transfers(transfer_list::Message::SaveDialog(
-                            transfer_save::Message::Cancel,
-                        )),
-                    ));
+                    layers.push(modal(dialog.map(Message::Transfers)));
                 }
             }
             _ => {}
         }
         // Over every page: Open starts from the toast as well as from the list.
         if let Some(confirm) = self.transfer_list.link_dialog() {
-            layers.push(modal(
-                confirm.map(Message::Transfers),
-                Message::Transfers(transfer_list::Message::CancelOpen),
-            ));
+            layers.push(modal(confirm.map(Message::Transfers)));
         }
         stack(layers).into()
     }
@@ -265,9 +252,10 @@ impl State {
                 ),
                 Page::SyncSettings => (
                     SYNC_SETTINGS,
-                    syncing::settings_action(status),
+                    syncing::settings_action(status, self.syncing.is_paused()),
                     syncing::settings(
                         status,
+                        self.syncing.is_paused(),
                         self.syncing.notice.as_deref(),
                         self.content_width() < SETTINGS_STACK_BELOW,
                     ),
@@ -276,6 +264,11 @@ impl State {
                     DEVICES,
                     devices.action().map(Message::Devices),
                     devices.view().map(Message::Devices),
+                ),
+                Page::Settings(settings) => (
+                    SETTINGS,
+                    space().into(),
+                    settings.view(&self.me).map(Message::Settings),
                 ),
                 Page::Transfers => (
                     TRANSFERS,
@@ -294,7 +287,9 @@ impl State {
             top(self.breadcrumbs(), self.search_box()),
             toolbar::view(
                 selected,
-                !self.in_lost_and_found(),
+                !self.in_lost_and_found()
+                    && !self.folder.protection.is_locked()
+                    && !self.folder.protection.is_frozen(),
                 self.folder.id,
                 self.sync_chip(),
                 self.content_width(),
@@ -303,6 +298,12 @@ impl State {
         .spacing(SPACING);
         if let Some(error) = &self.folder.error {
             page = page.push(parts::alert_error(Icon::Error, error.as_str(), None));
+        }
+        page = page.push(self.conversion_banner());
+        if let Protection::Locked(folder) = &self.folder.protection {
+            return page
+                .push(parts::list_box(self.locked_placeholder(folder)))
+                .into();
         }
         let grid = responsive(move |size| {
             let columns = grid::Columns::fitting(size.width);
@@ -317,6 +318,7 @@ impl State {
                     self.folder.id,
                     &self.folder.selection,
                     self.syncing.status(),
+                    &self.protected,
                     columns,
                 ),
             ]
@@ -353,14 +355,20 @@ impl State {
                 context_menu::view(
                     selected,
                     self.me.lost_and_found_id,
-                    self.syncing.entries(selected),
+                    self.limits(selected),
+                    self.menu_opens(selected),
+                    self.menu_entries(selected),
                 ),
             ),
             Menu::Crumbs(placement) => (
                 placement,
                 context_menu::folders(self.folder.hidden_crumbs()),
             ),
-            Menu::Account(placement) => (placement, context_menu::account()),
+            Menu::Account(placement) => (
+                placement,
+                context_menu::account(&self.me, self.protected.any_unlocked()),
+            ),
+            Menu::Upload(placement) => (placement, context_menu::upload()),
             Menu::Device(id, placement) => {
                 let (can_sign_out, can_remove) = match &self.page {
                     Page::Devices(devices) => (devices.can_sign_out(id), devices.can_remove(id)),
@@ -375,6 +383,196 @@ impl State {
             Menu::Users(placement) | Menu::SharePeople(placement) => (placement, space().into()),
         };
         menu_layers(panel, placement)
+    }
+
+    /// The entries of the context menu right under Open: the local copy of a synced folder.
+    /// Nothing about a protected folder syncs.
+    pub(super) fn menu_opens(&self, selected: &[&Node]) -> Vec<context_menu::Entry> {
+        if self.limits(selected).protected {
+            return Vec::new();
+        }
+        self.syncing.open_entry(selected).into_iter().collect()
+    }
+
+    /// The entries of the context menu below the actions: about protection, then the sync's.
+    /// Nothing about a protected folder syncs.
+    pub(super) fn menu_entries(&self, selected: &[&Node]) -> Vec<context_menu::Entry> {
+        let mut entries = self.protect_entries(selected);
+        if !self.limits(selected).protected {
+            entries.extend(self.syncing.entries(selected));
+        }
+        entries
+    }
+
+    /// Protect, Unlock, Lock and the rest, for a single selected folder.
+    pub(super) fn protect_entries(&self, selected: &[&Node]) -> Vec<context_menu::Entry> {
+        let [node] = selected else {
+            return Vec::new();
+        };
+        if node.kind != NodeKind::Folder {
+            return Vec::new();
+        }
+        let entry = |icon, label, message| context_menu::Entry {
+            icon,
+            label,
+            message: Some(message),
+        };
+        let id = node.id;
+        let Some(folder) = self.protected.get(id) else {
+            let protectable = self.folder.protection.folder().is_none()
+                && id != self.me.lost_and_found_id
+                && !self.protected.is_or_holds(id)
+                && !self.syncs_on_its_own(id)
+                && self.client.supports(protocol::features::PROTECTED_FOLDERS);
+            if !protectable {
+                return Vec::new();
+            }
+            let with_key = crate::protected::security_key::SUPPORTED.then(|| {
+                entry(
+                    Icon::Key,
+                    "Protect with security key…",
+                    Message::ProtectWithKey((*node).clone()),
+                )
+            });
+            return with_key
+                .into_iter()
+                .chain([entry(
+                    Icon::Lock,
+                    "Protect with password…",
+                    Message::ProtectFolder((*node).clone()),
+                )])
+                .collect();
+        };
+        if !self.protected.is_unlocked(id) {
+            return vec![entry(Icon::LockOpen, "Unlock…", Message::UnlockFolder(id))];
+        }
+        let mut entries = vec![entry(Icon::Lock, "Lock", Message::LockFolder(id))];
+        match folder.state {
+            ProtectionState::Protected => {
+                if folder.lock == FolderLock::Password {
+                    entries.push(entry(
+                        Icon::Key,
+                        "Change password…",
+                        Message::ChangeFolderPassword(id),
+                    ));
+                }
+                entries.push(entry(
+                    Icon::LockOpen,
+                    "Unprotect…",
+                    Message::UnprotectFolder(id),
+                ));
+            }
+            ProtectionState::Protecting => entries.push(entry(
+                Icon::Lock,
+                "Finish protecting",
+                Message::FinishConversion(id),
+            )),
+            ProtectionState::Unprotecting => entries.push(entry(
+                Icon::LockOpen,
+                "Finish unprotecting",
+                Message::FinishConversion(id),
+            )),
+        }
+        entries
+    }
+
+    /// What is going on with the protection of the folder shown: a conversion running or
+    /// stopped, or that it is unlocked, with Lock.
+    fn conversion_banner(&self) -> Option<Element<'_, Message>> {
+        if let Some(conversion) = &self.converting {
+            return Some(conversion.view());
+        }
+        let Protection::Unlocked(folder) = &self.folder.protection else {
+            return None;
+        };
+        let id = folder.node_id;
+        let name = self
+            .folder
+            .listing
+            .name_of(id)
+            .unwrap_or_else(|| HOME.to_owned());
+        let (text_line, finish) = match folder.state {
+            ProtectionState::Protected => (
+                format!("“{name}” is unlocked. It locks after 15 minutes without activity."),
+                None,
+            ),
+            ProtectionState::Protecting => (
+                format!("“{name}” is not fully encrypted yet."),
+                Some(parts::small_outlined(
+                    "Finish protecting",
+                    Some(Message::FinishConversion(id)),
+                )),
+            ),
+            ProtectionState::Unprotecting => (
+                format!(
+                    "“{name}” is being unprotected; nothing can change in it until that is done."
+                ),
+                Some(parts::small_outlined(
+                    "Finish unprotecting",
+                    Some(Message::FinishConversion(id)),
+                )),
+            ),
+        };
+        let lock_all = (self.protected.unlocked_count() > 1)
+            .then(|| parts::small_outlined("Lock all", Some(Message::LockAll)));
+        let actions = row![]
+            .push(finish)
+            .push(lock_all)
+            .push(parts::small_outlined_icon(
+                Icon::Lock,
+                "Lock",
+                Some(Message::LockFolder(id)),
+            ))
+            .spacing(GRID_SPACING * 2.0);
+        Some(parts::alert_info(
+            Icon::LockOpen,
+            text_line,
+            Some(actions.into()),
+        ))
+    }
+
+    /// What a locked protected folder shows instead of its listing.
+    fn locked_placeholder(&self, folder: &protocol::ProtectedFolder) -> Element<'_, Message> {
+        let name = self
+            .folder
+            .listing
+            .name_of(folder.node_id)
+            .unwrap_or_else(|| HOME.to_owned());
+        let (explain, unlock) = match folder.lock {
+            FolderLock::Password => (
+                "Its files and names are encrypted. Unlock it with its password to see them."
+                    .to_owned(),
+                Some(parts::primary(
+                    Some(Icon::LockOpen),
+                    "Unlock…",
+                    Some(Message::UnlockFolder(folder.node_id)),
+                )),
+            ),
+            FolderLock::SecurityKey => (
+                "Its files and names are encrypted. Unlock it with one of your encryption keys \
+                 and its PIN to see them."
+                    .to_owned(),
+                Some(parts::primary(
+                    Some(Icon::LockOpen),
+                    "Unlock…",
+                    Some(Message::UnlockFolder(folder.node_id)),
+                )),
+            ),
+        };
+        center(
+            column![
+                Icon::Lock.view(LOCKED_ICON, Tint::Muted),
+                heading(format!("“{name}” is locked")),
+                text(explain)
+                    .style(theme::muted_text)
+                    .width(LOCKED_TEXT_WIDTH)
+                    .align_x(Horizontal::Center),
+            ]
+            .push(unlock)
+            .spacing(LOCKED_GAP)
+            .align_x(Horizontal::Center),
+        )
+        .into()
     }
 
     /// What the chip above the listing says about the folder shown, if it takes part in the sync.
@@ -400,9 +598,12 @@ impl State {
         let label = container(
             row![
                 Icon::Upload.view(ICON_SIZE, Tint::Accent),
-                text(format!("Drop files to upload to {}", self.folder_name()))
-                    .size(DROP_LABEL_SIZE)
-                    .font(theme::SEMIBOLD),
+                text(format!(
+                    "Drop files or folders to upload to {}",
+                    self.folder_name()
+                ))
+                .size(DROP_LABEL_SIZE)
+                .font(theme::SEMIBOLD),
             ]
             .spacing(SPACING)
             .align_y(Alignment::Center),
@@ -515,8 +716,10 @@ fn menu_layers(panel: Element<'_, Message>, placement: Placement) -> [Element<'_
     ]
 }
 
-fn modal(content: Element<'_, Message>, on_dismiss: Message) -> Element<'_, Message> {
-    opaque(mouse_area(center(opaque(content)).style(theme::backdrop)).on_press(on_dismiss))
+/// A dialog over the page. Clicking beside it does nothing: it closes only by its own buttons
+/// or Escape, so a stray click cannot lose what was typed in it.
+fn modal(content: Element<'_, Message>) -> Element<'_, Message> {
+    opaque(center(opaque(content)).style(theme::backdrop))
 }
 
 /// `title` on the left, what the page offers on the right.

@@ -3,7 +3,6 @@ package app.homespace.android
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
@@ -21,13 +20,14 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import uniffi.homespace_core.TransferLink
+import androidx.core.net.toUri
 
 /** A link of a received transfer, waiting for the user to say it may open. */
 data class PendingLink(val transferId: String, val link: TransferLink)
 
 /** Hands a link to whichever app handles it: a browser for a web page. False when none does. */
 fun openLink(context: Context, uri: String): Boolean {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri))
+    val intent = Intent(Intent.ACTION_VIEW, uri.toUri())
         .addCategory(Intent.CATEGORY_BROWSABLE)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     return try {

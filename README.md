@@ -161,14 +161,14 @@ one.
 | POST | `/auth/device-sessions` | `{label}` (`files` or `share`): the app's own session on a named device starts a second session there for one of its extensions (a File Provider, a share extension), which keeps its own refresh token; returns a `TokenPair` (never a cookie). An app session has one session per label, so a new one ends the earlier one it started; signing the app out, or the device, ends them; 400 for an unknown label, a session without a device, or an extension's own session |
 | GET | `/auth/providers` | how users can sign in: `{password, oidc: {name}?}` |
 | GET / GET / POST | `/auth/oidc/start`, `/auth/oidc/callback`, `/auth/oidc/exchange` | single sign-on, see [Single sign-on](#single-sign-on) |
-| GET | `/me` | current user: `{id, username, lost_and_found_id, is_admin, external}` (`external`: signs in only through the identity provider) |
-| POST | `/me/password` | `{current_password, new_password}` → 204; ends the user's other sessions, this one stays signed in. A wrong current password is 400 and counts towards the sign-in throttle (429). Not for single sign-on accounts (400) |
+| GET | `/me` | current user: `{id, username, lost_and_found_id, is_admin, external}` (`external`: linked to the identity provider, which signs it in and keeps its second factors and passkeys) |
+| POST | `/me/password` | `{current_password, new_password}` → 204; ends the user's other sessions, this one stays signed in. A wrong current password is 400 and counts towards the sign-in throttle (429). Not for single sign-on accounts (409 `external-account`) |
 | GET | `/storage` | the user's bytes `{usage: {files, versions, trash}, disk: {total, available}?}`; versions count binned files too |
 | GET | `/admin/status` | administrators only (403 `forbidden` otherwise): version, start time, the storage root's disk, every user's `usage`, the read-only configuration and the database version |
 | GET | `/admin/users` | administrators only: every account with its role, sign-in method, `disabled`, `quota_bytes`, `delete_at`, `usage`, device count and `last_seen_at` |
 | POST | `/admin/users` | `{username, password, is_admin?, quota_bytes?}`: creates a password account (201; 409 `conflict` if the name is taken) |
 | PATCH | `/admin/users/{id}` | `{is_admin?, disabled?, quota_bytes?}` (`null` removes the quota; see [Uploads](#uploads) for how it is enforced). Disabling signs the user out and refuses sign-in (403 `forbidden`). Administrators cannot demote or disable themselves |
-| PUT | `/admin/users/{id}/password` | `{password}`: a new password for an account that has one (400 for single sign-on accounts); signs the user out everywhere |
+| PUT | `/admin/users/{id}/password` | `{password}`: a new password; signs the user out everywhere. A single sign-on account becomes a local one (see [Single sign-on](#single-sign-on)). Needs the administrator's recent sign-in (403 `reauthentication-required`) |
 | GET | `/admin/users/{id}/devices` | the account's devices, most recently seen first |
 | DELETE | `/admin/users/{id}` | marks the account for deletion `HOMESPACE_USER_DELETION_DELAY_MINUTES` from now and signs it out; a background job then deletes it with all its files |
 | DELETE | `/admin/users/{id}/deletion` | cancels a pending deletion |
@@ -261,9 +261,29 @@ cd ../../server && HOMESPACE_WEB_ROOT=../clients/web/dist cargo run -p app
 ```
 
 The desktop client (`clients/desktop`, iced) runs with `cargo run -p desktop`. It keeps the
-session in `~/.local/share/home-space/session.json`, so rebuilt dev binaries sign in again without
+session in `~/.local/share/home-space/session.json` (`%LOCALAPPDATA%\HomeSpace` on Windows), so rebuilt dev binaries sign in again without
 a keychain prompt; build with `--features keyring` to keep it in the system keyring instead
 (macOS Keychain, Secret Service).
+
+On Linux the desktop client keeps running in the system tray once its window is closed, so the
+sync goes on in the background. The tray icon (a StatusNotifierItem: KDE, or GNOME with the
+AppIndicator extension) opens the window again, tells how the sync is doing, pauses it and quits
+the app. While the window is closed, notifications tell about files sent to the computer and sync
+problems. Settings → This computer turns the tray and the notifications off and starts the app at
+login (`HomeSpace --background`, in the tray), through an XDG autostart entry or, in the Flatpak,
+the Background portal. Without a tray, closing the window quits the app, as on Windows.
+The icon is the app's coloured one, or a monochrome house like most tray icons, the default on KDE
+and GNOME: Settings → This computer switches it. The house is light or dark for the panel: light
+on GNOME's top bar, and on KDE as the Plasma style or the colour scheme is.
+A second start brings the running app's window back instead of starting another one.
+
+On macOS a monochrome house sits in the menu bar, or the app's coloured icon if Settings → This
+computer turns the monochrome icon off. Its menu starts with the sync status, and a
+click there opens the window. While the window is closed the app leaves the Dock and the app
+switcher, and opening Home Space again (Finder, Spotlight) brings the window back. Starting at login writes a launch agent,
+`~/Library/LaunchAgents/io.github.indomitable.home-space.plist`, which System Settings lists under
+Login Items. Notifications go through the notification centre, which asks once and only knows the
+bundled `Home Space.app`; a `cargo run` build drops them.
 
 Release builds come from `clients/desktop/scripts/build-release.sh <macos|linux|windows>`, which
 builds with `--features keyring` for the current CPU and writes to `clients/target/dist/<os>/`:
@@ -327,8 +347,15 @@ The issuer and public URL must use https (plain http is accepted for `localhost`
 
 A user is created on first sign-in, named after `preferred_username`, then the e-mail's local
 part, then the subject (a number is added if the name is taken). Accounts are matched on the
-provider's stable subject id, never on e-mail. They have no password, so they cannot use password
-login, and the CLI can still give them one (`user passwd`).
+provider's stable subject id, never on e-mail. The provider signs them in and keeps their
+two-factor sign-in and passkeys, so they get no password, authenticator app, recovery codes or
+passkeys here (409 `external-account`); folder keys for protected folders they do get. To confirm
+a sensitive change they sign in at the provider again.
+
+An administrator who sets a password for such a user, in the user's panel or with
+`homespace-ctl user passwd`, turns them into a local account: the link to the provider is removed
+and they are signed out everywhere. Their next sign-in through the provider then creates a new,
+empty user (with a number added to the name), so tell them to sign in with the password instead.
 
 Desktop clients open the system browser and receive the result on a loopback port; the web client
 is redirected to `/login/callback`. In both, the server hands back a 60 second, single-use code
@@ -371,21 +398,39 @@ the current directory; `--env-file <path>` names one to read. The server image a
 The server does not start with a signing secret that is shorter than 32 characters, still a
 placeholder (`change-me...`) or made of only a few different characters.
 The signing secret can also come from a file (`HOMESPACE_JWT_SECRET_FILE`, e.g. a Docker/Podman
-secret). To rotate it, set the new value and move the old one to `HOMESPACE_JWT_SECRET_PREVIOUS`;
-sessions keep working, and the old value can be removed once access tokens (15 minutes by default)
-signed with it have expired.
+secret).
 
 Two-factor sign-in with an authenticator app needs `HOMESPACE_SECRETS_KEY` (or `_FILE`): it seals
 the apps' secrets in the database, so a backup does not hand them out. Generate it like the
-signing secret and keep it apart from it; it is rotated the same way with
-`HOMESPACE_SECRETS_KEY_PREVIOUS`. Without it nobody can add an app, and everything else works.
-`homespace-ctl install` generates one. A user who lost their app and recovery codes is reset by an
+signing secret and keep it apart from it. Without it nobody can add an app, and everything else
+works. `homespace-ctl install`
+generates one.
+
+**Rotate the secrets only with `homespace-ctl secrets rotate`.** It replaces the signing secret
+and the secrets key together (after a breach nobody can tell which one leaked), seals everything
+again with the new key in one transaction, and signs every user out on every device. The old
+values open nothing afterwards; there is no "previous" secret that keeps working, and the server
+refuses to start while `HOMESPACE_JWT_SECRET_PREVIOUS` or `HOMESPACE_SECRETS_KEY_PREVIOUS` of
+earlier versions is set. On a server from `homespace-ctl install` it does everything: stops the
+app, seals again, writes the new values where the old ones were and starts the app. Anywhere else
+(`--database-url` or `--env-file`) it guides you: stop the server, store the new values it shows
+wherever the server reads its secrets (a secret manager, say), and start the server when it is
+done. A run that was cut short is finished by running it again.
+
+**Changing `HOMESPACE_SECRETS_KEY` by hand loses data**: authenticator apps sealed with the old
+key open with no other. The database records which key they are sealed with,
+and the server refuses to start with any other key; put the old one back, then rotate. A user who lost their app and recovery codes is reset by an
 administrator in the user's panel, or with `homespace-ctl user reset-2fa <username>`.
 
 Passkeys and security keys need no setting, but they need the web client on the server's https
 address, or on `localhost` for development: browsers allow them nowhere else, and never on an IP
-address. A passkey belongs to the host name it was made on, so one made on
-`files.example.com` does not work when the server is reached as `cloud.example.com`.
+address. A site with names of its own, the host of `HOMESPACE_PUBLIC_URL` or its domains in host
+mode, takes them only on pages of those names, whatever `Host` a proxy passes on (http only for a
+`localhost` name); the address a request was sent to counts only on a server with neither, for
+development or on a bare LAN. A passkey belongs to the host name it was made on, so one made on
+`files.example.com` does not work when the server is reached as `cloud.example.com`, even when
+both are names of the site. (One RP id per site, the host of its public URL, with its other names
+allowed through WebAuthn related origins, `/.well-known/webauthn`, may come later.)
 
 Access tokens and tickets are signed with the same secret and each names its kind in a `typ`
 claim, so neither is accepted in place of the other.

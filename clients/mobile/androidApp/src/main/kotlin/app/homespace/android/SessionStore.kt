@@ -12,6 +12,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import androidx.core.content.edit
 
 private const val TAG = "SessionStore"
 private const val KEYSTORE = "AndroidKeyStore"
@@ -56,25 +57,25 @@ class SessionStore(context: Context) {
     /** Identifies this install to the server; survives signing out. */
     val deviceId: String
         get() = prefs.getString(DEVICE_ID, null) ?: UUID.randomUUID().toString().also {
-            prefs.edit().putString(DEVICE_ID, it).commit()
+            prefs.edit(commit = true) { putString(DEVICE_ID, it) }
         }
 
     var themeMode: ThemeMode
         get() = ThemeMode.entries.find { it.name == prefs.getString(THEME_MODE, null) } ?: ThemeMode.SYSTEM
         set(value) {
-            prefs.edit().putString(THEME_MODE, value.name).commit()
+            prefs.edit(commit = true) { putString(THEME_MODE, value.name) }
         }
 
     var useSystemColours: Boolean
         get() = prefs.getBoolean(USE_SYSTEM_COLOURS, false)
         set(value) {
-            prefs.edit().putBoolean(USE_SYSTEM_COLOURS, value).commit()
+            prefs.edit(commit = true) { putBoolean(USE_SYSTEM_COLOURS, value) }
         }
 
     var lastServer: String?
         get() = prefs.getString(LAST_SERVER, null)
         set(value) {
-            prefs.edit().putString(LAST_SERVER, value).commit()
+            prefs.edit(commit = true) { putString(LAST_SERVER, value) }
         }
 
     fun loadSession(): SavedSession? {
@@ -90,18 +91,18 @@ class SessionStore(context: Context) {
     fun saveSession(server: String, refreshToken: String) {
         val token = encrypt(refreshToken) ?: return
         val signingIn = !prefs.contains(SESSION_SERVER)
-        prefs.edit()
-            .putString(SESSION_SERVER, server)
-            .putString(SESSION_TOKEN, token)
-            .putString(LAST_SERVER, server)
-            .commit()
+        prefs.edit(commit = true) {
+            putString(SESSION_SERVER, server)
+                .putString(SESSION_TOKEN, token)
+                .putString(LAST_SERVER, server)
+        }
         if (signingIn) HomeSpaceDocuments.sessionChanged(appContext, signedIn = true)
     }
 
     /** Also takes Home Space out of the system file picker. */
     fun forgetSession() {
         val signingOut = prefs.contains(SESSION_SERVER)
-        prefs.edit().remove(SESSION_SERVER).remove(SESSION_TOKEN).commit()
+        prefs.edit(commit = true) { remove(SESSION_SERVER).remove(SESSION_TOKEN) }
         if (signingOut) HomeSpaceDocuments.sessionChanged(appContext, signedIn = false)
     }
 
@@ -131,13 +132,13 @@ class SessionStore(context: Context) {
     }
 
     fun forgetPendingSso() {
-        prefs.edit()
-            .remove(SSO_SERVER)
-            .remove(SSO_VERIFIER)
-            .remove(SSO_NAME)
-            .remove(SSO_BROWSER)
-            .remove(SSO_STARTED_AT)
-            .commit()
+        prefs.edit(commit = true) {
+            remove(SSO_SERVER)
+                .remove(SSO_VERIFIER)
+                .remove(SSO_NAME)
+                .remove(SSO_BROWSER)
+                .remove(SSO_STARTED_AT)
+        }
     }
 
     private fun encrypt(plain: String): String? = try {

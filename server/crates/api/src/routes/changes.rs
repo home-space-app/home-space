@@ -12,6 +12,7 @@ pub fn routes() -> Router<AppState> {
     Router::new().route("/changes", get(changes))
 }
 
+/// The journal of changes after `since`.
 async fn changes(
     State(state): State<AppState>,
     user: AuthUser,

@@ -2,7 +2,12 @@
 
 > **Status (2026-11-29):** plan only. It replaces the earlier client-side "desktop backup" plan.
 > The per-folder sync direction (the desktop's answer to mobile auto-upload) that came out of
-> the same discussion is in [sync-modes.md](sync-modes.md). The open questions at the end need answers before phase 1.
+> the same discussion is in [sync-modes.md](sync-modes.md). The open questions at the end need
+> answers before phase 1.
+>
+> **Decided (2026-11-29):** the bucket is **append-only**: a run only adds new or changed content
+> and never deletes anything. Small files are **packed** into large objects; big files get their
+> own object.
 
 ## Problem
 
@@ -24,6 +29,7 @@ and be able to rebuild from that bucket alone after the server is gone.
 - On each scheduled run the server **pulls the index**, compares it with the current files, and
   uploads **only new or changed files** as new objects.
 - **Only the current snapshot** is backed up, no file versions.
+- **Append only**: a backup never deletes from the bucket. It only adds what is new or updated.
 - Backup state may also live in the database, but the **index in the bucket stays the source of
   truth**, because restore needs it.
 - A **backup log** in the database, shown in the web client.
@@ -36,11 +42,12 @@ and be able to rebuild from that bucket alone after the server is gone.
 |---|---|
 | Target | One S3 (or S3-compatible) bucket per server, set by the operator in the configuration, with an optional key prefix. Credentials in env vars like the object storage plan, never in the database |
 | Schedule | In the database, edited in the web admin panel: off, daily at a time, or every N hours. "Back up now" button |
-| Content objects | Keyed by **content hash**: `data/<sha256>`. A file renamed, moved or copied between users is not uploaded again, and identical files are stored once |
+| Content objects | Files of 16 MiB or more get their own object, `data/<sha256>.age`. Smaller files are **packed** into objects of about 64 MiB, `packs/<pack-id>.age`; the index says which pack, offset and length hold each file (see [Packing](#packing-small-files)) |
+| Deduplication | By content hash. A file renamed, moved or copied between users is not uploaded again, and identical files are stored once |
 | Content tier | Configurable storage class, default `GLACIER_IR` (see [Glacier classes](#which-cold-tier)) |
-| Index | One object per run, `index/<run-id>.jsonl.zst`, plus `index/latest` pointing at it, both in `STANDARD`. Lists every user, folder and file with path, size, sha256, mtime and object key |
-| Comparison | Pull `index/latest`, diff with the current `nodes` by path and hash, upload missing hashes only |
-| Deleted files | Leave the next index at once. Their objects are kept until no index younger than the **keep period** (default 90 days) still uses them, then deleted |
+| Index | In `STANDARD`. Each run adds a small **delta** (what changed), and every 30th run a **full** index. `index/latest` names the newest full index and the deltas after it. Lists every user, folder and file with path, size, sha256, mtime and where its content is |
+| Comparison | Pull `index/latest` and its index files, diff with the current `nodes` by path and hash, upload content whose hash the bucket does not have yet. No `LIST` or `HEAD` calls |
+| Append only | Nothing is ever deleted from the bucket. A deleted file only leaves the snapshot; its content stays, so any earlier run can still be restored. The backup credentials need no delete permission |
 | Encryption | Content and index are encrypted on the server before upload (age, with a key the operator keeps), so the bucket provider sees neither names nor data |
 | Log | `backup_runs` table: start, end, state, counts, bytes, error. Admin page in the web client |
 | Restore | `homespace-ctl backup restore` on a fresh install: read the index, request Glacier retrieval if needed, download and verify every file, rebuild users and the tree |
@@ -50,24 +57,67 @@ and be able to rebuild from that bucket alone after the server is gone.
 
 ```
 <prefix>/
-  index/latest                     # tiny, STANDARD: {"run": "<id>", "key": "index/<id>.jsonl.zst.age"}
-  index/<run-id>.jsonl.zst.age     # STANDARD, one per run, kept for the keep period
-  data/<sha256>.age                # GLACIER_IR (configurable), one per distinct content
-  meta/format                      # {"format": 1, "server": "0.16.0", "recipient": "age1…"}
+  meta/format                         # {"format": 1, "server": "0.16.0", "recipient": "age1…"}
+  index/latest                        # tiny: {"full": "<run>", "deltas": ["<run>", …]}
+  index/<run-id>.full.jsonl.zst.age   # STANDARD, every 30th run (and the first)
+  index/<run-id>.delta.jsonl.zst.age  # STANDARD, every other run
+  data/<sha256>.age                   # GLACIER_IR (configurable), one file of 16 MiB or more
+  packs/<pack-id>.age                 # GLACIER_IR (configurable), many small files, about 64 MiB
 ```
 
-### Why content-addressed keys
+Every object is written once and never changed or deleted, except `index/latest`, a pointer of a
+few hundred bytes in `STANDARD` that each run overwrites (`STANDARD` has no minimum storage time).
+With bucket versioning on, even its old values stay. Because nothing is deleted, the operator can
+give the backup key `s3:PutObject` and `s3:GetObject` only, or turn on S3 Object Lock: a stolen
+server, or ransomware on it, can add to the backup but not destroy it.
 
-The user's idea was "path to object id". Keying objects by the file's SHA-256 (which the server
-already stores on every node) keeps that mapping in the index, but:
+### Content-addressed
 
-- a rename or move only changes the index, no upload and no Glacier early-deletion fee;
+The user's idea was "path to object id". The index keeps that mapping, but content is found by its
+SHA-256 (which the server already stores on every node):
+
+- a rename or move only changes the index, nothing is uploaded;
 - the same photo uploaded by two users, or duplicated in one tree, is stored once;
-- the uploader can check that an object exists with a `HEAD` instead of remembering ids;
-- restore can verify every file against its key.
+- restore verifies every file against its hash.
 
-The only cost is that an object can be shared by several index entries, so deleting it has to
-wait until no kept index uses it (see [Deleted files](#deleted-files-and-the-keep-period)).
+### Packing small files
+
+Cold classes are priced for few large objects:
+
+- a `PUT` to a Glacier class costs several times a `PUT` to `STANDARD` (roughly 6 to 10 times);
+- Glacier classes bill about 40 KB of metadata per object, and Instant Retrieval bills every
+  object as at least 128 KB;
+- Flexible Retrieval and Deep Archive need one restore request per object.
+
+A home server is mostly small files (documents, photos, thumbnails of notes), so one object per
+file would make requests and per-object minimums the main cost. So:
+
+- **Files of 16 MiB or more** (configurable) get their own object, `data/<sha256>.age`, uploaded
+  as a multipart upload.
+- **Smaller files** are written one after another into a pack, `packs/<pack-id>.age`, until it
+  reaches about 64 MiB (configurable, 32 to 256), then the pack is closed and a new one begins. A
+  pack is streamed as a multipart upload, so it needs no local temporary file.
+- Each file inside a pack is **encrypted on its own** (its own age stream), and the index records
+  `pack`, `offset` and `length` for it. Restoring one file from an Instant Retrieval pack is a
+  single ranged `GET`; nothing has to be unpacked.
+- A file is packed once. A later run that finds the same hash points at the same pack entry.
+
+### The index
+
+One line per entry, zstd-compressed and then encrypted. A full index of a server with a million
+files is a few tens of MB; a delta is usually a few KB.
+
+```jsonl
+{"t":"run","id":"…","kind":"full","started":"2026-11-29T02:00:00Z","server":"0.16.0","tenant":1}
+{"t":"user","id":"…","username":"ana","display_name":"Ana","quota_bytes":null}
+{"t":"folder","owner":"…","path":"/Photos/2026"}
+{"t":"file","owner":"…","path":"/Photos/2026/IMG_0001.jpg","size":4182231,"sha256":"…","mime":"image/jpeg","modified_at":"…","backed_up_at":"…","pack":"…","offset":1048576,"length":4182455}
+{"t":"file","owner":"…","path":"/Videos/trip.mp4","size":912337122,"sha256":"…","mime":"video/mp4","modified_at":"…","backed_up_at":"…","object":"data/<sha256>.age"}
+```
+
+A delta has the same lines plus `{"t":"removed","owner":"…","path":"…"}` (and the same for users
+and folders). The snapshot of a run is its full index with every delta up to that run applied in
+order.
 
 ### The index
 
@@ -89,26 +139,36 @@ gives an index of a few tens of MB:
   second factors and passkeys are not (see open question 3).
 - The recycle bin, Lost & Found and the hidden system folders: Lost & Found yes, the bin no
   (open question 4). Versions no, as asked.
-- A new index per run, rather than rewriting one object, means a run that dies halfway never
-  damages the last good index: `index/latest` moves only after the new index is complete.
+- A new index file per run, rather than rewriting one object, means a run that dies halfway never
+  damages the last good index: `index/latest` moves only after the new index file is complete.
+- Why deltas: with a full index every run and nothing ever deleted, a daily backup of a 30 MB
+  index would add 11 GB a year of `STANDARD` storage. Deltas keep that small, and a full index
+  every 30 runs (or once the deltas add up to a quarter of the full one) keeps a run's pull and a
+  restore to one full file and at most 29 small ones.
+- Every run stays restorable forever, as the user's "always appending" implies.
 
 ## A backup run
 
 1. Take the run lock (`pg_try_advisory_lock`), so two runs (a schedule and "Back up now", or two
    server replicas) never overlap. Insert a `backup_runs` row, `state = 'running'`.
-2. Read `index/latest` and the index it names. On the first run there is none: everything is new.
-   If the bucket's `meta/format` names another encryption recipient, stop with an error rather
-   than mix keys.
-3. Stream the current files from the database, ordered by owner and path, and build the new
-   index entries.
-4. For each file whose hash is not in the previous index, check `HEAD data/<sha256>.age` (it may
-   be there from another path or a run that died) and upload it if missing: read the blob,
-   encrypt, multipart upload with the configured storage class. Several uploads in parallel
-   (default 4), throttled by an optional bandwidth limit.
-5. Upload the new index, then overwrite `index/latest`.
-6. Delete objects whose keep period has passed (next section).
-7. Finish the `backup_runs` row with counts (new, changed, unchanged, removed files; bytes
-   uploaded; objects deleted) and `state = 'succeeded'`, or `'failed'` with the error.
+2. Read `index/latest`, its full index and deltas, and build the last snapshot plus the set of
+   hashes the bucket already holds (with where). Add the packs and objects that earlier failed
+   runs finished but never got into an index (`backup_content` in the database, see below). On the
+   first run there is nothing: everything is new. If `meta/format` names another encryption
+   recipient, stop with an error rather than mix keys.
+3. Stream the current files from the database, ordered by owner and path, and compare them with
+   the snapshot by path and hash: new, changed, unchanged, removed.
+4. For each new or changed file whose hash the bucket does not have: read the blob, encrypt it,
+   and either upload it as its own object (16 MiB or more) or append it to the open pack. Several
+   uploads in parallel (default 4, one open pack per worker), throttled by an optional bandwidth
+   limit. When a pack or object completes, its entries go into `backup_content`, so a run that
+   dies later does not upload them again.
+5. Close the open packs, upload the delta (or a full index every 30th run), then overwrite
+   `index/latest`.
+6. Finish the `backup_runs` row with counts (new, changed, unchanged, removed files; bytes
+   uploaded; packs and objects written) and `state = 'succeeded'`, or `'failed'` with the error.
+
+Nothing is ever deleted, so there is no clean-up step.
 
 Files change while a run reads them. Each blob is read once; if a user replaces the file
 meanwhile, the run still has the old content open and backs that up, which is a consistent
@@ -117,8 +177,11 @@ left out of the index for this run (the previous entry is carried over, so it is
 deleted), and the run ends as `'partial'`.
 
 A failed upload is retried a few times with backoff. A run that fails leaves `index/latest` on the
-last good run, so nothing already backed up is lost; the next run continues, and the `HEAD` check
-skips what got uploaded.
+last good run, so nothing already backed up is lost. The next run continues, and
+`backup_content` tells it which content is already in the bucket. A multipart upload that a crash
+left unfinished holds no finished object; the operator should add the S3 lifecycle rule "abort
+incomplete multipart uploads after 7 days" (`backup init` prints it), which removes only those
+unfinished parts.
 
 ### Comparing with the index, not only the database
 
@@ -128,22 +191,12 @@ The database also keeps `backup_runs.index_key` and `index_etag`: when the pulle
 does not match the last run the server wrote, the run logs a warning ("the bucket changed since
 the last backup") and goes on from what the bucket says.
 
-### Deleted files and the keep period
+### Deleted files
 
-"Only the current snapshot" means a deleted file leaves the next index. Deleting its object at
-once has two problems: Glacier classes charge for a minimum storage time (90 days for
-`GLACIER_IR` and `GLACIER`, 180 for `DEEP_ARCHIVE`), so an early delete costs the same as keeping
-it; and a mistake (a user empties a folder, the next run backs up the empty folder) would then be
-unrecoverable from the bucket.
-
-So the server keeps the index of every run younger than the **keep period** (default 90 days,
-the Glacier minimum) and deletes an object only when no kept index uses its hash. That gives
-"restore the server as it was at run X" for free for any run in the keep period, without backing
-up versions. Restore always offers the latest run first.
-
-The database keeps a `backup_objects` table (`sha256`, `size`, `first_run`, `last_run`) so that
-step 6 needs no bucket listing. A weekly run (or `homespace-ctl backup verify`) lists the bucket
-and fixes the table when the two disagree.
+A file deleted on the server leaves the snapshot in the next run's delta (`removed`), and that is
+all: its content stays in the bucket, and a restore of an earlier run brings it back. The bucket
+only grows. The admin page shows its total size, and how much of it is content no longer in the
+latest snapshot, so the operator can see what keeping everything costs.
 
 ### Which cold tier
 
@@ -154,10 +207,9 @@ and fixes the table when the two disagree.
 | `GLACIER` (Flexible Retrieval) | Minutes to 12 hours, needs a restore request | 90 | Cheaper, slower restore |
 | `DEEP_ARCHIVE` | 12 to 48 hours, needs a restore request | 180 | Cheapest, for "disaster only" |
 
-Glacier classes also add per-object overhead (about 40 KB billed per object), so very small files
-cost more than their size. The plan does not pack small files into bundles in phase 1 (open
-question 6). S3-compatible providers (Backblaze B2, Hetzner, Wasabi, MinIO) mostly have one
-class; the setting is then ignored with a warning in the log.
+As nothing is deleted, the minimum storage times never cost extra. Packing keeps the per-object
+overhead and request costs low in every class. S3-compatible providers (Backblaze B2, Hetzner,
+Wasabi, MinIO) mostly have one class; the setting is then ignored with a warning in the log.
 
 ## Configuration
 
@@ -180,7 +232,7 @@ key is needed only for restore and is printed once by `homespace-ctl backup init
 creates `meta/format`. The operator must store it somewhere else; the admin page says so in red
 until they tick "I have saved the restore key".
 
-The schedule, keep period, parallelism and bandwidth limit live in the database
+The schedule, parallelism, pack size and bandwidth limit live in the database
 (`backup_settings`, one row per tenant), so the admin panel can change them without a restart.
 Without `HOMESPACE_BACKUP_URL` the feature is off and the admin page explains how to set it up.
 
@@ -193,7 +245,9 @@ CREATE TABLE backup_settings (
                    CHECK (schedule IN ('off', 'daily', 'hourly')),
     daily_at       TIME,            -- server local time, for 'daily'
     every_hours    INTEGER CHECK (every_hours BETWEEN 1 AND 168),
-    keep_days      INTEGER NOT NULL DEFAULT 90 CHECK (keep_days >= 1),
+    pack_mib       INTEGER NOT NULL DEFAULT 64 CHECK (pack_mib BETWEEN 32 AND 256),
+    own_object_mib INTEGER NOT NULL DEFAULT 16 CHECK (own_object_mib BETWEEN 1 AND 1024),
+    full_every     INTEGER NOT NULL DEFAULT 30 CHECK (full_every BETWEEN 1 AND 365),
     parallel       INTEGER NOT NULL DEFAULT 4 CHECK (parallel BETWEEN 1 AND 32),
     max_kbps       INTEGER,         -- NULL: unlimited
     key_saved_at   TIMESTAMPTZ      -- the operator confirmed the restore key is stored
@@ -212,7 +266,9 @@ CREATE TABLE backup_runs (
     files_changed  BIGINT NOT NULL DEFAULT 0,
     files_removed  BIGINT NOT NULL DEFAULT 0,
     bytes_uploaded BIGINT NOT NULL DEFAULT 0,
-    objects_deleted BIGINT NOT NULL DEFAULT 0,
+    packs_written  INTEGER NOT NULL DEFAULT 0,
+    objects_written INTEGER NOT NULL DEFAULT 0,
+    index_kind     TEXT CHECK (index_kind IN ('full', 'delta')),
     index_key      TEXT,            -- the index this run wrote
     index_etag     TEXT,
     error          TEXT
@@ -227,12 +283,17 @@ CREATE TABLE backup_run_issues (
     message  TEXT NOT NULL
 );
 
-CREATE TABLE backup_objects (
+-- Where each content hash is in the bucket. A cache of what the index files say, plus content
+-- finished by a run that failed before writing its index. Rebuilt from the bucket by
+-- `homespace-ctl backup verify --rebuild` (which reads the index files, no LIST).
+CREATE TABLE backup_content (
     tenant_id BIGINT NOT NULL,
     sha256    BYTEA NOT NULL,
     size      BIGINT NOT NULL,
-    first_run UUID NOT NULL,
-    last_run  UUID NOT NULL,        -- the latest run whose index uses it
+    object    TEXT NOT NULL,        -- data/<sha256>.age or packs/<pack-id>.age
+    "offset"  BIGINT,               -- in a pack; NULL for an own object
+    length    BIGINT,
+    run_id    UUID NOT NULL,        -- the run that uploaded it
     PRIMARY KEY (tenant_id, sha256)
 );
 ```
@@ -246,8 +307,8 @@ Admin only (the admin panel's guard), and every change asks to re-authenticate:
 
 | Method and path | Purpose |
 |---|---|
-| `GET /admin/backup` | Configured or not, target (bucket and prefix, no secrets), storage class, settings, last run, next scheduled run, bucket usage from `backup_objects` |
-| `PUT /admin/backup/settings` | Schedule, keep period, parallelism, bandwidth; confirm the restore key is saved |
+| `GET /admin/backup` | Configured or not, target (bucket and prefix, no secrets), storage class, settings, last run, next scheduled run, bucket size (all content, and content no longer in the latest snapshot) from `backup_content` |
+| `PUT /admin/backup/settings` | Schedule, parallelism, pack size, bandwidth; confirm the restore key is saved |
 | `POST /admin/backup/runs` | Back up now; 409 while a run is going |
 | `GET /admin/backup/runs?cursor=` | The log, newest first |
 | `GET /admin/backup/runs/{id}` | One run with its issues |
@@ -263,7 +324,7 @@ Web admin panel, new **Backup** tab:
 - **Status card**: "Last backup 02:00, succeeded, 1,204 new files, 3.2 GB uploaded", next run,
   bucket and storage class, total size in the bucket, a warning while the restore key is not
   confirmed. **Back up now** (the first time: "Run the first full backup").
-- **Schedule**: Off / Daily at [time] / Every [N] hours; keep period; advanced: parallel uploads,
+- **Schedule**: Off / Daily at [time] / Every [N] hours; advanced: parallel uploads, pack size,
   bandwidth limit.
 - **Log**: a table of runs (start, duration, trigger, state, files, bytes); a run expands to its
   counts and issues.
@@ -276,52 +337,57 @@ After a server loss there is no web client, so restore is a command of `homespac
 fresh install with an empty database and storage root:
 
 ```
-homespace-ctl backup list                       # runs in the bucket: date, files, size
+homespace-ctl backup list                       # runs in the bucket (from index/latest and the index files): date, files, size
 homespace-ctl backup restore [--run <id>] [--tenant <id>] --key <age identity file>
-homespace-ctl backup verify                     # every index entry has its object, sizes match
+homespace-ctl backup verify [--rebuild]         # every index entry has its object, sizes match
 ```
 
 `restore`:
 
 1. Refuses unless the database has no users and the storage root no blobs (the same "only into
    an empty location" rule the user wanted for the desktop restore).
-2. Reads the chosen index (default `index/latest`) and prints what it will do: users, files,
-   bytes, the storage class and, for `GLACIER` and `DEEP_ARCHIVE`, the retrieval time and an
-   estimated cost.
-3. For Flexible Retrieval and Deep Archive, sends a `RestoreObject` for every needed object
-   (tier `Standard` by default, `--bulk` for the cheapest), saves the progress in a local file and
-   exits. Running `restore` again checks which objects are ready and downloads those; it can be
-   left in a cron or run by hand until done.
+2. Builds the snapshot of the chosen run (default the latest: its full index plus deltas) and
+   prints what it will do: users, files, bytes, packs and objects to read, the storage class and,
+   for `GLACIER` and `DEEP_ARCHIVE`, the retrieval time and an estimated cost.
+3. For Flexible Retrieval and Deep Archive, sends a `RestoreObject` for every needed pack and
+   object (tier `Standard` by default, `--bulk` for the cheapest), saves the progress in a local
+   file and exits. Packing keeps these requests few. Running `restore` again checks which ones
+   are ready and downloads those; it can be left in a cron or run by hand until done.
 4. Creates the users (with no password: each gets a reset link, or signs in through the
    identity provider), their root folders, Lost & Found and recycle bin, then every folder.
-5. Downloads each file, decrypts, checks the SHA-256 against the key, writes it into the storage
-   root and inserts the node, keeping `modified_at`. Several in parallel; a file that fails is
+5. Downloads each own object, and each pack once (or with ranged `GET`s when only some of its
+   files are needed), decrypts each file, checks its SHA-256, writes it into the storage root and
+   inserts the node, keeping `modified_at`. Several in parallel; a file that fails is
    retried and finally reported, and the rest continue.
 6. Prints a summary and writes it to the log of the new server as a run with
    `trigger = 'restore'`.
 
-A restore of a single user or folder into a running server (someone deleted a folder 40 days ago)
+Because every run is kept, `--run` can pick any date back to the first backup. A restore of a
+single user or folder into a running server (someone deleted a folder 40 days ago)
 is a later phase: `restore --user ana --path /Photos/2025 --into "/Lost & Found/Restored"`, and the
 admin panel could offer it, since the index gives everything needed.
 
 ## Testing
 
 - `backup` crate against `object_store::memory::InMemory` and MinIO in CI: first full run,
-  incremental run (new, changed, renamed, deleted, duplicate content), a run that fails halfway
-  leaves `index/latest` alone, keep-period deletes, a changed bucket is detected, two runs never
-  overlap.
-- Restore round trip: back up a seeded server, restore into an empty one, compare every user,
-  path and hash. Refusal on a non-empty server.
+  incremental run (new, changed, renamed, deleted, duplicate content), packing (files around the
+  16 MiB limit, a pack closing at its size, ranged read of one entry), a full index every N runs,
+  a run that fails halfway leaves `index/latest` alone and the next run reuses its finished packs,
+  no request ever deletes, a changed bucket is detected, two runs never overlap.
+- Restore round trip: back up a seeded server over several runs, restore the latest and an
+  earlier run into an empty server, compare every user, path and hash. Refusal on a non-empty
+  server.
 - Encryption: an index or object from another recipient is refused with a clear error.
 - Web: the admin Backup tab with a fake API (Playwright, like the other admin pages).
 
 ## Phases
 
-1. `backup` crate: bucket layout, encryption, index format, the run with `backup_runs`, CLI
+1. `backup` crate: bucket layout, encryption, packing, full and delta index, the run with
+   `backup_runs` and `backup_content`, CLI
    `backup init`, `backup now`, `backup list`, `backup verify`.
-2. Schedule and keep period in the server's jobs, admin API, web admin Backup tab and log.
+2. Schedule in the server's jobs, admin API, web admin Backup tab and log.
 3. `homespace-ctl backup restore` for a whole server, including Glacier retrieval.
-4. Later: single user or folder restore into a running server, packing small files, a database
+4. Later: single user or folder restore into a running server, a database
    dump next to the index (open question 3), backing up to Azure Blob or a second bucket.
 
 ## Open questions
@@ -336,10 +402,11 @@ admin panel could offer it, since the index gives everything needed.
    (small, in the frequent tier), so a restore can bring the whole server back?
 4. **What is in the snapshot.** Lost & Found yes; the recycle bin, pending transfers and versions
    no. Agreed?
-5. **Keep period.** Default 90 days (the Glacier minimum), so a deleted file can still be restored
-   from an older run for 90 days. Shorter, longer, or delete at once?
-6. **Small files.** Glacier bills about 40 KB per object. Pack files under, say, 128 KB into
-   bundles from the start, or leave that for later (the plan)?
+5. **Pack sizes.** Own object from 16 MiB, packs of about 64 MiB, a full index every 30 runs.
+   Good defaults?
+6. **Growth.** Append only means the bucket never shrinks. Is that fine for good, or should a
+   later, explicit admin action ("compact the backup", a new full backup into a new prefix) be
+   planned?
 7. **Default storage class.** `GLACIER_IR` (instant restore) or `DEEP_ARCHIVE` (cheapest, 12 to
    48 hours to restore)?
 8. **Encryption.** Encrypt on the server with an age key whose private half stays off the server

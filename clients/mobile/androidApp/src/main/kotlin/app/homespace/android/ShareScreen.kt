@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,14 +23,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -63,9 +60,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -139,7 +133,6 @@ internal fun ShareLinkDialog(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ShareLink(
     entries: List<Entry>,
@@ -289,17 +282,14 @@ private fun ShareLink(
                         )
                     }
                     if (shown.editingPassword) {
-                        OutlinedTextField(
+                        SecretField(
                             value = password,
                             onValueChange = { typed ->
                                 password = typed
                                 edit { it.setPassword(typed) }
                             },
-                            label = { Text("Password") },
-                            singleLine = true,
-                            visualTransformation =
-                                if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            label = "Password",
+                            reveal = reveal,
                             trailingIcon = {
                                 IconButton(onClick = { reveal = !reveal }) {
                                     Icon(
@@ -592,7 +582,6 @@ private fun ExpiryChip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 /** Picks the day a link stops working; days before today can't be picked. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DatePick(initial: Instant, onPicked: (LocalDate) -> Unit, onDismiss: () -> Unit) {
     val zone = ZoneId.systemDefault()
@@ -625,7 +614,6 @@ private fun DatePick(initial: Instant, onPicked: (LocalDate) -> Unit, onDismiss:
 }
 
 /** Picks the time of day a link stops working. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TimePick(initial: Instant, onPicked: (LocalTime) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current

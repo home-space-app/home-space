@@ -1,5 +1,6 @@
 //! Passkeys and security keys through `navigator.credentials`: making a credential for a
-//! challenge of the server, and answering one with it.
+//! challenge of the server, and answering one with it. Folder keys are made in the desktop and
+//! mobile apps only.
 //!
 //! The server's challenges and the browser's answers convert through `webauthn-rs-proto`, which
 //! turns the base64url fields into the buffers the browser wants and back.
@@ -15,7 +16,6 @@ use web_sys::{AbortSignal, CredentialCreationOptions, CredentialRequestOptions};
 
 const PUBLIC_KEY_CREDENTIAL: &str = "PublicKeyCredential";
 const CONDITIONAL_CHECK: &str = "isConditionalMediationAvailable";
-
 /// Why the browser gave no credential.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {

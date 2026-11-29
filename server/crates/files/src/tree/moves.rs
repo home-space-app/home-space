@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use db::{Db, DbError, Node, NodeId, NodeKind, OnConflict, Tx, UserId};
 
 use super::{
-    BlobOp, MoveBatch, MoveOutcome, NodeUpdate, conflicts::plan_conflicts, rules::FileMerge,
+    BlobOp, MoveBatch, MoveOutcome, NodeUpdate, conflicts::plan_conflicts, guard, rules::FileMerge,
 };
 use crate::FilesError;
 
@@ -14,7 +14,7 @@ use crate::FilesError;
 /// A rename onto a taken name is a `Conflict`. Moving to another folder merges into a
 /// same-named node there: files keep the destination, gain a version when the content
 /// differs and combine their dates; folders are merged recursively. Moving a folder into
-/// itself or below is a `Cycle`.
+/// itself or below is a `Cycle`. A move never crosses the edge of a protected folder.
 pub(crate) async fn update_node(
     db: &Db,
     owner: UserId,
@@ -22,11 +22,16 @@ pub(crate) async fn update_node(
     update: NodeUpdate,
 ) -> Result<MoveOutcome, FilesError> {
     let mut tx = db.transaction(owner).await?;
+    guard::hold(&mut tx).await?;
     let current = tx.lock_node(id).await?;
     let parent = update.parent_id.apply(current.parent_id);
+    if parent != current.parent_id {
+        guard::refuse_crossing(&mut tx, &current, parent).await?;
+    }
     let name = update.name.unwrap_or_else(|| current.name.clone());
     let mut effects = Effects::default();
     let node = if parent == current.parent_id {
+        guard::refuse_invalid_name(&mut tx, parent, &name).await?;
         let node = tx.relocate(id, parent, &name, true).await?;
         effects.updated.push(node.clone());
         node
@@ -60,7 +65,8 @@ pub(crate) async fn update_node(
 ///
 /// Folders merge into same-named folders. A file clashes when a live file of the same name
 /// is in its way, or when two selected files share a name; `on_conflict` decides what
-/// happens then. Selected nodes inside another selected folder move along with it.
+/// happens then. Selected nodes inside another selected folder move along with it. None may
+/// cross the edge of a protected folder.
 pub(crate) async fn move_nodes(
     db: &Db,
     owner: UserId,
@@ -69,7 +75,11 @@ pub(crate) async fn move_nodes(
     on_conflict: OnConflict,
 ) -> Result<MoveBatch, FilesError> {
     let mut tx = db.transaction(owner).await?;
+    guard::hold(&mut tx).await?;
     let sources = select(&mut tx, ids).await?;
+    for source in &sources {
+        guard::refuse_crossing(&mut tx, source, parent).await?;
+    }
     let target = match parent {
         Some(id) => Some(tx.lock_folder(id).await?),
         None => None,
@@ -255,7 +265,10 @@ impl<'a> Placer<'a> {
             .find_sibling(parent, node.kind, &name, Some(node.id))
             .await?;
         let placed = match dest {
-            None => self.tx.relocate(node.id, parent, &name, touch).await?,
+            None => {
+                guard::refuse_invalid_name(self.tx, parent, &name).await?;
+                self.tx.relocate(node.id, parent, &name, touch).await?
+            }
             Some(dest) if dest.kind == NodeKind::File => self.merge_file(node, &dest).await?,
             Some(dest) => self.merge_folder(node, &dest).await?,
         };
@@ -265,7 +278,13 @@ impl<'a> Placer<'a> {
     /// Leaves a skipped file where it is, or bins it.
     async fn leave(&mut self, node: Node) -> Result<(), FilesError> {
         if let Some(trash_id) = self.bin {
-            self.tx.bin(&node, trash_id).await?;
+            let (_, purged) = self.tx.bin(&node, trash_id).await?;
+            if !purged.files.is_empty() {
+                // Rolls the whole move back: a skipped file is never deleted for good.
+                return Err(FilesError::Protected(
+                    "Files in a protected folder cannot be skipped into the recycle bin.",
+                ));
+            }
             self.effects.deleted.push(node.clone());
             self.effects.binned = true;
         }

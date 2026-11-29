@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -65,15 +66,23 @@ sealed interface OpenViewer {
     }
 }
 
-/** The text viewer: read-only until Edit, then a plain editor with Cancel and Save. */
-class TextViewerState(override val entry: Entry, private val viewerEditable: Boolean) : OpenViewer {
+/**
+ * The text viewer: read-only until Edit, then a plain editor with Cancel and Save. With
+ * `editOnLoad`, as for a file just created, it opens in the editor.
+ */
+class TextViewerState(
+    override val entry: Entry,
+    private val viewerEditable: Boolean,
+    private var editOnLoad: Boolean = false,
+) : OpenViewer {
     var file by mutableStateOf<TextFile?>(null)
         private set
     var error by mutableStateOf<String?>(null)
         private set
     var editing by mutableStateOf(false)
         private set
-    var draft by mutableStateOf("")
+    /** What the editor holds while editing. */
+    val draft = TextFieldState()
     var saving by mutableStateOf(false)
         private set
 
@@ -81,13 +90,17 @@ class TextViewerState(override val entry: Entry, private val viewerEditable: Boo
     val canEdit get() = viewerEditable && file?.editable == true
 
     /** Whether the editor holds text that differs from the file. */
-    val changed get() = editing && draft != file?.text
+    val changed get() = editing && draft.text.toString() != file?.text
 
     override fun load(scope: CoroutineScope, client: CoreClient, onSessionEnded: () -> Unit) {
         error = null
         scope.launch {
             try {
                 file = client.readText(entry.id)
+                if (editOnLoad) {
+                    editOnLoad = false
+                    edit()
+                }
             } catch (_: CoreException.Unauthorized) {
                 onSessionEnded()
             } catch (e: CoreException) {
@@ -99,7 +112,10 @@ class TextViewerState(override val entry: Entry, private val viewerEditable: Boo
     fun edit() {
         val current = file ?: return
         if (!canEdit) return
-        draft = current.text
+        draft.edit {
+            replace(0, length, current.text)
+            placeCursorBeforeCharAt(0)
+        }
         error = null
         editing = true
     }
@@ -113,7 +129,7 @@ class TextViewerState(override val entry: Entry, private val viewerEditable: Boo
     fun save(scope: CoroutineScope, client: CoreClient, onSaved: () -> Unit, onSessionEnded: () -> Unit) {
         val current = file ?: return
         if (saving) return
-        val text = draft
+        val text = draft.text.toString()
         saving = true
         error = null
         scope.launch {
@@ -243,8 +259,7 @@ internal fun TextContent(text: String) {
 @Composable
 private fun TextEditor(state: TextViewerState) {
     BasicTextField(
-        value = state.draft,
-        onValueChange = { state.draft = it },
+        state = state.draft,
         enabled = !state.saving,
         textStyle = monospace,
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),

@@ -128,12 +128,10 @@ class CoreClientTest {
             },
             createTempDirectory().toString(),
         )
-        try {
+        client.use { client ->
             // Signing out with no session needs no network, and still reports the session gone.
             client.logout()
             assertEquals(listOf<String?>(null), tokens)
-        } finally {
-            client.close()
         }
     }
 

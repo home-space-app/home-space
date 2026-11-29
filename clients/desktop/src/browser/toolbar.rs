@@ -1,5 +1,5 @@
 use iced::{
-    Alignment, Element, Length, Padding,
+    Alignment, Element, Length, Padding, Rectangle,
     alignment::Horizontal,
     widget::{button, container, row, space, text, tooltip},
 };
@@ -43,9 +43,9 @@ const NEW_FOLDER_SHORTCUT: &str = "Cmd+N";
 #[cfg(not(target_os = "macos"))]
 const NEW_FOLDER_SHORTCUT: &str = "Ctrl+N";
 #[cfg(target_os = "macos")]
-const UPLOAD_SHORTCUT: &str = "Cmd+U";
+pub(super) const UPLOAD_SHORTCUT: &str = "Cmd+U";
 #[cfg(not(target_os = "macos"))]
-const UPLOAD_SHORTCUT: &str = "Ctrl+U";
+pub(super) const UPLOAD_SHORTCUT: &str = "Ctrl+U";
 #[cfg(target_os = "macos")]
 const DELETE_SHORTCUT: &str = "Delete";
 #[cfg(not(target_os = "macos"))]
@@ -125,12 +125,24 @@ impl Action {
     }
 }
 
+/// What protected folders keep the selection from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Limits {
+    /// It is in a protected folder, is one or holds one: it is never handed out as it is
+    /// stored, so it cannot be sent or shared, and its details would show sealed names.
+    pub protected: bool,
+    /// It is in a folder being unprotected, where nothing may change.
+    pub frozen: bool,
+}
+
 /// The actions shown for `selected`, each with whether it is enabled.
 /// Lost & Found, identified by `lost_and_found`, cannot be deleted.
-pub fn actions(selected: &[&Node], lost_and_found: NodeId) -> Vec<(Action, bool)> {
+pub fn actions(selected: &[&Node], lost_and_found: NodeId, limits: Limits) -> Vec<(Action, bool)> {
     let single = selected.len() == 1;
     let any = !selected.is_empty();
-    let deletable = any && selected.iter().all(|node| node.id != lost_and_found);
+    let deletable = any && !limits.frozen && selected.iter().all(|node| node.id != lost_and_found);
+    let handed_out = any && !limits.protected;
+    let changes = !limits.frozen;
     let open = match selected {
         [node] if node.kind == NodeKind::Folder => Some((Action::Open, true)),
         [_] => Some((Action::OpenFile, true)),
@@ -139,11 +151,11 @@ pub fn actions(selected: &[&Node], lost_and_found: NodeId) -> Vec<(Action, bool)
     open.into_iter()
         .chain([
             (Action::Download, any),
-            (Action::Send, any),
-            (Action::Share, any),
-            (Action::Move, any),
-            (Action::Rename, single),
-            (Action::Details, single),
+            (Action::Send, handed_out),
+            (Action::Share, handed_out),
+            (Action::Move, any && changes),
+            (Action::Rename, single && changes),
+            (Action::Details, single && !limits.protected),
             (Action::Delete, deletable),
         ])
         .collect()
@@ -154,8 +166,11 @@ struct Tool<'a> {
     icon: Icon,
     label: &'a str,
     shortcut: &'a str,
+    /// What a press sends; `None` disables the button.
     message: Option<Message>,
     look: Look,
+    /// Opens a menu hanging from the button instead of sending `message`.
+    menu: Option<fn(Rectangle) -> Message>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -172,6 +187,14 @@ impl<'a> Tool<'a> {
             shortcut,
             message,
             look: Look::Ghost,
+            menu: None,
+        }
+    }
+
+    fn opening(self, menu: fn(Rectangle) -> Message) -> Self {
+        Self {
+            menu: Some(menu),
+            ..self
         }
     }
 
@@ -216,13 +239,15 @@ pub fn view<'a>(
         return selection_bar(selected.len(), width);
     }
     let tools = [
+        // Its menu shows the shortcut, which uploads files without it.
         Tool::new(
             Icon::Upload,
             "Upload",
-            UPLOAD_SHORTCUT,
+            "",
             can_add.then_some(Message::Upload),
         )
-        .primary(),
+        .primary()
+        .opening(upload_menu),
         Tool::new(Icon::Send, "Send…", "", Some(Message::SendLocal)),
         Tool::new(
             Icon::NewFolder,
@@ -344,6 +369,11 @@ fn selection_menu<'a>(label: String) -> Element<'a, Message> {
         .into()
 }
 
+/// Opens the menu of Upload below the button: files, or a folder.
+fn upload_menu(bounds: Rectangle) -> Message {
+    Message::UploadMenu(Placement::hanging(bounds, Horizontal::Left))
+}
+
 /// Whether the selection count, `label`, and Clear selection with its key fit in `width`.
 fn clear_fits(label: &str, width: f32) -> bool {
     let menu = BUTTON_PADDING * 2.0 + text_width(label) + LABEL_SPACING + ICON_SIZE;
@@ -450,12 +480,18 @@ impl<'a> Tool<'a> {
         }
         let tool = button(content)
             .padding([BUTTON_PADDING_Y, padding])
-            .style(style)
-            .on_press_maybe(self.message);
+            .style(style);
+        let tool: Element<'a, Message> = match (self.menu, self.message) {
+            // The anchor takes the press; the button only needs a message to look enabled.
+            (Some(menu), Some(message)) => {
+                Anchor::new(tool.on_press(message)).on_press(menu).into()
+            }
+            (_, message) => tool.on_press_maybe(message).into(),
+        };
         match (labelled, self.shortcut.is_empty()) {
-            (true, true) => tool.into(),
-            (true, false) => tip(tool.into(), "", self.shortcut),
-            (false, _) => tip(tool.into(), self.label, self.shortcut),
+            (true, true) => tool,
+            (true, false) => tip(tool, "", self.shortcut),
+            (false, _) => tip(tool, self.label, self.shortcut),
         }
     }
 }
@@ -507,13 +543,13 @@ mod tests {
     const LOST_AND_FOUND: NodeId = NodeId(Uuid::from_u128(99));
 
     fn delete_enabled(selected: &[&Node]) -> bool {
-        actions(selected, LOST_AND_FOUND)
+        actions(selected, LOST_AND_FOUND, Limits::default())
             .into_iter()
             .any(|(action, enabled)| action == Action::Delete && enabled)
     }
 
     fn details_enabled(selected: &[&Node]) -> bool {
-        actions(selected, LOST_AND_FOUND)
+        actions(selected, LOST_AND_FOUND, Limits::default())
             .into_iter()
             .any(|(action, enabled)| action == Action::Details && enabled)
     }
@@ -551,7 +587,7 @@ mod tests {
     #[test]
     fn rename_and_move_stay_available_for_lost_and_found() {
         let folder = file(99);
-        let enabled: Vec<_> = actions(&[&folder], LOST_AND_FOUND)
+        let enabled: Vec<_> = actions(&[&folder], LOST_AND_FOUND, Limits::default())
             .into_iter()
             .filter(|(_, enabled)| *enabled)
             .map(|(action, _)| action)
@@ -560,7 +596,7 @@ mod tests {
     }
 
     fn first_action(selected: &[&Node]) -> Option<Action> {
-        actions(selected, LOST_AND_FOUND)
+        actions(selected, LOST_AND_FOUND, Limits::default())
             .first()
             .map(|(action, _)| *action)
     }

@@ -30,10 +30,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -65,7 +65,6 @@ private const val EMPTY_FOLDER = "This folder is empty."
 private const val SEPARATOR = " · "
 
 /** What other users shared with the user: read-only, opened, saved on the phone or copied to Files. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SharedScreen(
     session: Session.SignedIn,
@@ -78,7 +77,7 @@ fun SharedScreen(
     var trail by remember { mutableStateOf(emptyList<SharedEntry>()) }
     var entries by remember { mutableStateOf<List<SharedEntry>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var reloads by remember { mutableStateOf(0) }
+    var reloads by remember { mutableIntStateOf(0) }
     var acting by remember { mutableStateOf<SharedEntry?>(null) }
     var saving by remember { mutableStateOf<SharedEntry?>(null) }
     var pendingDownload by remember { mutableStateOf<SharedEntry?>(null) }
@@ -182,13 +181,12 @@ fun SharedScreen(
             if (shown != null && shown.isEmpty() && error == null) {
                 item {
                     ListItem(
-                        headlineContent = { Text(if (trail.isEmpty()) "Nothing shared" else EMPTY_FOLDER) },
                         supportingContent = if (trail.isEmpty()) {
                             { Text(NOTHING_SHARED) }
                         } else {
                             null
                         },
-                    )
+                    ) { Text(if (trail.isEmpty()) "Nothing shared" else EMPTY_FOLDER) }
                 }
             }
             items(shown.orEmpty(), key = { "${it.shareId}-${it.id}" }) { entry ->
@@ -273,16 +271,15 @@ private fun SharedRow(entry: SharedEntry, atTop: Boolean, onOpen: () -> Unit, on
         listOf(entry.sizeLabel, localDate(entry.updatedAt)).filter { it.isNotEmpty() }.joinToString(SEPARATOR)
     }
     ListItem(
-        modifier = Modifier.clickable(onClick = onOpen),
+        onClick = onOpen,
         leadingContent = { NodeTile(entry.icon) },
-        headlineContent = { Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = { Text(supporting, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         trailingContent = {
             IconButton(onClick = onMore) {
                 Icon(painterResource(R.drawable.ic_more_vert), contentDescription = "More for ${entry.name}")
             }
         },
-    )
+    ) { Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 /** "Shared with me › Holiday › Day 1": each but the last goes back to it. */
@@ -322,7 +319,7 @@ private fun SharedActions(
     // Fully open, because a half-open sheet runs under the navigation bar.
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberExpandedSheetState(),
     ) {
         Column(modifier = Modifier.navigationBarsPadding()) {
             Row(

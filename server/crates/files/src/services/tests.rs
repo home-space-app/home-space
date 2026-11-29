@@ -60,10 +60,12 @@ async fn upload_then_download_returns_same_content(pool: PgPool) {
         .nodes
         .upload(
             Actor::user(fx.alice),
-            None,
-            "note.txt",
-            None,
-            None,
+            crate::NewFile {
+                parent: None,
+                name: "note.txt",
+                content_type: None,
+                modified_at: None,
+            },
             body("hello"),
         )
         .await
@@ -101,10 +103,12 @@ async fn ancestors_run_from_root_to_parent(pool: PgPool) {
         .nodes
         .upload(
             Actor::user(fx.alice),
-            Some(b.id),
-            "f.txt",
-            None,
-            None,
+            crate::NewFile {
+                parent: Some(b.id),
+                name: "f.txt",
+                content_type: None,
+                modified_at: None,
+            },
             body("x"),
         )
         .await
@@ -153,10 +157,12 @@ async fn other_users_cannot_access_a_node(pool: PgPool) {
         .nodes
         .upload(
             Actor::user(fx.alice),
-            None,
-            "note.txt",
-            None,
-            None,
+            crate::NewFile {
+                parent: None,
+                name: "note.txt",
+                content_type: None,
+                modified_at: None,
+            },
             body("hello"),
         )
         .await
@@ -190,10 +196,12 @@ async fn cannot_upload_into_another_users_folder(pool: PgPool) {
         .nodes
         .upload(
             Actor::user(fx.bob),
-            Some(folder.id),
-            "x.txt",
-            None,
-            None,
+            crate::NewFile {
+                parent: Some(folder.id),
+                name: "x.txt",
+                content_type: None,
+                modified_at: None,
+            },
             body("hi"),
         )
         .await;
@@ -203,7 +211,16 @@ async fn cannot_upload_into_another_users_folder(pool: PgPool) {
 async fn put(fx: &Fixture, parent: Option<NodeId>, name: &str, text: &'static str) -> Node {
     fx.files
         .nodes
-        .upload(Actor::user(fx.alice), parent, name, None, None, body(text))
+        .upload(
+            Actor::user(fx.alice),
+            crate::NewFile {
+                parent,
+                name,
+                content_type: None,
+                modified_at: None,
+            },
+            body(text),
+        )
         .await
         .map(StoreOutcome::into_node)
         .expect("upload")
@@ -221,10 +238,12 @@ async fn put_at(fx: &Fixture, name: &str, text: &'static str, at: OffsetDateTime
         .nodes
         .upload(
             Actor::user(fx.alice),
-            None,
-            name,
-            None,
-            Some(at),
+            crate::NewFile {
+                parent: None,
+                name,
+                content_type: None,
+                modified_at: Some(at),
+            },
             body(text),
         )
         .await
@@ -276,10 +295,12 @@ async fn uploading_identical_content_changes_nothing(pool: PgPool) {
         .nodes
         .upload(
             Actor::user(fx.alice),
-            None,
-            "a.txt",
-            None,
-            None,
+            crate::NewFile {
+                parent: None,
+                name: "a.txt",
+                content_type: None,
+                modified_at: None,
+            },
             body("same"),
         )
         .await
@@ -633,10 +654,12 @@ async fn oversized_upload_is_rejected(pool: PgPool) {
         .nodes
         .upload(
             Actor::user(fx.alice),
-            None,
-            "a.txt",
-            None,
-            None,
+            crate::NewFile {
+                parent: None,
+                name: "a.txt",
+                content_type: None,
+                modified_at: None,
+            },
             body("hello"),
         )
         .await;
@@ -835,10 +858,12 @@ async fn the_recycle_bin_folder_is_not_reachable(pool: PgPool) {
             .nodes
             .upload(
                 Actor::user(fx.alice),
-                Some(trash),
-                "b.txt",
-                None,
-                None,
+                crate::NewFile {
+                    parent: Some(trash),
+                    name: "b.txt",
+                    content_type: None,
+                    modified_at: None,
+                },
                 body("x"),
             )
             .await
@@ -1375,10 +1400,12 @@ async fn emptying_the_bin_removes_every_binned_file_and_blob(pool: PgPool) {
         .nodes
         .upload(
             Actor::user(fx.bob),
-            None,
-            "bob.txt",
-            None,
-            None,
+            crate::NewFile {
+                parent: None,
+                name: "bob.txt",
+                content_type: None,
+                modified_at: None,
+            },
             body("bob"),
         )
         .await
@@ -1472,7 +1499,16 @@ async fn replace_content_updates_size_and_hash(pool: PgPool) {
     let file = fx
         .files
         .nodes
-        .upload(Actor::user(fx.alice), None, "a.txt", None, None, body("hi"))
+        .upload(
+            Actor::user(fx.alice),
+            crate::NewFile {
+                parent: None,
+                name: "a.txt",
+                content_type: None,
+                modified_at: None,
+            },
+            body("hi"),
+        )
         .await
         .map(StoreOutcome::into_node)
         .expect("upload");

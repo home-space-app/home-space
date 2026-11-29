@@ -29,6 +29,9 @@ use super::{
 use crate::{Platform, layout::MAX_NAME_BYTES};
 
 const PART_SUFFIX: &str = ".part";
+/// How much of a file goes into a request body at a time; reading the default 4 KiB at a time
+/// costs a trip to the blocking pool per 4 KiB and slows a fast upload.
+pub const BODY_READ_BYTES: usize = 256 * 1024;
 /// Hex digits of the full name kept in a part file's name when the name itself doesn't fit.
 const PART_HASH_LEN: usize = 16;
 
@@ -269,7 +272,7 @@ pub fn execute_all<'a>(
 ) -> impl futures::Stream<Item = (Action, Result<Vec<Effect>, Failure>)> + 'a {
     stream::iter(actions)
         .map(move |action| async move {
-            let outcome = if halt.load(Ordering::Relaxed) || queue::halted(with.progress) {
+            let outcome = if halt.load(Ordering::Relaxed) || queue::closed(with.progress) {
                 Err(Failure::Halted)
             } else {
                 execute(
@@ -375,7 +378,7 @@ async fn upload(
                 |offset, len| {
                     let path = &path;
                     async move {
-                        if queue::halted(progress) {
+                        if queue::halted(progress, path) {
                             return Err(io::ErrorKind::Interrupted.into());
                         }
                         read_range(path, offset, len).await
@@ -390,7 +393,7 @@ async fn upload(
                 stored
             }
             // Told to stop, not refused: the next pass continues from what the server has.
-            Err(_) if queue::halted(progress) => return Err(Failure::Halted),
+            Err(_) if queue::halted(progress, &path) => return Err(Failure::Halted),
             Err(err) if is_passing(&err) => return Err(err.into()),
             Err(err) => {
                 // The server will not take the rest; the next pass starts over.
@@ -544,7 +547,7 @@ async fn write_part(
     let mut hasher = Sha256::new();
     let mut body = response.bytes_stream();
     while let Some(chunk) = body.next().await {
-        if queue::halted(progress) {
+        if queue::halted(progress, path) {
             return Err(io::ErrorKind::Interrupted.into());
         }
         let chunk = chunk.map_err(io::Error::other)?;
@@ -588,11 +591,12 @@ pub fn file_body(path: &Path, progress: &Progress) -> reqwest::Body {
             // A retried request sends the file again from the start.
             queue::set(progress, path, 0);
             let (progress, path) = (Arc::clone(progress), path.to_path_buf());
-            let sent = ReaderStream::new(fs::File::from_std(file)).inspect(move |chunk| {
-                if let Ok(chunk) = chunk {
-                    queue::advance(&progress, &path, chunk.len() as u64);
-                }
-            });
+            let sent = ReaderStream::with_capacity(fs::File::from_std(file), BODY_READ_BYTES)
+                .inspect(move |chunk| {
+                    if let Ok(chunk) = chunk {
+                        queue::advance(&progress, &path, chunk.len() as u64);
+                    }
+                });
             reqwest::Body::wrap_stream(sent)
         }
         Err(err) => {

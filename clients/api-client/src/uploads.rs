@@ -41,6 +41,8 @@ impl Client {
         offset: u64,
         chunk: Vec<u8>,
     ) -> Result<ChunkResult, ApiError> {
+        // Shared, so a retried request does not copy the chunk again.
+        let chunk = bytes::Bytes::from(chunk);
         self.send_json(|| {
             self.http()
                 .patch(self.url(&paths::upload(id)))
@@ -79,9 +81,19 @@ impl Client {
             auto_upload: false,
             transfer_item_id: None,
         };
-        let bytes = &bytes;
+        self.upload_bytes(&request, &bytes).await
+    }
+
+    /// Uploads `bytes`, which `request.size` counts, as `request` says, in resumable chunks, and
+    /// returns the stored file.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn upload_bytes(
+        &self,
+        request: &CreateUpload,
+        bytes: &[u8],
+    ) -> Result<Node, ApiError> {
         self.upload_resumable(
-            &request,
+            request,
             |offset, len| async move {
                 let start = usize::try_from(offset).map_err(std::io::Error::other)?;
                 let end = start.saturating_add(len).min(bytes.len());
@@ -184,6 +196,9 @@ impl Client {
 
     /// Sends chunks of `session` from its offset until the upload ends as `ends` says: with
     /// the stored node, or once the server has all `size` bytes (answering `None`).
+    ///
+    /// Each chunk is read just before it is sent, never ahead: a `read` that refuses, as when
+    /// the caller was told to stop, stops the upload before the next chunk goes out.
     #[cfg(not(target_arch = "wasm32"))]
     async fn send_chunks<R, Fut, P>(
         &self,
@@ -199,12 +214,13 @@ impl Client {
         P: Fn(u64),
     {
         let chunk_size = session.chunk_size.min(self.upload_chunk_bytes()).max(1);
+        let chunk_len = |offset: u64| {
+            usize::try_from(chunk_size.min(size.saturating_sub(offset))).unwrap_or(usize::MAX)
+        };
         let mut offset = session.offset;
         let mut failures = 0;
         loop {
-            let len =
-                usize::try_from(chunk_size.min(size.saturating_sub(offset))).unwrap_or(usize::MAX);
-            let chunk = read(offset, len)
+            let chunk = read(offset, chunk_len(offset))
                 .await
                 .map_err(|err| ApiError::Transport(format!("reading the file: {err}")))?;
             match self.upload_chunk(session.id, offset, chunk).await {
@@ -428,6 +444,139 @@ mod tests {
 
         assert_eq!(node.size, 10);
         assert_eq!(*sent.lock().expect("lock"), [6]);
+    }
+
+    /// A server that keeps only the first `keep` bytes of every chunk it is sent.
+    fn keeping(keep: usize, size: u64, received: Arc<std::sync::Mutex<Vec<u8>>>) -> impl Respond {
+        move |request: &Request| {
+            let mut received = received.lock().expect("lock");
+            let kept = &request.body[..keep.min(request.body.len())];
+            received.extend_from_slice(kept);
+            let offset = received.len() as u64;
+            let node = (offset == size).then(|| node_json(size));
+            ResponseTemplate::new(200).set_body_json(json!({ "offset": offset, "node": node }))
+        }
+    }
+
+    async fn signed_in(server: &MockServer) -> Client {
+        let client = Client::new(server.uri());
+        client.store(TokenPair {
+            access_token: "token".to_owned(),
+            refresh_token: "refresh".to_owned(),
+            expires_in: 900,
+        });
+        client
+    }
+
+    fn fresh_session() -> UploadSession {
+        UploadSession {
+            id: ID.parse().expect("id"),
+            offset: 0,
+            size: 10,
+            chunk_size: 4,
+        }
+    }
+
+    #[tokio::test]
+    async fn each_chunk_is_read_once() {
+        let server = MockServer::start().await;
+        let received = Arc::new(std::sync::Mutex::new(Vec::new()));
+        Mock::given(method("PATCH"))
+            .and(path(format!("{}/{ID}", paths::UPLOADS)))
+            .respond_with(keeping(4, 10, received.clone()))
+            .mount(&server)
+            .await;
+        let client = signed_in(&server).await;
+        let content: Vec<u8> = (0..10u8).collect();
+        let reads = std::sync::Mutex::new(Vec::new());
+
+        client
+            .continue_upload(
+                fresh_session(),
+                10,
+                |offset, len| {
+                    reads.lock().expect("lock").push(offset);
+                    let start = offset as usize;
+                    let chunk = content[start..start + len].to_vec();
+                    async move { Ok(chunk) }
+                },
+                |_| (),
+            )
+            .await
+            .expect("upload");
+
+        assert_eq!(*reads.lock().expect("lock"), [0, 4, 8]);
+        assert_eq!(*received.lock().expect("lock"), content);
+    }
+
+    #[tokio::test]
+    async fn a_read_refused_after_a_chunk_stops_the_upload_before_the_next() {
+        let server = MockServer::start().await;
+        let received = Arc::new(std::sync::Mutex::new(Vec::new()));
+        Mock::given(method("PATCH"))
+            .and(path(format!("{}/{ID}", paths::UPLOADS)))
+            .respond_with(keeping(4, 10, received.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = signed_in(&server).await;
+        let content: Vec<u8> = (0..10u8).collect();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let stopped = || stop.load(std::sync::atomic::Ordering::Relaxed);
+
+        let result = client
+            .continue_upload(
+                fresh_session(),
+                10,
+                |offset, len| {
+                    let start = offset as usize;
+                    let chunk = content[start..start + len].to_vec();
+                    let refused = stopped();
+                    async move {
+                        if refused {
+                            Err(std::io::ErrorKind::Interrupted.into())
+                        } else {
+                            Ok(chunk)
+                        }
+                    }
+                },
+                // Told to stop while the first chunk was on its way.
+                |_| stop.store(true, std::sync::atomic::Ordering::Relaxed),
+            )
+            .await;
+
+        assert!(result.is_err());
+        assert_eq!(*received.lock().expect("lock"), content[..4]);
+    }
+
+    #[tokio::test]
+    async fn the_next_chunk_starts_where_the_server_says() {
+        let server = MockServer::start().await;
+        let received = Arc::new(std::sync::Mutex::new(Vec::new()));
+        Mock::given(method("PATCH"))
+            .and(path(format!("{}/{ID}", paths::UPLOADS)))
+            .respond_with(keeping(3, 10, received.clone()))
+            .mount(&server)
+            .await;
+        let client = signed_in(&server).await;
+        let content: Vec<u8> = (0..10u8).collect();
+
+        let node = client
+            .continue_upload(
+                fresh_session(),
+                10,
+                |offset, len| {
+                    let start = offset as usize;
+                    let chunk = content[start..start + len].to_vec();
+                    async move { Ok(chunk) }
+                },
+                |_| (),
+            )
+            .await
+            .expect("upload");
+
+        assert_eq!(node.size, 10);
+        assert_eq!(*received.lock().expect("lock"), content);
     }
 
     #[tokio::test]

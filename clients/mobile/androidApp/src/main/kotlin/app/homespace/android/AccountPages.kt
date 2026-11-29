@@ -21,7 +21,6 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -81,7 +80,7 @@ private enum class Tab(val title: String, val icon: Int, val selectedIcon: Int) 
 }
 
 /** The screens that cover the navigation bar, and go back to where they were opened from. */
-enum class SubPage { PROFILE, UPLOAD_FOLDERS, OFFLINE_FILES, TRASH }
+enum class SubPage { PROFILE, ACCOUNT, UPLOAD_FOLDERS, OFFLINE_FILES, TRASH }
 
 /** The folder browser and the screens around it, which end with the session. */
 @Composable
@@ -122,6 +121,7 @@ fun SignedInScreen(session: Session.SignedIn, model: SessionViewModel) {
         ViewerScreen(session, model, viewer)
     } else when (page) {
         SubPage.PROFILE -> ProfileScreen(session, model, closePage)
+        SubPage.ACCOUNT -> AccountScreen(session, model, closePage)
         SubPage.UPLOAD_FOLDERS -> UploadFoldersScreen(session, model, closePage)
         SubPage.OFFLINE_FILES -> OfflineFilesScreen(session, model, closePage)
         SubPage.TRASH -> TrashScreen(session, model, closePage, onShowLostAndFound = {
@@ -140,6 +140,7 @@ fun SignedInScreen(session: Session.SignedIn, model: SessionViewModel) {
                         navigationBar = navigationBar,
                         onOpenTransfers = { tab = Tab.TRANSFERS },
                         onOpenProfile = { page = SubPage.PROFILE },
+                        onOpenAccount = { page = SubPage.ACCOUNT },
                     )
                 }
                 Tab.TRANSFERS -> TransfersScreen(session, model, navigationBar, onOpenPage = { page = it })
@@ -212,13 +213,13 @@ private fun HomeSpaceNavigationBar(selected: Tab, failedUploads: Int, onSelect: 
 }
 
 /** A screen opened from a tab: a title and the way back. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SubPageScaffold(
     title: String,
     onBack: () -> Unit,
     actions: @Composable () -> Unit = {},
     floatingActionButton: @Composable () -> Unit = {},
+    snackbarHost: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -235,6 +236,7 @@ internal fun SubPageScaffold(
             )
         },
         floatingActionButton = floatingActionButton,
+        snackbarHost = snackbarHost,
         content = content,
     )
 }
@@ -380,7 +382,6 @@ private fun DeviceRow(
     }
     ListItem(
         leadingContent = { LeadingIcon(platformIcon(device.platform)) },
-        headlineContent = { Text(device.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Column {
                 Text(status, style = MaterialTheme.typography.bodyMedium.tabular(), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -417,7 +418,7 @@ private fun DeviceRow(
                 DeviceMenu(device, onRename, onChooseVisibility, onEnd)
             }
         },
-    )
+    ) { Text(device.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 @Composable

@@ -38,7 +38,9 @@ import uniffi.homespace_core.SignedInUser
 import uniffi.homespace_core.SsoRequest
 import uniffi.homespace_core.TransferRow
 import uniffi.homespace_core.normalizeServerUrl
+import uniffi.homespace_core.ViewerKind
 import uniffi.homespace_core.viewerFor
+import kotlin.time.Duration.Companion.milliseconds
 
 /** An example address, shown as the empty server field's hint. Never contacted. */
 const val EXAMPLE_SERVER = "https://files.example.com"
@@ -241,7 +243,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
         probe = Probe.Checking
         // Asks once typing pauses, not on every keystroke.
         probeJob = viewModelScope.launch {
-            delay(PROBE_DELAY_MILLIS)
+            delay(PROBE_DELAY_MILLIS.milliseconds)
             check()
         }
     }
@@ -374,7 +376,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     fun reloadSoon() {
         if (pendingReload?.isActive == true) return
         pendingReload = viewModelScope.launch {
-            delay(LIVE_RELOAD_DELAY_MILLIS)
+            delay(LIVE_RELOAD_DELAY_MILLIS.milliseconds)
             reload()
         }
     }
@@ -400,6 +402,20 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
             viewer = OpenViewer.of(entry, info).also {
                 it.load(viewModelScope, session.client, ::onSessionEnded)
             }
+        }
+    }
+
+    /** Opens a text file just created in the editor, so that the user can write it at once. */
+    fun editNewText(session: Session.SignedIn, entry: Entry) {
+        val info = viewerFor(entry.mime, entry.size)
+        if (info?.kind != ViewerKind.TEXT || !info.editable) {
+            // Its name made it some other type, so it opens as tapping it would.
+            openFile(session, entry)
+            return
+        }
+        lastTapped = entry.id
+        viewer = TextViewerState(entry, info.editable, editOnLoad = true).also {
+            it.load(viewModelScope, session.client, ::onSessionEnded)
         }
     }
 
@@ -890,6 +906,7 @@ private const val SIGN_IN_FAILED = "Signing in failed. Please try again."
 internal fun CoreException.fileMessage(): String = when (this) {
     is CoreException.Failed -> detail.replaceFirstChar { it.uppercase() }
     is CoreException.Unreachable -> "Could not reach the server"
+    is CoreException.ReauthenticationRequired -> detail
     else -> message.orEmpty()
 }
 
@@ -907,5 +924,6 @@ private fun CoreException.signInMessage(): String = when (this) {
     is CoreException.Unreachable -> "Could not reach the server"
     is CoreException.Failed -> detail
     is CoreException.Unauthorized -> "Your session has ended. Please sign in again."
+    is CoreException.ReauthenticationRequired -> detail
     is CoreException.InvalidId, is CoreException.Cancelled -> SIGN_IN_FAILED
 }

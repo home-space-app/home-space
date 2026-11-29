@@ -12,7 +12,7 @@ use uuid::Uuid;
 use db::IncomingScope;
 use files::ArchiveEntry;
 use protocol::{
-    CreateTransfer, CreatedTransfer, CreatedTransferItem, IncomingQuery, Node, NodeKind,
+    CreateTransfer, CreatedTransfer, CreatedTransferItem, IncomingQuery, Node, NodeId, NodeKind,
     SaveTransfer, TicketRequest, Transfer, TransferSummary,
 };
 
@@ -43,9 +43,25 @@ pub fn routes() -> Router<AppState> {
 
 async fn create(
     State(state): State<AppState>,
+    tenant: Tenant,
     user: AuthUser,
     ApiJson(request): ApiJson<CreateTransfer>,
 ) -> Result<(StatusCode, Json<CreatedTransfer>), ApiError> {
+    let from_tree: Vec<NodeId> = request
+        .items
+        .iter()
+        .filter_map(|item| item.node_id)
+        .collect();
+    if !from_tree.is_empty() {
+        tenant
+            .vault
+            .refuse_protected(
+                user.id,
+                &from_tree,
+                "Files cannot be sent from a protected folder.",
+            )
+            .await?;
+    }
     let (transfer, items) = state
         .files
         .transfers
@@ -144,11 +160,22 @@ async fn received(
 /// Saves the transfer into the caller's tree; answers the nodes created at the top.
 async fn save(
     State(state): State<AppState>,
+    tenant: Tenant,
     user: AuthUser,
     ApiPath(id): ApiPath<Uuid>,
     body: Option<Json<SaveTransfer>>,
 ) -> Result<Json<Vec<Node>>, ApiError> {
     let parent = body.and_then(|Json(body)| body.parent_id);
+    if let Some(parent) = parent {
+        tenant
+            .vault
+            .refuse_protected(
+                user.id,
+                &[parent],
+                "A transfer cannot be saved into a protected folder, where it would be unencrypted.",
+            )
+            .await?;
+    }
     let saved = state
         .files
         .transfers

@@ -25,7 +25,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +51,7 @@ import uniffi.homespace_core.SourceKind
 import uniffi.homespace_core.TransferRow
 import uniffi.homespace_core.TransferStatus
 import uniffi.homespace_core.UploadSource
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val MIME_IMAGE = "image/"
 private const val MIME_TEXT = "text/"
@@ -64,7 +64,6 @@ private const val CLOCK_TICK_MILLIS = 60_000L
 private const val RECEIVED_LABEL = "Received"
 
 /** Everything on its way between this phone and the server: picked files, then what syncs by itself. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransfersScreen(
     session: Session.SignedIn,
@@ -88,7 +87,7 @@ fun TransfersScreen(
     // The time left in each row moves on while the list is open.
     LaunchedEffect(Unit) {
         while (true) {
-            delay(CLOCK_TICK_MILLIS)
+            delay(CLOCK_TICK_MILLIS.milliseconds)
             model.loadTransfers()
         }
     }
@@ -115,11 +114,10 @@ fun TransfersScreen(
             if (nothing) {
                 item {
                     ListItem(
-                        headlineContent = { Text("No transfers") },
                         supportingContent = {
                             Text("Files sent between devices, uploads and folders that sync show up here.")
                         },
-                    )
+                    ) { Text("No transfers") }
                 }
             }
             model.transfersError?.let { problem ->
@@ -177,6 +175,7 @@ fun TransfersScreen(
                 item {
                     val problems = status.problems.isNotEmpty()
                     ListItem(
+                        onClick = { onOpenPage(SubPage.OFFLINE_FILES) },
                         leadingContent = {
                             IconTile(
                                 R.drawable.ic_offline_pin,
@@ -184,7 +183,6 @@ fun TransfersScreen(
                                 MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         },
-                        headlineContent = { Text(offlineTitle(status)) },
                         supportingContent = {
                             Text(
                                 offlineDetail(status),
@@ -192,8 +190,7 @@ fun TransfersScreen(
                             )
                         },
                         trailingContent = { Chevron() },
-                        modifier = Modifier.clickable { onOpenPage(SubPage.OFFLINE_FILES) },
-                    )
+                    ) { Text(offlineTitle(status)) }
                 }
             }
         }
@@ -406,7 +403,7 @@ private fun IncomingSheet(
     // Fully open, because a half-open sheet runs under the navigation bar.
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberExpandedSheetState(),
     ) {
         Column(modifier = Modifier.navigationBarsPadding()) {
             Row(
@@ -479,8 +476,8 @@ private fun SourceRow(source: UploadSource, current: CurrentUpload?, onOpen: () 
     val failing = source.problem != null || source.lastError != null
     val progress = currentProgress(current)
     ListItem(
+        onClick = onOpen,
         leadingContent = { SourceTile(source.kind) },
-        headlineContent = { Text(source.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Text(
                 current?.let { "Uploading ${it.name}${percentOf(progress)}" } ?: sourceStatus(source),
@@ -491,8 +488,7 @@ private fun SourceRow(source: UploadSource, current: CurrentUpload?, onOpen: () 
             )
         },
         trailingContent = { SourceChip(source, current) },
-        modifier = Modifier.clickable(onClick = onOpen),
-    )
+    ) { Text(source.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 private fun percentOf(progress: Float?): String =

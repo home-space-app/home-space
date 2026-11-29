@@ -6,14 +6,13 @@ use futures_util::Stream;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use db::{
-    Db, DeletedNodes, FOLDER_MIME, NewContent, NewNode, Node, NodeId, NodeKind, QuotaUsage, UserId,
-};
+use db::{Db, DeletedNodes, NewContent, Node, NodeId, QuotaUsage, UserId};
 use events::Events;
 
 use crate::{
-    BlobOp, BlobStore, BodyError, FilesError, StoreOutcome, emitted, store::StagedBlob,
-    tree::rules::numbered_folder_name,
+    BlobOp, BlobStore, BodyError, FilesError, StoreOutcome, emitted,
+    store::StagedBlob,
+    tree::{guard, rules::numbered_folder_name},
 };
 
 pub(crate) const FALLBACK_MIME: &str = "application/octet-stream";
@@ -64,16 +63,12 @@ impl ContentStore {
         parent: Option<NodeId>,
         name: &str,
     ) -> Result<Node, FilesError> {
-        let new = NewNode {
-            id: NodeId::new(),
-            parent_id: parent,
-            kind: NodeKind::Folder,
-            name: name.to_owned(),
-            size: 0,
-            sha256: None,
-            mime: FOLDER_MIME.to_owned(),
-        };
-        Ok(self.db.create_node(owner, new).await?)
+        let mut tx = self.db.transaction(owner).await?;
+        guard::hold(&mut tx).await?;
+        guard::refuse_invalid_name(&mut tx, parent, name).await?;
+        let folder = tx.insert_folder(parent, name).await?;
+        tx.commit().await?;
+        Ok(folder)
     }
 
     /// Publishes what storing a file changed, when it succeeded.
@@ -204,6 +199,7 @@ impl ContentStore {
         }
     }
 
+    /// Creates the folder `name` in `parent`, or `name (2)` and so on when it is taken.
     pub(crate) async fn save_folder(
         &self,
         owner: UserId,

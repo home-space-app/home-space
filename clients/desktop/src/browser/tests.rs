@@ -85,18 +85,34 @@ fn files_goes_home_when_already_on_the_files() {
 }
 
 #[test]
-fn the_account_menu_offers_sign_out() {
+fn the_account_menu_names_the_user_and_offers_settings_and_log_out() {
     let mut state = state_with_listing();
-    assert!(simulator(state.view()).find("Sign out").is_err());
+    assert!(simulator(state.view()).find("Log out").is_err());
 
     let _ = state.update(Message::AccountMenu(Placement::cursor(Point::ORIGIN)));
 
     let mut ui = simulator(state.view());
-    ui.click("Sign out").expect("the entry is shown");
+    assert!(ui.find("Local account").is_ok());
+    assert!(
+        ui.find(format!("Home Space {}", crate::device::VERSION).as_str())
+            .is_ok()
+    );
+    ui.click("Log out").expect("the entry is shown");
     assert!(
         ui.into_messages()
             .any(|message| matches!(message, Message::SignOut))
     );
+
+    let mut ui = simulator(state.view());
+    ui.click("Settings").expect("the entry is shown");
+    for message in ui.into_messages() {
+        let _ = state.update(message);
+    }
+    assert!(matches!(state.page, Page::Settings(_)));
+    let mut ui = simulator(state.view());
+    assert!(ui.find("Profile").is_ok());
+    assert!(ui.find("Change password").is_ok());
+    assert!(ui.find("Two-factor sign-in and passkeys").is_ok());
 }
 
 #[test]
@@ -124,6 +140,36 @@ fn a_narrow_window_keeps_the_places_as_icons() {
     let _ = state.update(Message::Resized(Size::new(600.0, 600.0)));
 
     assert!(simulator(state.view()).find("Home Space").is_err());
+}
+
+#[test]
+fn upload_opens_its_menu() {
+    let state = state_with_listing();
+
+    let mut ui = simulator(state.view());
+    ui.click("Upload").expect("the button is shown");
+    assert!(
+        ui.into_messages()
+            .any(|message| matches!(message, Message::UploadMenu(_)))
+    );
+}
+
+#[test]
+fn the_upload_menu_offers_files_or_a_folder() {
+    let mut state = state_with_listing();
+
+    let _ = state.update(Message::UploadMenu(Placement::cursor(Point::ORIGIN)));
+    assert!(matches!(state.menu, Some(Menu::Upload(_))));
+    let mut ui = simulator(state.view());
+    assert!(ui.find("Upload files…").is_ok());
+    ui.click("Upload folder…").expect("the entry is shown");
+    assert!(
+        ui.into_messages()
+            .any(|message| matches!(message, Message::UploadFolder))
+    );
+
+    let _ = state.update(Message::UploadFolder);
+    assert!(state.menu.is_none());
 }
 
 #[test]
@@ -652,6 +698,7 @@ fn nothing_can_be_created_inside_lost_and_found() {
     let _ = state.update(Message::NewFolder);
     let _ = state.update(Message::Shortcut(Shortcut::NewFolder));
     let _ = state.update(Message::Upload);
+    let _ = state.update(Message::UploadFolder);
     let _ = state.update(Message::FileHovered);
 
     assert!(state.dialog.is_none());
@@ -1583,4 +1630,606 @@ fn the_share_picker_follows_its_field_when_the_dialog_grows() {
         panic!("the picker stays open");
     };
     assert_ne!(followed, opened);
+}
+
+mod protected_folders {
+    use std::{collections::HashMap, sync::Arc};
+
+    use protocol::{FolderLock, ProtectedFolder, ProtectionState};
+    use vault_core::{FolderKeys, FolderSecret};
+
+    use super::*;
+    use crate::protected::Listed;
+
+    fn keys() -> FolderKeys {
+        FolderSecret::generate().keys().expect("keys")
+    }
+
+    fn protection(keys: &FolderKeys) -> ProtectedFolder {
+        ProtectedFolder {
+            node_id: id(FOLDER_ID),
+            lock: FolderLock::Password,
+            wrapped_secret: Vec::new().into(),
+            epoch: None,
+            kdf: None,
+            recovery_wrapped_secret: None,
+            recipient: keys.recipient().to_string(),
+            format: 1,
+            state: ProtectionState::Protected,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    /// The browser in the protected folder "Folder B", listing one file named `stored`.
+    fn in_protected_folder(keys: Option<FolderKeys>, stored: &str) -> State {
+        let mut state = state_with_listing();
+        let folder = protection(keys.as_ref().unwrap_or(&self::keys()));
+        let _ = state.update(Message::ProtectedLoaded(Ok(Listed {
+            folders: vec![folder.clone()],
+            ancestors: HashMap::new(),
+        })));
+        if let Some(keys) = keys {
+            state
+                .protected
+                .unlock(&folder, Arc::new(keys))
+                .expect("unlocked");
+        }
+        let _ = state.update(Message::Jump(Some(id(FOLDER_ID))));
+        let mut file = node(stored, NodeKind::File, FILE_ID);
+        file.parent_id = Some(id(FOLDER_ID));
+        let listing = Listing {
+            path: vec![node(FOLDER_NAME, NodeKind::Folder, FOLDER_ID)],
+            nodes: vec![file],
+        };
+        let _ = state.update(Message::Loaded(Some(id(FOLDER_ID)), Ok(listing)));
+        state
+    }
+
+    fn sealed(keys: &FolderKeys, name: &str) -> String {
+        client_core::protected::seal_name(keys, id(FOLDER_ID), NodeKind::File, name)
+            .expect("sealed")
+    }
+
+    #[test]
+    fn a_locked_folder_lists_nothing_and_offers_unlock() {
+        let state = in_protected_folder(None, "c2VhbGVk");
+
+        assert!(state.folder.listing.nodes.is_empty());
+        let mut ui = simulator(state.view());
+        assert!(ui.find("“Folder B” is locked").is_ok());
+        ui.click("Unlock…").expect("the button is shown");
+        assert!(ui.into_messages().any(
+            |message| matches!(message, Message::UnlockFolder(folder) if folder == id(FOLDER_ID))
+        ));
+    }
+
+    #[test]
+    fn nothing_is_added_to_a_locked_folder() {
+        let mut state = in_protected_folder(None, "c2VhbGVk");
+        assert_eq!(state.adding_inside().err(), Some(LOCKED));
+    }
+
+    #[test]
+    fn an_unlocked_folder_lists_its_names_opened() {
+        let keys = keys();
+        let stored = sealed(&keys, FILE_NAME);
+        let state = in_protected_folder(Some(keys), &stored);
+
+        let names: Vec<&str> = state
+            .folder
+            .listing
+            .nodes
+            .iter()
+            .map(|node| node.name.as_str())
+            .collect();
+        assert_eq!(names, [FILE_NAME]);
+        let mut ui = simulator(state.view());
+        assert!(ui.find(FILE_NAME).is_ok());
+        assert!(ui.find("Lock").is_ok());
+    }
+
+    #[test]
+    fn locking_wipes_the_keys_and_lists_nothing_again() {
+        let keys = keys();
+        let stored = sealed(&keys, FILE_NAME);
+        let mut state = in_protected_folder(Some(keys), &stored);
+
+        let _ = state.update(Message::LockFolder(id(FOLDER_ID)));
+        assert!(!state.protected.is_unlocked(id(FOLDER_ID)));
+
+        let mut file = node(&stored, NodeKind::File, FILE_ID);
+        file.parent_id = Some(id(FOLDER_ID));
+        let listing = Listing {
+            path: vec![node(FOLDER_NAME, NodeKind::Folder, FOLDER_ID)],
+            nodes: vec![file],
+        };
+        let _ = state.update(Message::Loaded(Some(id(FOLDER_ID)), Ok(listing)));
+        assert!(state.folder.listing.nodes.is_empty());
+        assert!(state.folder.protection.is_locked());
+    }
+
+    #[test]
+    fn deleting_inside_says_it_is_for_good() {
+        let keys = keys();
+        let stored = sealed(&keys, FILE_NAME);
+        let mut state = in_protected_folder(Some(keys), &stored);
+        let _ = state.update(Message::Toggle(id(FILE_ID)));
+
+        let _ = state.update(Message::Act(Action::Delete));
+
+        assert!(simulator(state.view()).find("Delete for good").is_ok());
+    }
+
+    #[test]
+    fn a_plain_copy_out_of_a_protected_folder_is_asked_once_until_it_locks() {
+        let keys = keys();
+        let stored = sealed(&keys, FILE_NAME);
+        let mut state = in_protected_folder(Some(keys), &stored);
+        let _ = state.update(Message::Toggle(id(FILE_ID)));
+
+        let _ = state.update(Message::Act(Action::OpenWith));
+        let mut ui = simulator(state.view());
+        assert!(
+            ui.find(format!("Open “{FILE_NAME}” with another app?"))
+                .is_ok()
+        );
+        drop(ui);
+        let _ = state.update(Message::Dialog(dialogs::Message::Submit));
+        assert!(state.dialog.is_none());
+        assert!(state.protected.plain_copies_allowed(id(FOLDER_ID)));
+
+        let _ = state.update(Message::Act(Action::Download));
+        assert!(state.dialog.is_none(), "agreed already");
+
+        // Locking ends the agreement; so does unlocking anew.
+        let _ = state.update(Message::LockFolder(id(FOLDER_ID)));
+        assert!(!state.protected.plain_copies_allowed(id(FOLDER_ID)));
+        let keys = self::keys();
+        let stored = sealed(&keys, FILE_NAME);
+        let mut state = in_protected_folder(Some(keys), &stored);
+        let _ = state.update(Message::Toggle(id(FILE_ID)));
+        let _ = state.update(Message::Act(Action::Download));
+        let mut ui = simulator(state.view());
+        assert!(
+            ui.find(format!("Save “{FILE_NAME}” without protection?"))
+                .is_ok()
+        );
+        ui.click("Cancel").expect("the button is shown");
+        for message in ui.into_messages() {
+            let _ = state.update(message);
+        }
+        assert!(state.dialog.is_none());
+        assert!(!state.protected.plain_copies_allowed(id(FOLDER_ID)));
+    }
+
+    #[test]
+    fn what_is_inside_is_never_shared_nor_sent() {
+        let keys = keys();
+        let stored = sealed(&keys, FILE_NAME);
+        let mut state = in_protected_folder(Some(keys), &stored);
+        let _ = state.update(Message::Toggle(id(FILE_ID)));
+        let selected = state.folder.selected();
+        let selected: Vec<&Node> = selected.iter().collect();
+
+        let enabled: Vec<Action> =
+            toolbar::actions(&selected, id(FOUND_ID), state.limits(&selected))
+                .into_iter()
+                .filter(|(_, enabled)| *enabled)
+                .map(|(action, _)| action)
+                .collect();
+        assert!(!enabled.contains(&Action::Share));
+        assert!(!enabled.contains(&Action::Send));
+        assert!(enabled.contains(&Action::Download));
+    }
+
+    #[test]
+    fn the_menu_of_a_protected_folder_unlocks_it_or_locks_it() {
+        let keys = keys();
+        let mut state = state_with_listing();
+        let folder = protection(&keys);
+        let _ = state.update(Message::ProtectedLoaded(Ok(Listed {
+            folders: vec![folder.clone()],
+            ancestors: HashMap::new(),
+        })));
+        let listed = node(FOLDER_NAME, NodeKind::Folder, FOLDER_ID);
+        let labels = |state: &State| -> Vec<&'static str> {
+            state
+                .protect_entries(&[&listed])
+                .into_iter()
+                .map(|entry| entry.label)
+                .collect()
+        };
+        assert_eq!(labels(&state), ["Unlock…"]);
+
+        state
+            .protected
+            .unlock(&folder, Arc::new(keys))
+            .expect("unlocked");
+        assert_eq!(labels(&state), ["Lock", "Change password…", "Unprotect…"]);
+    }
+
+    #[test]
+    fn a_link_to_a_locked_folder_opens_it_and_asks_for_its_password() {
+        let mut state = state_with_listing();
+        let folder = protection(&keys());
+        let _ = state.update(Message::ProtectedLoaded(Ok(Listed {
+            folders: vec![folder],
+            ancestors: HashMap::new(),
+        })));
+        let link = AppLink::folder("http://localhost", id(FOLDER_ID)).expect("link");
+
+        let _ = state.update(Message::OpenLink(link));
+        assert_eq!(state.folder.id, Some(id(FOLDER_ID)));
+        let listing = Listing {
+            path: vec![node(FOLDER_NAME, NodeKind::Folder, FOLDER_ID)],
+            nodes: Vec::new(),
+        };
+        let _ = state.update(Message::Loaded(Some(id(FOLDER_ID)), Ok(listing)));
+
+        assert!(state.protect.is_some());
+        assert!(simulator(state.view()).find("Unlock “Folder B”").is_ok());
+    }
+
+    #[test]
+    fn a_link_to_another_server_opens_nothing_and_says_so() {
+        let mut state = state_with_listing();
+        let link = AppLink::folder("https://elsewhere.example.com", id(FOLDER_ID)).expect("link");
+
+        let _ = state.update(Message::OpenLink(link));
+
+        assert_eq!(state.folder.id, None);
+        assert!(
+            state
+                .folder
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("another server"))
+        );
+    }
+
+    fn vault(keys: &[&str], recovery: bool) -> protocol::Vault {
+        let unlocker = |kind, name: Option<&str>, n: u8| protocol::VaultUnlocker {
+            id: Uuid::from_bytes([n; 16]),
+            kind,
+            name: name.map(str::to_owned),
+            credential_id: name.map(|_| vec![n; 16].into()),
+            rp_id: name.map(|_| "localhost".to_owned()),
+            prf_salt: name.map(|_| vec![n; 32].into()),
+            wrapped_vault_key: vec![0; protocol::WRAPPED_LEN].into(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+        };
+        let mut unlockers: Vec<protocol::VaultUnlocker> = keys
+            .iter()
+            .zip(1u8..)
+            .map(|(name, n)| unlocker(protocol::UnlockerKind::SecurityKey, Some(name), n))
+            .collect();
+        if recovery {
+            unlockers.push(unlocker(protocol::UnlockerKind::Recovery, None, 99));
+        }
+        protocol::Vault {
+            epoch: 1,
+            unlockers,
+        }
+    }
+
+    fn vault_loaded(state: &mut State, vault: Option<protocol::Vault>) {
+        let _ = state.update(Message::Protect(protect::Message::VaultLoaded(Ok(vault))));
+    }
+
+    #[test]
+    fn a_security_key_folder_asks_for_the_pin_or_the_recovery_key() {
+        let mut state = state_with_listing();
+        let mut folder = protection(&keys());
+        folder.lock = FolderLock::SecurityKey;
+        folder.epoch = Some(1);
+        let _ = state.update(Message::ProtectedLoaded(Ok(Listed {
+            folders: vec![folder],
+            ancestors: HashMap::new(),
+        })));
+        let _ = state.update(Message::UnlockFolder(id(FOLDER_ID)));
+        vault_loaded(&mut state, Some(vault(&["YubiKey"], true)));
+
+        let mut ui = simulator(state.view());
+        assert!(ui.find("Unlock “Folder B”").is_ok());
+        assert!(ui.find("Looking for your encryption key…").is_ok());
+        drop(ui);
+        let _ = state.update(Message::Protect(protect::Message::Told(
+            "Plug in “YubiKey”, the key you already have.".to_owned(),
+        )));
+        assert!(
+            simulator(state.view())
+                .find("Plug in “YubiKey”, the key you already have.")
+                .is_ok()
+        );
+
+        let _ = state.update(Message::Protect(protect::Message::KeyFound(Ok(0))));
+        let mut ui = simulator(state.view());
+        assert!(ui.find("Enter the PIN of “YubiKey”.").is_ok());
+        assert!(ui.find("PIN of “YubiKey”").is_ok());
+        ui.click("Lost your security key?")
+            .expect("offered with a recovery key");
+        for message in ui.into_messages() {
+            let _ = state.update(message);
+        }
+
+        let mut ui = simulator(state.view());
+        assert!(ui.find("Recovery key").is_ok());
+        assert!(ui.find("PIN of “YubiKey”").is_err());
+    }
+
+    #[test]
+    fn protecting_with_a_security_key_explains_it_then_asks_for_the_pin_of_the_key_found() {
+        let mut state = state_with_listing();
+        let folder = node(FOLDER_NAME, NodeKind::Folder, FOLDER_ID);
+        let _ = state.update(Message::ProtectWithKey(folder.clone()));
+        vault_loaded(&mut state, None);
+
+        let mut ui = simulator(state.view());
+        assert!(ui.find("Protect “Folder B”").is_ok());
+        assert!(ui.find(protect::NO_KEY).is_ok());
+        assert!(ui.find("Protect").is_err(), "nothing to protect with");
+        ui.click("Go to Account").expect("offered without a key");
+        for message in ui.into_messages() {
+            let _ = state.update(message);
+        }
+        assert!(state.protect.is_none());
+        assert!(matches!(state.page, Page::Settings(_)));
+
+        let _ = state.update(Message::ProtectWithKey(folder.clone()));
+        vault_loaded(&mut state, Some(vault(&["YubiKey"], false)));
+        let mut ui = simulator(state.view());
+        assert!(ui.find(protect::ABOUT).is_ok());
+        assert!(ui.find(protect::ONE_KEY).is_ok());
+        assert!(
+            ui.find("PIN of “YubiKey”").is_err(),
+            "asked once the user goes on"
+        );
+        assert!(
+            ui.find("Add a key…").is_err(),
+            "keys are added in the settings"
+        );
+        ui.click("Protect").expect("the button is shown");
+        for message in ui.into_messages() {
+            let _ = state.update(message);
+        }
+        assert!(
+            simulator(state.view())
+                .find("Looking for your encryption key…")
+                .is_ok()
+        );
+        let _ = state.update(Message::Protect(protect::Message::KeyFound(Ok(0))));
+        let mut ui = simulator(state.view());
+        assert!(ui.find("Enter the PIN of “YubiKey”.").is_ok());
+        assert!(
+            ui.find(protect::ONE_KEY).is_err(),
+            "the warning was on the first step"
+        );
+        drop(ui);
+
+        // Several keys: the first found is the one asked for.
+        let _ = state.update(Message::ProtectWithKey(folder));
+        vault_loaded(&mut state, Some(vault(&["YubiKey", "Spare"], false)));
+        assert!(simulator(state.view()).find(protect::ONE_KEY).is_err());
+        let _ = state.update(Message::Protect(protect::Message::Submit));
+        let _ = state.update(Message::Protect(protect::Message::KeyFound(Ok(1))));
+        assert!(
+            simulator(state.view())
+                .find("Enter the PIN of “Spare”.")
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_look_for_a_key_that_failed_can_run_again() {
+        let mut state = state_with_listing();
+        let folder = node(FOLDER_NAME, NodeKind::Folder, FOLDER_ID);
+        let _ = state.update(Message::ProtectWithKey(folder));
+        vault_loaded(&mut state, Some(vault(&["YubiKey"], true)));
+        let _ = state.update(Message::Protect(protect::Message::Submit));
+        let _ = state.update(Message::Protect(protect::Message::KeyFound(Err(Some(
+            "No security key was plugged in in time.".to_owned(),
+        )))));
+
+        let mut ui = simulator(state.view());
+        assert!(ui.find("No security key was plugged in in time.").is_ok());
+        ui.click("Look again")
+            .expect("offered once the look failed");
+        for message in ui.into_messages() {
+            let _ = state.update(message);
+        }
+        assert!(
+            simulator(state.view())
+                .find("No security key was plugged in in time.")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn adding_a_key_opens_the_vault_with_one_already_there_or_starts_it() {
+        let mut state = state_with_listing();
+        let (dialog, _) = protect::Dialog::add_key(&state.client, Some(vault(&["YubiKey"], true)));
+        state.protect = Some(dialog);
+
+        let mut ui = simulator(state.view());
+        assert!(ui.find("PIN of the new key").is_ok());
+        assert!(ui.find("PIN of a key you already have").is_ok());
+        ui.click("Use the recovery key").expect("there is one");
+        for message in ui.into_messages() {
+            let _ = state.update(message);
+        }
+        assert!(simulator(state.view()).find("Recovery key").is_ok());
+
+        let (dialog, _) = protect::Dialog::add_key(&state.client, None);
+        state.protect = Some(dialog);
+        let mut ui = simulator(state.view());
+        assert!(ui.find("PIN of the new key").is_ok());
+        assert!(
+            ui.find("PIN of a key you already have").is_err(),
+            "the first key starts the vault"
+        );
+        ui.click("Cancel").expect("the button is shown");
+        for message in ui.into_messages() {
+            let _ = state.update(message);
+        }
+        assert!(state.protect.is_none(), "closed, back to the settings");
+    }
+
+    fn remove_first_key(state: &mut State, vault: protocol::Vault) {
+        let first = Uuid::from_bytes([1; 16]);
+        let (dialog, _) =
+            protect::Dialog::remove_key(&state.client, vault, first).expect("the first key");
+        state.protect = Some(dialog);
+        let _ = state.update(Message::Protect(protect::Message::Lost(true)));
+    }
+
+    /// Asks to remove the first key of `vault` while `folders` are protected.
+    fn remove_with_folders(
+        state: &mut State,
+        vault: protocol::Vault,
+        folders: Vec<ProtectedFolder>,
+    ) {
+        let first = Uuid::from_bytes([1; 16]);
+        let (dialog, _) =
+            protect::Dialog::remove_key(&state.client, vault, first).expect("the first key");
+        state.protect = Some(dialog);
+        let _ = state.update(Message::Protect(protect::Message::FoldersLoaded(Ok(
+            folders,
+        ))));
+    }
+
+    #[test]
+    fn removing_the_last_key_of_protected_folders_warns_first() {
+        let mut state = state_with_listing();
+        let mut folder = protection(&keys());
+        folder.lock = FolderLock::SecurityKey;
+        folder.epoch = Some(1);
+
+        // With a recovery key, it goes once the user says they still have it.
+        remove_with_folders(&mut state, vault(&["YubiKey"], true), vec![folder.clone()]);
+        let mut ui = simulator(state.view());
+        assert!(ui.find("Remove your last encryption key?").is_ok());
+        assert!(ui.find("I have it, remove the key").is_ok());
+        drop(ui);
+
+        // Without one, only removing the folders' protection first is offered, then its PIN.
+        remove_with_folders(&mut state, vault(&["YubiKey"], false), vec![folder.clone()]);
+        let mut ui = simulator(state.view());
+        assert!(ui.find("Remove your last encryption key?").is_ok());
+        assert!(ui.find("I have it, remove the key").is_err());
+        ui.click("Remove folder protection").expect("offered");
+        for message in ui.into_messages() {
+            let _ = state.update(message);
+        }
+        assert!(simulator(state.view()).find("PIN of “YubiKey”").is_ok());
+
+        // Another key still opens them, or there are none: no warning.
+        remove_with_folders(
+            &mut state,
+            vault(&["YubiKey", "Spare"], false),
+            vec![folder],
+        );
+        let mut ui = simulator(state.view());
+        assert!(ui.find("Remove “YubiKey”?").is_ok());
+        assert!(ui.find("Remove your last encryption key?").is_err());
+        drop(ui);
+        remove_with_folders(&mut state, vault(&["YubiKey"], false), Vec::new());
+        assert!(simulator(state.view()).find("Remove “YubiKey”?").is_ok());
+    }
+
+    #[test]
+    fn a_phone_is_removed_like_a_key() {
+        let state = state_with_listing();
+        let mut vault = vault(&["YubiKey"], true);
+        let phone = Uuid::from_bytes([7; 16]);
+        vault.unlockers.push(protocol::VaultUnlocker {
+            id: phone,
+            kind: protocol::UnlockerKind::Device,
+            name: Some("Pixel".to_owned()),
+            credential_id: Some(b"homespace-vault-1".to_vec().into()),
+            rp_id: None,
+            prf_salt: Some(vec![7; 32].into()),
+            wrapped_vault_key: vec![0; protocol::WRAPPED_LEN].into(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+        });
+        assert!(protect::Dialog::remove_key(&state.client, vault, phone).is_some());
+    }
+
+    #[test]
+    fn removing_a_lost_key_replaces_the_vault_key_with_every_key_that_stays() {
+        let mut state = state_with_listing();
+        remove_first_key(&mut state, vault(&["YubiKey", "Spare", "Desk"], true));
+        let mut ui = simulator(state.view());
+        assert!(ui.find("Remove “YubiKey”?").is_ok());
+        assert!(ui.find("PIN of “Spare”").is_ok());
+        assert!(ui.find("PIN of “Desk”").is_ok());
+        assert!(ui.find("PIN of “YubiKey”").is_err());
+        assert!(ui.find("Remove and replace the vault key").is_ok());
+        assert!(
+            ui.find("Your recovery key is replaced as well; the new one is shown once.")
+                .is_ok()
+        );
+        drop(ui);
+        // Not before every PIN is typed.
+        let _ = state.update(Message::Protect(protect::Message::Input(
+            protect::Field::KeyPin(0),
+            "1234".to_owned(),
+        )));
+        let _ = state.update(Message::Protect(protect::Message::Submit));
+        assert!(
+            simulator(state.view())
+                .find("Remove and replace the vault key")
+                .is_ok(),
+            "still waiting for the PIN of Desk"
+        );
+
+        // The last key, with a recovery key: the recovery key opens the vault.
+        remove_first_key(&mut state, vault(&["YubiKey"], true));
+        let mut ui = simulator(state.view());
+        assert!(ui.find("Recovery key").is_ok());
+        drop(ui);
+
+        // The last key and nothing else: nothing to replace the vault key with.
+        remove_first_key(&mut state, vault(&["YubiKey"], false));
+        let mut ui = simulator(state.view());
+        assert!(
+            ui.find("Nothing else opens your vault, so there is nothing to replace its key with.")
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn unplugging_the_security_key_locks_the_folder_it_unlocked() {
+        let keys = keys();
+        let stored = sealed(&keys, FILE_NAME);
+        let mut state = in_protected_folder(Some(keys), &stored);
+        state
+            .protected
+            .unlocked_with_key(id(FOLDER_ID), "/dev/hidraw2".to_owned());
+
+        let _ = state.update(Message::KeysPlugged(vec!["/dev/hidraw2".to_owned()]));
+        assert!(state.protected.is_unlocked(id(FOLDER_ID)));
+
+        let _ = state.update(Message::KeysPlugged(Vec::new()));
+        assert!(!state.protected.is_unlocked(id(FOLDER_ID)));
+    }
+
+    #[test]
+    fn a_link_names_the_same_server_whatever_its_path() {
+        assert!(same_server(
+            "https://files.example.com/",
+            "https://files.example.com"
+        ));
+        assert!(same_server(
+            "http://localhost:8080/x",
+            "http://localhost:8080"
+        ));
+        assert!(!same_server(
+            "https://files.example.com",
+            "http://files.example.com"
+        ));
+        assert!(!same_server(
+            "https://a.example.com",
+            "https://b.example.com"
+        ));
+    }
 }

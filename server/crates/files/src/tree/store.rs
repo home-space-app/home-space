@@ -6,7 +6,7 @@ use time::OffsetDateTime;
 use db::{Db, NewContent, Node, NodeId, NodeKind, Tx, UserId};
 
 use super::{
-    StoreOptions, StoreOutcome,
+    StoreOptions, StoreOutcome, guard,
     rules::{ContentFate, not_after, numbered_file_name, same_content},
 };
 use crate::FilesError;
@@ -26,7 +26,9 @@ pub(crate) async fn store_file(
 ) -> Result<StoreOutcome, FilesError> {
     let content = not_after(content, OffsetDateTime::now_utc());
     let mut tx = db.transaction(owner).await?;
+    guard::hold(&mut tx).await?;
     tx.require_folder(parent).await?;
+    guard::refuse_invalid_name(&mut tx, parent, name).await?;
     let existing = tx.find_sibling(parent, NodeKind::File, name, None).await?;
     let (existing, name) = match existing {
         Some(file) if options.keep_both && Some(file.id) != options.version_of => {
@@ -68,7 +70,7 @@ pub(crate) async fn replace_content(
 /// Where a file goes that must not become a version of a different one: `name`, or else
 /// `name (1).ext`, `name (2).ext` and so on, up to the first free name. Identical content at any
 /// of them is that same file arriving again, such as a retry after a lost response, and is
-/// returned instead.
+/// returned instead. Returns the name it goes under.
 async fn place_beside(
     tx: &mut Tx,
     parent: Option<NodeId>,
@@ -85,7 +87,9 @@ async fn place_beside(
             Some(file) if same_content(&file, content.size, Some(&content.sha256)) => {
                 return Ok((Some(file), candidate));
             }
-            Some(_) => candidate = numbered_file_name(name, number),
+            Some(_) => {
+                candidate = numbered_file_name(name, number);
+            }
         }
     }
     Err(FilesError::Conflict)

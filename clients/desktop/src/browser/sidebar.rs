@@ -154,6 +154,7 @@ impl State {
             .push(version)
             .push(syncing::status_card(
                 self.syncing.status(),
+                self.syncing.is_paused(),
                 compact,
                 matches!(self.page, Page::SyncSettings),
             ))

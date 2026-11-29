@@ -12,27 +12,44 @@ use client_core::format::sanitize_component;
 use sync_core::{Base, hash_file};
 
 use super::Message;
-use crate::transfers::{self, DownloadFile, UploadPlan};
+use crate::{
+    protected::{Inside, files as protected_files},
+    transfers::{self, DownloadFile, UploadPlan},
+};
 
 const TEMP_FOLDER: &str = "home-space";
 
-/// Asks for files to upload into `parent` and plans their transfer.
-pub fn pick_upload(parent: Option<NodeId>) -> Task<Message> {
-    Task::perform(
-        async move {
-            match rfd::AsyncFileDialog::new().pick_files().await {
-                Some(handles) => {
-                    let paths = handles
-                        .iter()
-                        .map(|handle| handle.path().to_path_buf())
-                        .collect();
-                    transfers::plan_upload(paths).await
+/// What the upload dialog lets the user pick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picking {
+    Files,
+    /// Folders, uploaded with everything in them.
+    Folders,
+}
+
+/// Asks for files or folders to upload into `parent` and plans their transfer.
+pub fn pick_upload(parent: Option<NodeId>, picking: Picking) -> Task<Message> {
+    crate::file_dialog::over_window(|dialog| dialog).then(move |dialog| {
+        Task::perform(
+            async move {
+                let picked = match picking {
+                    Picking::Files => dialog.pick_files().await,
+                    Picking::Folders => dialog.pick_folders().await,
+                };
+                match picked {
+                    Some(handles) => {
+                        let paths = handles
+                            .iter()
+                            .map(|handle| handle.path().to_path_buf())
+                            .collect();
+                        transfers::plan_upload(paths).await
+                    }
+                    None => Ok(UploadPlan::default()),
                 }
-                None => Ok(UploadPlan::default()),
-            }
-        },
-        move |result| Message::UploadPlanned(parent, result),
-    )
+            },
+            move |result| Message::UploadPlanned(parent, result),
+        )
+    })
 }
 
 /// Plans the upload of dropped `paths` into `parent`.
@@ -42,40 +59,55 @@ pub fn plan_upload(parent: Option<NodeId>, paths: Vec<PathBuf>) -> Task<Message>
     })
 }
 
-/// Asks where to save `nodes` and plans their download.
-pub fn download(client: &Client, nodes: Vec<Node>) -> Task<Message> {
+/// Asks where to save `nodes` and plans their download; `inside` decrypts them when they are in
+/// an unlocked protected folder.
+pub fn download(client: &Client, nodes: Vec<Node>, inside: Option<Inside>) -> Task<Message> {
     match nodes.as_slice() {
         [node] if node.kind == NodeKind::File => {
             let node = node.clone();
-            Task::perform(
-                async move {
-                    let handle = rfd::AsyncFileDialog::new()
-                        .set_file_name(&node.name)
-                        .save_file()
-                        .await;
-                    Ok(handle
-                        .map(|handle| {
-                            vec![DownloadFile::replacing(&node, handle.path().to_path_buf())]
-                        })
-                        .unwrap_or_default())
+            let name = node.name.clone();
+            crate::file_dialog::over_window(move |dialog| dialog.set_file_name(name)).then(
+                move |dialog| {
+                    let (node, inside) = (node.clone(), inside.clone());
+                    Task::perform(
+                        async move {
+                            let handle = dialog.save_file().await;
+                            Ok(handle
+                                .map(|handle| {
+                                    vec![
+                                        DownloadFile::replacing(&node, handle.path().to_path_buf())
+                                            .decrypting(inside),
+                                    ]
+                                })
+                                .unwrap_or_default())
+                        },
+                        Message::DownloadPlanned,
+                    )
                 },
-                Message::DownloadPlanned,
             )
         }
         _ => {
             let client = client.clone();
-            Task::perform(
-                async move {
-                    match rfd::AsyncFileDialog::new().pick_folder().await {
-                        Some(folder) => {
-                            transfers::plan_download(client, nodes, folder.path().to_path_buf())
+            crate::file_dialog::over_window(|dialog| dialog).then(move |dialog| {
+                let (client, nodes, inside) = (client.clone(), nodes.clone(), inside.clone());
+                Task::perform(
+                    async move {
+                        match dialog.pick_folder().await {
+                            Some(folder) => {
+                                transfers::plan_download(
+                                    client,
+                                    nodes,
+                                    folder.path().to_path_buf(),
+                                    inside,
+                                )
                                 .await
+                            }
+                            None => Ok(Vec::new()),
                         }
-                        None => Ok(Vec::new()),
-                    }
-                },
-                Message::DownloadPlanned,
-            )
+                    },
+                    Message::DownloadPlanned,
+                )
+            })
         }
     }
 }
@@ -87,6 +119,22 @@ pub fn temp_target(node: &Node) -> PathBuf {
         .join(TEMP_FOLDER)
         .join(node.id.0.to_string())
         .join(sanitize_component(&node.name))
+}
+
+/// Opens the file `node` of an unlocked protected folder with the default app, from a copy
+/// decrypted into the private folder, which is deleted when the folder locks.
+pub fn open_protected(node: &Node, inside: Inside) -> Task<Message> {
+    let node = node.clone();
+    Task::perform(
+        async move {
+            let target =
+                protected_files::opened_path(inside.root, &node).map_err(|err| err.to_string())?;
+            Ok(vec![
+                DownloadFile::opening(&node, target).decrypting(Some(inside)),
+            ])
+        },
+        Message::DownloadPlanned,
+    )
 }
 
 /// The copy of a file in a synced folder, on disk.

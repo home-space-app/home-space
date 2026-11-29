@@ -97,6 +97,17 @@ async fn copy(
     ApiPath(id): ApiPath<Uuid>,
     ApiJson(request): ApiJson<CopyShared>,
 ) -> Result<Json<Vec<Node>>, ApiError> {
+    if let Some(parent) = request.parent_id {
+        tenant
+            .vault
+            .refuse_protected(
+                user.id,
+                &[parent],
+                "Shared items cannot be copied into a protected folder, where they would be \
+                 unencrypted.",
+            )
+            .await?;
+    }
     let saved = tenant
         .shares
         .copy_received(

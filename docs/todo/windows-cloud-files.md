@@ -36,8 +36,8 @@ side:
   theme and the "open in Explorer" call; no `windows` crate dependency yet.
 - **Packaging.** `build-release.sh windows` zips `HomeSpace.exe`. There is no installer, no code
   signing, and `release.yml` has no Windows job (it builds macOS, Linux and Android).
-- **Data directory.** `session::data_dir()` is `$HOME/.local/share/home-space`. `HOME` is usually
-  not set on Windows, so this needs `%LOCALAPPDATA%\HomeSpace` before anything here.
+- **Data directory.** `session::data_dir()` is `%LOCALAPPDATA%\HomeSpace` on Windows, which has no
+  `HOME`, and `$HOME/.local/share/home-space` elsewhere.
 - **Session.** One refresh token, in the Credential Manager with the `keyring` feature or in a file
   without it. Refresh tokens are single use.
 - **Live updates.** The websocket (`clients/desktop/src/events.rs`) delivers `NodeCreated`,

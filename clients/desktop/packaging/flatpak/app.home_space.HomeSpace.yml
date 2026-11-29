@@ -22,6 +22,12 @@ finish-args:
   - --filesystem=home
   # The session is kept in the Secret Service keyring (the build enables `keyring`).
   - --talk-name=org.freedesktop.secrets
+  # The tray icon, which keeps the app running once its window is closed, and the notifications
+  # it shows meanwhile. Starting at login goes through the Background portal.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.Notifications
+  # Security keys for protected folders are reached over hidraw, which only `all` exposes.
+  - --device=all
 modules:
   - name: home-space
     buildsystem: simple
@@ -39,7 +45,7 @@ modules:
       - install -Dm644 clients/desktop/packaging/home-space.desktop
         /app/share/applications/app.home_space.HomeSpace.desktop
       - desktop-file-edit
-        --set-key=Exec --set-value=home-space
+        --set-key=Exec --set-value='home-space %u'
         --set-icon=app.home_space.HomeSpace
         --set-key=StartupWMClass --set-value=app.home_space.HomeSpace
         /app/share/applications/app.home_space.HomeSpace.desktop
@@ -64,4 +70,5 @@ modules:
           - clients/target
           - server/target
           - shared/protocol/target
+          - shared/vault-core/target
       - cargo-sources.json

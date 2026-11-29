@@ -34,6 +34,9 @@ pub enum FilesError {
     /// The name is empty, too long or contains forbidden characters.
     #[error("invalid name")]
     InvalidName,
+    /// Not allowed for what a protected folder holds; the text says why.
+    #[error("{0}")]
+    Protected(&'static str),
     /// A folder cannot be moved into itself or its descendants.
     #[error("cannot move a folder into itself")]
     Cycle,
@@ -98,6 +101,7 @@ impl AsProblem for FilesError {
             Self::Conflict => ProblemType::NameTaken,
             Self::InvalidName => ProblemType::InvalidName,
             Self::Cycle => ProblemType::MoveIntoItself,
+            Self::Protected(_) => ProblemType::Protected,
             Self::LostAndFound => ProblemType::LostAndFound,
             Self::NotAFile => ProblemType::NotAFile,
             Self::BodyInterrupted => ProblemType::BodyInterrupted,

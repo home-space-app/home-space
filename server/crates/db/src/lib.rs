@@ -14,6 +14,13 @@ macro_rules! visible {
     };
 }
 
+/// A condition on the node `$alias` (its table or alias): not inside a protected folder.
+macro_rules! unprotected {
+    ($alias:literal) => {
+        concat!("NOT in_protected_folder(", $alias, ".id)")
+    };
+}
+
 mod accounts;
 mod browser_logins;
 mod changes;
@@ -28,6 +35,7 @@ mod oidc;
 mod refresh_tokens;
 mod search;
 mod second_factors;
+mod secrets_keys;
 mod sessions;
 mod shares;
 mod storage;
@@ -37,6 +45,7 @@ mod trash;
 mod tx;
 mod uploads;
 mod users;
+mod vaults;
 mod versions;
 mod webauthn;
 
@@ -47,13 +56,14 @@ pub use devices::{Device, NewDevice, TargetDevice};
 pub use duplicates::OutdatedRow;
 pub use error::DbError;
 pub use login_codes::LoginCode;
-pub use models::{FileVersion, Node, RefreshToken, User};
+pub use models::{FileVersion, Node, PasswordSet, RefreshToken, User};
 pub use nodes::{DeletedNodes, FOLDER_MIME, FileState, NewContent, NewNode, NodeProperties};
 pub use oidc::OidcPending;
 pub use protocol::{NodeId, NodeKind, OnConflict, Patch, SharePermission, UserId};
 pub use search::{ContentState, RankedNode};
 pub use second_factors::{PendingLogin, SecondFactorState, StoredTotp};
-pub use sessions::{Authentication, LiveSession};
+pub use secrets_keys::{SealedSecrets, SealedTotp, SecretsRotation};
+pub use sessions::{Authentication, Confirmation, LiveSession};
 pub use shares::{
     NewShareLink, NewUserShare, OwnedShare, ReceivedShare, ShareLink, ShareRecipient, ShareUpdate,
     SharedAccess, SharedRoot,
@@ -67,8 +77,13 @@ pub use transfers::{
 pub use trash::{LOST_AND_FOUND, SpecialFolders, TrashedNode};
 pub use tx::Tx;
 pub use uploads::{NewUpload, Upload};
+pub use vaults::{
+    DeviceKey, FolderKey, KeyLock, NewPassword, NewProtection, NewUnlocker, PasswordLock,
+    ProtectError, ProtectRefusal, Rewrapped, StoredKdf, StoredProtection, StoredUnlocker,
+    StoredVault, UnlockerSource,
+};
 pub use webauthn::{
-    Ceremony, MAX_WEBAUTHN_CREDENTIALS, NewCeremony, NewCredential, StoredCredential,
+    Ceremony, CeremonyKind, MAX_WEBAUTHN_CREDENTIALS, NewCeremony, NewCredential, StoredCredential,
 };
 
 use sqlx::{

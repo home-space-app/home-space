@@ -14,6 +14,7 @@ use crate::{
         Login, OidcCallback, PublicSharePage, SearchPage, SettingsPage, SharedWithMePage,
         SharesPage, Shell, TransferList, TransfersPage, TrashPage,
     },
+    protected,
     session::Auth,
     update::UpdateToast,
     uploads::{Sending, UploadItem, UploadPanel},
@@ -28,7 +29,17 @@ pub fn App() -> impl IntoView {
     incoming::provide_incoming();
     leave_guard::provide();
     reconfirm::provide();
+    let vault = protected::provide(auth);
     let hub = events::provide_hub();
+    // A folder protected, changed or unprotected in another client.
+    events::use_events(move |event| {
+        if matches!(
+            event,
+            protocol::Event::ProtectionChanged { .. } | protocol::Event::Resync
+        ) {
+            vault.reload();
+        }
+    });
     Effect::new(move |_| {
         if auth.user.read().is_some() {
             hub.with_value(events::Hub::start);

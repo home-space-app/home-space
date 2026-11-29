@@ -36,6 +36,7 @@ import uniffi.homespace_core.VersionCheck
 import uniffi.homespace_core.VersionTone
 import uniffi.homespace_core.newVersion
 import uniffi.homespace_core.updateLabels
+import androidx.core.content.edit
 
 private val DOT_SIZE = 8.dp
 private val SMALL_DOT_SIZE = 6.dp
@@ -54,7 +55,7 @@ object UpdatePrefs {
     fun checks(context: Context): Boolean = prefs(context).getBoolean(CHECK, true)
 
     fun setChecks(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean(CHECK, on).apply()
+        prefs(context).edit { putBoolean(CHECK, on) }
         if (!on) UpdateCheck.offer = null
     }
 
@@ -62,7 +63,7 @@ object UpdatePrefs {
 
     /** Skips `version`: only a newer release is offered from now on. */
     fun skip(context: Context, version: String) {
-        prefs(context).edit().putString(SKIPPED, version).apply()
+        prefs(context).edit { putString(SKIPPED, version) }
         UpdateCheck.offer = null
     }
 
@@ -70,7 +71,7 @@ object UpdatePrefs {
     fun bannerDismissedFor(context: Context): String? = prefs(context).getString(BANNER_DISMISSED, null)
 
     fun dismissBanner(context: Context, serverVersion: String?) {
-        prefs(context).edit().putString(BANNER_DISMISSED, serverVersion.orEmpty()).apply()
+        prefs(context).edit { putString(BANNER_DISMISSED, serverVersion.orEmpty()) }
     }
 }
 

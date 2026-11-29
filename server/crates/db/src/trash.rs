@@ -83,8 +83,15 @@ impl Tx {
     }
 
     /// Moves the files at or below `node` to the recycle bin `trash_id`, each remembering its
-    /// path, and removes the folders they leave. Returns the binned files.
-    pub async fn bin(&mut self, node: &Node, trash_id: NodeId) -> Result<Vec<Node>, DbError> {
+    /// path, and removes the folders they leave. Returns the binned files, and what was deleted
+    /// for good: files inside a protected folder, of either lock, skip the bin, since they are
+    /// stored encrypted (see docs/todo/protected-folders.md).
+    pub async fn bin(
+        &mut self,
+        node: &Node,
+        trash_id: NodeId,
+    ) -> Result<(Vec<Node>, DeletedNodes), DbError> {
+        let purged = purge_protected_files(&mut self.conn, self.owner, node.id).await?;
         let binned = bin_subtree(&mut self.conn, self.owner, node, trash_id).await?;
         // The files have left the folders, so removing them takes nothing else along.
         sqlx::query("DELETE FROM nodes WHERE id = $1 AND owner_id = $2 AND kind = 'folder'")
@@ -92,7 +99,7 @@ impl Tx {
             .bind(self.owner)
             .execute(&mut *self.conn)
             .await?;
-        Ok(binned)
+        Ok((binned, purged))
     }
 
     /// Locks the binned files among `ids`, ordered by when they were binned. Ids of live
@@ -206,6 +213,44 @@ async fn special_folders(
     .fetch_one(conn)
     .await?;
     Ok(folders)
+}
+
+/// Deletes for good the files at or below `node` that are inside a protected folder, with their
+/// versions.
+async fn purge_protected_files(
+    conn: &mut PgConnection,
+    owner: UserId,
+    node: NodeId,
+) -> Result<DeletedNodes, DbError> {
+    let files = sqlx::query_scalar::<_, NodeId>(
+        "WITH RECURSIVE subtree AS ( \
+             SELECT id, kind FROM nodes WHERE id = $1 AND owner_id = $2 \
+             UNION ALL \
+             SELECT n.id, n.kind FROM nodes n JOIN subtree s ON n.parent_id = s.id \
+         ) SELECT s.id FROM subtree s \
+         WHERE s.kind = 'file' AND in_protected_folder(s.id)",
+    )
+    .bind(node)
+    .bind(owner)
+    .fetch_all(&mut *conn)
+    .await?;
+    if files.is_empty() {
+        return Ok(DeletedNodes::default());
+    }
+    let raw = files.iter().map(|file| file.0).collect::<Vec<Uuid>>();
+    let versions = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM file_versions WHERE owner_id = $1 AND node_id = ANY($2)",
+    )
+    .bind(owner)
+    .bind(&raw)
+    .fetch_all(&mut *conn)
+    .await?;
+    sqlx::query("DELETE FROM nodes WHERE owner_id = $1 AND id = ANY($2)")
+        .bind(owner)
+        .bind(raw)
+        .execute(conn)
+        .await?;
+    Ok(DeletedNodes { files, versions })
 }
 
 /// Deletes the binned files of `owner`, or just `only`, with their versions.

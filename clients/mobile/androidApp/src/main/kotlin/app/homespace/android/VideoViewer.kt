@@ -1,9 +1,12 @@
 package app.homespace.android
 
+import android.net.Uri
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,12 +35,14 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.homespace_core.CoreClient
 import uniffi.homespace_core.CoreException
 import uniffi.homespace_core.Entry
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val CANNOT_PLAY = "This phone can't play this video. Download it to open it in another app."
 /** A failure this soon after a URL starts is the file, not an expired stream ticket. */
@@ -52,12 +57,23 @@ class VideoViewerState(override val entry: Entry) : OpenViewer {
 
 @Composable
 internal fun VideoViewerScreen(session: Session.SignedIn, model: SessionViewModel, state: VideoViewerState) {
+    val decrypting = remember(state.entry.id) { DecryptProgress() }
+    DisposableEffect(decrypting) {
+        // The core makes the copy without the screen's coroutine, so it is told to stop.
+        onDispose { decrypting.stop = true }
+    }
     VideoScreen(
         key = state.entry.id,
         title = state.entry.name,
         onBack = model::closeViewer,
-        streamUrl = { session.client.streamUrl(state.entry.id) },
+        // A video in a protected folder plays from a copy decrypted on this phone, which goes
+        // when the folder locks; any other streams from the server.
+        streamUrl = {
+            session.client.decryptedCopy(state.entry.id, decrypting)?.let { Uri.fromFile(File(it)).toString() }
+                ?: session.client.streamUrl(state.entry.id)
+        },
         onSessionEnded = model::onSessionEnded,
+        decrypting = decrypting.takeIf { it.active },
     )
 }
 
@@ -74,6 +90,8 @@ internal fun VideoScreen(
     onBack: () -> Unit,
     streamUrl: suspend () -> String,
     onSessionEnded: () -> Unit,
+    /** How far its decrypted copy has come, for a video in a protected folder. */
+    decrypting: DecryptProgress? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -139,7 +157,7 @@ internal fun VideoScreen(
     LaunchedEffect(player) { play(position) }
     LaunchedEffect(player) {
         while (true) {
-            delay(SAVE_POSITION_EVERY_MS)
+            delay(SAVE_POSITION_EVERY_MS.milliseconds)
             if (started && player.isPlaying) position = player.currentPosition
         }
     }
@@ -155,6 +173,24 @@ internal fun VideoScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.align(Alignment.Center).padding(24.dp),
                 )
+                !started && decrypting != null -> Column(
+                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    val fraction = decrypting.fraction
+                    if (fraction == null) {
+                        CircularProgressIndicator()
+                    } else {
+                        CircularProgressIndicator(progress = { fraction })
+                    }
+                    Text(
+                        if (fraction == null) "Decrypting on this phone…" else "Downloading the encrypted video…",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 !started -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 else -> AndroidView(
                     factory = { PlayerView(it).apply { this.player = player } },

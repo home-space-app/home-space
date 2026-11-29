@@ -15,6 +15,17 @@ use crate::{
     emitted, tree,
 };
 
+/// A file to store with [`NodeService::upload`]: in `parent` (the root when `None`) as `name`.
+/// A missing `content_type` is guessed from the name; `modified_at` is when the content last
+/// changed, if the client knows.
+#[derive(Clone, Copy, Debug)]
+pub struct NewFile<'a> {
+    pub parent: Option<NodeId>,
+    pub name: &'a str,
+    pub content_type: Option<&'a str>,
+    pub modified_at: Option<OffsetDateTime>,
+}
+
 /// A user's folders and files.
 #[derive(Clone, Debug)]
 pub struct NodeService {
@@ -72,22 +83,20 @@ impl NodeService {
     pub async fn upload<S>(
         &self,
         actor: Actor,
-        parent: Option<NodeId>,
-        name: &str,
-        content_type: Option<&str>,
-        modified_at: Option<OffsetDateTime>,
+        file: NewFile<'_>,
         body: S,
     ) -> Result<StoreOutcome, FilesError>
     where
         S: Stream<Item = Result<Bytes, BodyError>>,
     {
         self.acting(actor.device)
-            .upload_as(actor.user, parent, name, content_type, modified_at, body)
+            .upload_as(actor.user, file, body)
             .await
     }
 
     /// Replaces the content of an existing file; different content becomes a new version, or
-    /// an older one when it was last changed before the current content.
+    /// an older one when it was last changed before the current content. A missing content type
+    /// is guessed from the file's name.
     pub async fn replace_content<S>(
         &self,
         actor: Actor,
@@ -190,15 +199,18 @@ impl NodeService {
     async fn upload_as<S>(
         &self,
         owner: UserId,
-        parent: Option<NodeId>,
-        name: &str,
-        content_type: Option<&str>,
-        modified_at: Option<OffsetDateTime>,
+        file: NewFile<'_>,
         body: S,
     ) -> Result<StoreOutcome, FilesError>
     where
         S: Stream<Item = Result<Bytes, BodyError>>,
     {
+        let NewFile {
+            parent,
+            name,
+            content_type,
+            modified_at,
+        } = file;
         if let Some(parent) = parent {
             self.content.db.get_node(owner, parent).await?;
         }

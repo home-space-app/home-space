@@ -15,7 +15,7 @@ use protocol::{Compatibility, Incompatibility};
 
 use super::{
     Message as BrowserMessage,
-    parts::{small_outlined, small_primary},
+    parts::{small_outlined, small_primary, switch},
     syncing::open_url,
     toolbar::tip,
 };
@@ -43,10 +43,6 @@ const BANNER_GAP: f32 = 10.0;
 const TOAST_WIDTH: f32 = 340.0;
 const TOAST_PADDING: f32 = 12.0;
 const TOAST_GAP: f32 = 8.0;
-const SWITCH_WIDTH: f32 = 34.0;
-const SWITCH_HEIGHT: f32 = 20.0;
-const SWITCH_INSET: f32 = 2.0;
-const THUMB: f32 = 16.0;
 const DETAILS: &str = "Details";
 const DISMISS: &str = "Dismiss";
 const CLOSE: &str = "Close";
@@ -206,7 +202,10 @@ impl Versions {
             text(update::CHECK_SETTING)
                 .size(NOTE_SIZE)
                 .width(Length::Fill),
-            switch(self.prefs.check, wrap(Message::SetCheck(!self.prefs.check))),
+            switch(
+                self.prefs.check,
+                Some(wrap(Message::SetCheck(!self.prefs.check)))
+            ),
         ]
         .spacing(CHIP_GAP)
         .align_y(Alignment::Center);
@@ -338,26 +337,6 @@ fn fact<'a>(label: &'a str, value: &'a str) -> Element<'a, BrowserMessage> {
         text(value).size(NOTE_SIZE).font(theme::MEDIUM),
     ]
     .into()
-}
-
-/// An on/off switch.
-fn switch<'a>(on: bool, message: BrowserMessage) -> Element<'a, BrowserMessage> {
-    let thumb = container(space())
-        .width(THUMB)
-        .height(THUMB)
-        .style(theme::switch_thumb);
-    let track = if on {
-        row![space::horizontal(), thumb]
-    } else {
-        row![thumb, space::horizontal()]
-    };
-    button(track.width(Length::Fill))
-        .padding(SWITCH_INSET)
-        .width(SWITCH_WIDTH)
-        .height(SWITCH_HEIGHT)
-        .style(theme::switch(on))
-        .on_press(message)
-        .into()
 }
 
 #[cfg(test)]

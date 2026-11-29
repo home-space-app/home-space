@@ -13,7 +13,7 @@ path = "src/main.rs"
 [dependencies]
 api-client.workspace = true
 client-core.workspace = true
-iced = { version = "0.14.0", features = ["advanced", "image-without-codecs", "svg", "tokio"] }
+iced = { version = "0.14.0", features = ["advanced", "image-without-codecs", "qr_code", "svg", "tokio"] }
 keyring = { version = "4.2.0", optional = true }
 # Returns freed memory to the OS, which glibc's per-thread arenas keep for the life of the process.
 mimalloc = "0.1.52"
@@ -31,12 +31,16 @@ rfd = "0.18.0"
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sync-core.workspace = true
+thiserror.workspace = true
 time = { workspace = true, features = ["local-offset"] }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "rt-multi-thread", "time"] }
 tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }
 tokio-util = { version = "0.7.20", features = ["io"] }
 trash = "5.2.9"
+url = "2.5.8"
 uuid = { version = "1.29.0", features = ["v4"] }
+vault-core.workspace = true
+zeroize = "1.8.2"
 
 [features]
 # Keep the session in the system keyring (macOS Keychain, Secret Service, ...). Without it the
@@ -49,7 +53,34 @@ keyring = ["dep:keyring"]
 #   cargo run -p desktop --features debug
 debug = ["iced/debug"]
 
+# Security keys over USB HID (src/protected/security_key.rs). Windows lets only administrators
+# open FIDO devices, so it would need the WebAuthn API instead. On Linux, hidapi builds against
+# libudev: systemd-devel (Fedora) or libudev-dev (Debian, Ubuntu).
+[target.'cfg(not(windows))'.dependencies]
+ctap-hid-fido2 = "3.6.1"
+hidapi = "2.6.7"
+
 # macOS formats dates through Foundation instead (see src/locale.rs).
+# The tray icon (StatusNotifierItem), notifications and the Background portal, over the session
+# D-Bus. Both on async-io, the runtime the keyring's zbus already uses: zbus on tokio would need
+# a tokio runtime around every keyring call.
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.8", default-features = false, features = ["async-io"] }
+zbus = { version = "5.19.0", default-features = false, features = ["async-io"] }
+# The colour scheme, which iced misreports for windows reopened from the tray (see color_scheme.rs);
+# the same version and features as iced's own, so no second copy.
+mundy = { version = "0.2.3", default-features = false, features = ["async-io", "color-scheme"] }
+
+# Draws the tray icon from its SVG at the size the tray shows it, and the monochrome house in the
+# shade for the panel; the version iced's svg feature already builds.
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+resvg = { version = "0.45.1", default-features = false }
+
+# The tray icon (Shell_NotifyIcon), its menu, and the notifications as its balloons; the version
+# winit already builds.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 icu_datetime = "2.4.0"
 icu_locale = "2.4.0"
@@ -57,9 +88,14 @@ sys-locale = "0.3.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
+# Runs the menu bar icon's AppKit calls on the main thread, from the async side of the app.
+dispatch2 = { version = "0.3.1", default-features = false, features = ["std", "block2", "objc2"] }
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSData", "NSDate", "NSDateFormatter", "NSFormatter", "NSNotification", "NSOperation", "NSString"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSAttributedString", "NSBitmapImageRep", "NSButton", "NSColor", "NSControl", "NSFont", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSResponder", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSArray", "NSAttributedString", "NSBundle", "NSDictionary", "NSData", "NSDate", "NSDateFormatter", "NSError", "NSFormatter", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSString"] }
+# Notifications while the window is closed. Only a bundled app has them: the notification centre
+# finds the app by its bundle.
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
 [package.metadata.bundle]
 name = "Home Space"
@@ -67,6 +103,10 @@ identifier = "io.github.indomitable.home-space"
 icon = ["packaging/home-space.icns"]
 category = "public.app-category.productivity"
 short_description = "Browse and transfer your home-space files"
+
+[package.metadata.bundle.osx]
+# home-space:// links, which the web client opens folders in the app with.
+url_schemes = ["home-space"]
 
 # Linux packages, built by the release workflow from an existing release build:
 #   cargo build --release -p desktop --features keyring

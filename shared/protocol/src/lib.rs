@@ -18,6 +18,7 @@ pub mod patch;
 pub mod paths;
 mod problem;
 mod problem_type;
+pub mod redact;
 pub mod rules;
 mod search;
 mod share;
@@ -27,16 +28,18 @@ mod transfer;
 mod trash;
 mod upload;
 mod validate;
+mod vault;
 pub mod version;
 mod webauthn;
 
 pub use admin::{Account, AccountDevice, CreateAccount, SetPassword, UpdateAccount};
 pub use auth::{
-    BrowserLoginApp, BrowserLoginDecision, BrowserLoginExchangeRequest, BrowserLoginFlow,
-    BrowserLoginRedirect, BrowserLoginStartQuery, ChangePasswordRequest, DEVICE_SESSION_LABELS,
-    DeviceSessionRequest, LoginRequest, LoginVerifyRequest, Me, OidcCallbackQuery,
-    OidcExchangeRequest, OidcProvider, OidcStartQuery, Providers, ReauthenticateRequest,
-    RecoveryCodes, RefreshRequest, SecondFactors, TokenPair, TotpConfirmRequest, TotpEnrolment,
+    AuthMethod, BrowserLoginApp, BrowserLoginDecision, BrowserLoginExchangeRequest,
+    BrowserLoginFlow, BrowserLoginRedirect, BrowserLoginStartQuery, ChangePasswordRequest,
+    DEVICE_SESSION_LABELS, DeviceSessionRequest, LoginRequest, LoginVerifyRequest, Me,
+    OidcCallbackQuery, OidcExchangeRequest, OidcProvider, OidcStartQuery, Providers,
+    ReauthenticateRequest, RecoveryCodes, RefreshRequest, SecondFactors, TokenPair,
+    TotpConfirmRequest, TotpEnrolment,
 };
 pub use capabilities::Capabilities;
 pub use change::{Change, ChangesQuery, ChangesResponse};
@@ -76,6 +79,12 @@ pub use transfer::{
 pub use trash::{RestoreRequest, TrashItem};
 pub use upload::{ChunkResult, CreateUpload, UploadInfo, UploadSession, UploadsQuery};
 pub use validate::Validate;
+pub use vault::{
+    AddUnlocker, ChangeFolderPassword, FolderLock, MAX_CREDENTIAL_ID_LEN, PASSWORD_ITERATIONS,
+    PASSWORD_MEMORY_KIB, PASSWORD_PARALLELISM, PASSWORD_SALT_LEN, PRF_SALT_LEN, PasswordKdf,
+    ProtectFolder, ProtectedFolder, ProtectionState, RewrappedFolder, RewrappedUnlocker,
+    RotateVault, UnlockerKind, Vault, VaultQuery, VaultUnlocker, WRAPPED_LEN, is_age_recipient,
+};
 pub use version::Version;
 pub use webauthn::{
     AssertionChallenge, CreationChallengeResponse, LoginWebAuthnRequest, MAX_KEY_NAME_LEN,

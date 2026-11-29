@@ -4,13 +4,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,6 +28,7 @@ import androidx.compose.ui.window.DialogProperties
 import java.io.File
 import uniffi.homespace_core.SourceKind
 import uniffi.homespace_core.UploadSource
+import androidx.core.net.toUri
 
 private const val EXTERNAL_STORAGE = "com.android.externalstorage.documents"
 private const val PRIMARY = "primary:"
@@ -43,7 +42,7 @@ data class KnownFolder(val name: String, val description: String, val icon: Int,
     /** Whether a folder source is this folder, so that the list can say it uploads already. */
     fun isSource(source: UploadSource): Boolean =
         source.kind == SourceKind.FOLDER &&
-            runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(source.handle)) }.getOrNull() ==
+            runCatching { DocumentsContract.getTreeDocumentId(source.handle.toUri()) }.getOrNull() ==
             PRIMARY + directory
 }
 
@@ -72,7 +71,6 @@ private fun knownFolders(): List<KnownFolder> {
  * What should upload, as a full-screen list: photos and videos by album first, then the standard
  * folders, then any other folder. Saves the user from finding their way around the file system.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UploadChoicesDialog(
     sources: List<UploadSource>,
@@ -136,12 +134,11 @@ fun UploadChoicesDialog(
 @Composable
 private fun Choice(icon: Int, name: String, description: String, onClick: () -> Unit) {
     ListItem(
+        onClick = onClick,
         leadingContent = {
             IconTile(icon, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
         },
-        headlineContent = { Text(name) },
         supportingContent = { Text(description) },
         trailingContent = { Chevron() },
-        modifier = Modifier.clickable(onClick = onClick),
-    )
+    ) { Text(name) }
 }

@@ -11,7 +11,7 @@ use super::{
     Message, devices,
     fit_column::fit_column,
     parts::divider,
-    toolbar::{Action, actions, menu_item, menu_row},
+    toolbar::{Action, Limits, UPLOAD_SHORTCUT, actions, menu_item, menu_row},
 };
 use crate::{
     icons::{ICON_SIZE, Icon, Tint},
@@ -25,12 +25,15 @@ const MENU_PADDING: f32 = 4.0;
 const SEPARATOR_PADDING: [f32; 2] = [4.0, 0.0];
 const EDGE_MARGIN: f32 = 8.0;
 const LABEL_SPACING: f32 = 12.0;
+const SECOND_LINE: f32 = 12.0;
+const HEADER_PADDING: [f32; 2] = [8.0, 12.0];
 
 /// An extra entry of the context menu, below the actions.
 pub struct Entry {
     pub icon: Icon,
     pub label: &'static str,
-    pub message: Message,
+    /// What choosing it sends; `None` shows it turned off.
+    pub message: Option<Message>,
 }
 
 /// The entry opening the selected folder in the web client: only a single folder has one.
@@ -39,7 +42,7 @@ pub fn web_entry(selected: &[&Node]) -> Option<Entry> {
         [node] if node.kind == NodeKind::Folder => Some(Entry {
             icon: Icon::Web,
             label: "Open in web",
-            message: Message::OpenInWeb(Some(node.id)),
+            message: Some(Message::OpenInWeb(Some(node.id))),
         }),
         _ => None,
     }
@@ -51,29 +54,34 @@ fn open_with_entry(selected: &[&Node]) -> Option<Entry> {
         [node] if viewers().viewer_for_node(node).is_some() => Some(Entry {
             icon: Icon::Web,
             label: Action::OpenWith.menu_label(),
-            message: Message::Act(Action::OpenWith),
+            message: Some(Message::Act(Action::OpenWith)),
         }),
         _ => None,
     }
 }
 
-/// The context menu for `selected`: the actions with the web or system app entry after Open, the sync `entries`,
-/// and last, set apart, moving to the bin.
+/// The context menu for `selected`: the actions with `opens` (such as the local folder) and
+/// then the web or system app entry after Open, the other `entries`, and last, set apart,
+/// moving to the bin.
 pub fn view<'a>(
     selected: &[&Node],
     lost_and_found: NodeId,
+    limits: Limits,
+    opens: Vec<Entry>,
     entries: Vec<Entry>,
 ) -> Element<'a, Message> {
-    let mut actions = actions(selected, lost_and_found);
+    let mut actions = actions(selected, lost_and_found, limits);
     let last = actions.pop();
     let mut items: Vec<_> = actions
         .into_iter()
         .map(|(action, enabled)| menu_item(action, enabled))
         .collect();
-    // Only a single folder has a web entry, and Open is then the first item.
-    if let Some(extra) = web_entry(selected).or_else(|| open_with_entry(selected)) {
-        items.insert(1, entry(extra));
-    }
+    // Only a single node has entries opening it elsewhere, and Open is then the first item.
+    let elsewhere = opens
+        .into_iter()
+        .chain(web_entry(selected).or_else(|| open_with_entry(selected)));
+    let after_open = items.len().min(1);
+    items.splice(after_open..after_open, elsewhere.map(entry));
     items.extend(entries.into_iter().map(entry));
     if let Some((action, enabled)) = last {
         items.push(separator());
@@ -93,20 +101,67 @@ fn entry<'a>(entry: Entry) -> Element<'a, Message> {
         entry.label,
         "",
         theme::tool,
-        Some(entry.message),
+        entry.message,
     )
 }
 
-/// The menu of the account in the sidebar.
-pub fn account<'a>() -> Element<'a, Message> {
-    panel([menu_row(
-        Icon::SignOut,
+/// The menu of the account in the sidebar, as on the web: who is signed in, Settings, Lock all
+/// while protected folders are unlocked, Log out, and the app's version.
+pub fn account<'a>(me: &'a protocol::Me, unlocked: bool) -> Element<'a, Message> {
+    let kind = if me.external {
+        "Single sign-on"
+    } else {
+        "Local account"
+    };
+    let role = if me.is_admin { " · administrator" } else { "" };
+    let who = container(
+        iced::widget::column![
+            text(me.username.as_str()).font(theme::SEMIBOLD),
+            text(format!("{kind}{role}"))
+                .size(SECOND_LINE)
+                .style(theme::muted_text),
+        ]
+        .spacing(2.0),
+    )
+    .padding(HEADER_PADDING);
+    let settings = menu_row(
+        Icon::Settings,
         Tint::Muted,
-        "Sign out",
+        "Settings",
         "",
         theme::tool,
+        Some(Message::OpenSettings),
+    );
+    let lock_all = unlocked.then(|| {
+        menu_row(
+            Icon::Lock,
+            Tint::Muted,
+            "Lock all protected folders",
+            "",
+            theme::tool,
+            Some(Message::LockAll),
+        )
+    });
+    let log_out = menu_row(
+        Icon::SignOut,
+        Tint::Danger,
+        "Log out",
+        "",
+        theme::danger_tool,
         Some(Message::SignOut),
-    )])
+    );
+    let version = container(
+        text(format!("Home Space {}", crate::device::VERSION))
+            .size(SECOND_LINE)
+            .style(theme::muted_text),
+    )
+    .padding(HEADER_PADDING);
+    panel(
+        [who.into(), separator(), settings]
+            .into_iter()
+            .chain(lock_all)
+            .chain([separator(), log_out, separator(), version.into()]),
+    )
 }
 
 /// The menu of a device: renaming it, signing it out, which `can_sign_out` allows, and
@@ -157,6 +212,28 @@ pub fn device<'a>(id: Uuid, can_sign_out: bool, can_remove: bool) -> Element<'a,
             "",
             theme::danger_tool,
             can_remove.then_some(remove),
+        ),
+    ])
+}
+
+/// The menu of Upload: files, or folders with everything in them.
+pub fn upload<'a>() -> Element<'a, Message> {
+    panel([
+        menu_row(
+            Icon::Upload,
+            Tint::Muted,
+            "Upload files…",
+            UPLOAD_SHORTCUT,
+            theme::tool,
+            Some(Message::Upload),
+        ),
+        menu_row(
+            Icon::UploadFolder,
+            Tint::Muted,
+            "Upload folder…",
+            "",
+            theme::tool,
+            Some(Message::UploadFolder),
         ),
     ])
 }
@@ -284,15 +361,42 @@ mod tests {
         let sync = Entry {
             icon: Icon::Sync,
             label: "Sync to local folder…",
-            message: Message::CloseMenu,
+            message: Some(Message::CloseMenu),
         };
-        let mut ui = iced_test::simulator(view(&[&folder], NodeId(Uuid::from_u128(9)), vec![sync]));
+        let mut ui = iced_test::simulator(view(
+            &[&folder],
+            NodeId(Uuid::from_u128(9)),
+            Limits::default(),
+            Vec::new(),
+            vec![sync],
+        ));
 
         assert!(ui.find("Move…").is_ok());
         assert!(ui.find("Move to bin").is_ok());
         let sync = ui.find("Sync to local folder…").unwrap();
         let bin = ui.find("Move to bin").unwrap();
         assert!(sync.bounds().y < bin.bounds().y);
+    }
+
+    #[test]
+    fn the_local_folder_opens_between_open_and_the_web() {
+        let folder = node(NodeKind::Folder);
+        let local = Entry {
+            icon: Icon::FolderOpen,
+            label: "Open local folder",
+            message: Some(Message::CloseMenu),
+        };
+        let mut ui = iced_test::simulator(view(
+            &[&folder],
+            NodeId(Uuid::from_u128(9)),
+            Limits::default(),
+            vec![local],
+            Vec::new(),
+        ));
+
+        let mut y = |label: &'static str| ui.find(label).unwrap().bounds().y;
+        let (open, local, web) = (y("Open"), y("Open local folder"), y("Open in web"));
+        assert!(open < local && local < web);
     }
 
     #[test]

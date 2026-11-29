@@ -9,7 +9,7 @@ Future improvements. Each item links to its write-up in [`todo/`](todo/).
 | High | L | [Mobile feature parity: device management, sort choice, iOS breadcrumb](todo/mobile-feature-parity.md) |
 | High | M | [Version check: client and server versions, required features, green / yellow / red state, new version toast](todo/version-check.md) |
 | Medium | L | [Native Tailscale: the server and apps join a tailnet by themselves, so the server is reachable from anywhere without being public](todo/tailscale.md) |
-| Medium | L | [Send to device: done; desktop and web OS notifications left](todo/send-to-device.md) |
+| Medium | L | [Send to device: done; Windows and web OS notifications left](todo/send-to-device.md) |
 | Medium | L | [macOS File Provider: Home Space in Finder with on-demand files, downloaded when opened](todo/macos-file-provider.md) |
 | Medium | L | [Windows Cloud Files: Home Space in File Explorer with on-demand files, downloaded when opened](todo/windows-cloud-files.md) |
 | Medium | L | [Mobile native file provider: done; Android rename, move and delete left](todo/mobile-file-provider.md) |
@@ -18,7 +18,7 @@ Future improvements. Each item links to its write-up in [`todo/`](todo/).
 | Medium | L | [Multi-tenancy: one server for several groups of users, each on its own domain with its own users, signing key and identity provider](todo/multi-tenancy.md) |
 | Medium | L | [Server backup: scheduled incremental backup of the server's files to an S3 bucket (Glacier), with an index and restore](todo/server-backup.md) |
 | Medium | M | [Sync direction per folder on the desktop: two-way, upload only (desktop auto-upload) or download only](todo/sync-modes.md) |
-| Medium | L | [Protected folders: end-to-end encrypted folders that open only with a security key (YubiKey)](todo/protected-folders.md) |
+| Medium | L | [Protected folders: end-to-end encrypted with a security key (YubiKey) or a password](todo/protected-folders.md) |
 | Medium | L | [Object storage backends: S3 and Azure Blob next to the local file system](todo/object-storage.md) |
 | Medium | M | [Storage limits: usage done on the web; optional upload limit and free-space check left](todo/storage-limits.md) |
 | Medium | M | [Registered devices: done on every client; device management on mobile is under parity](todo/devices.md) |

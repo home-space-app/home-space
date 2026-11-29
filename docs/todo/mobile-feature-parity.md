@@ -49,7 +49,7 @@ against a dev server (`iosAppUITests/ParityUITests`).
 | Quick upload of camera photos | No | No | Yes | Yes |
 | Transfers continue with the app closed | n/a | n/a | Auto-upload: yes | Auto-upload: when iOS allows |
 | Own storage usage | No | Yes (settings, sidebar) | No | No |
-| Change password | No | Yes | No | No |
+| Change password | Yes | Yes | Yes (Settings › Account) | No |
 | Administration (server status, users, quotas) | No | Yes, for admins | No | No |
 
 Sources: `clients/desktop/src/browser`, `clients/desktop/src/transfers.rs`, `clients/sync-core`,
