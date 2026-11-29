@@ -241,8 +241,31 @@ impl Syncing {
         }
     }
 
-    /// The sync entries of the context menu for `selected`: only a single folder has any. Those
-    /// that change what syncs are off while [`Syncing::locked`].
+    /// The entry opening the local copy of `selected` in the file manager, which the context menu
+    /// shows under Open: only a single folder that syncs has one. Opening changes nothing, so it
+    /// stays on while [`Syncing::locked`].
+    pub fn open_entry(&self, selected: &[&Node]) -> Option<Entry> {
+        let [node] = selected else {
+            return None;
+        };
+        if node.kind != NodeKind::Folder {
+            return None;
+        }
+        let id = Some(node.id);
+        let local = match self.status.mapping(id) {
+            Some(mapping) => mapping.local.clone()?,
+            // A folder synced through a parent has a local copy too.
+            None => self.status.location(id)?.to_path_buf(),
+        };
+        Some(Entry {
+            icon: Icon::FolderOpen,
+            label: "Open local folder",
+            message: Some(BrowserMessage::Sync(Message::OpenLocal(local))),
+        })
+    }
+
+    /// The sync entries of the context menu for `selected`, below the actions: only a single
+    /// folder has any. Those that change what syncs are off while [`Syncing::locked`].
     pub fn entries(&self, selected: &[&Node]) -> Vec<Entry> {
         let change = |message| (!self.locked()).then_some(BrowserMessage::Sync(message));
         let [node] = selected else {
@@ -252,13 +275,12 @@ impl Syncing {
             return Vec::new();
         }
         let id = Some(node.id);
-        match self.status.mapping(id).map(|mapping| mapping.local.clone()) {
-            Some(Some(local)) => vec![
-                Entry {
-                    icon: Icon::FolderOpen,
-                    label: "Open local folder",
-                    message: Some(BrowserMessage::Sync(Message::OpenLocal(local))),
-                },
+        match self
+            .status
+            .mapping(id)
+            .map(|mapping| mapping.local.is_some())
+        {
+            Some(true) => vec![
                 Entry {
                     icon: Icon::Sync,
                     label: "Change local folder…",
@@ -270,7 +292,7 @@ impl Syncing {
                     message: change(Message::Unmap(id)),
                 },
             ],
-            Some(None) => vec![Entry {
+            Some(false) => vec![Entry {
                 icon: Icon::Sync,
                 label: SYNC_AGAIN,
                 message: change(Message::Unmap(id)),
@@ -497,7 +519,7 @@ pub fn leave<'a>(leaving: &'a Leaving, status: &Status) -> Element<'a, BrowserMe
     let mut lines = column![
         parts::dialog_title(format!("Don't sync “{name}”?")),
         text(format!(
-            "“{name}” stays on the server, but no longer syncs with this computer. {copy} can              stay as it is, or go to the trash."
+            "“{name}” stays on the server, but no longer syncs with this computer. {copy} can stay as it is, or go to the trash."
         )),
     ];
     if is_locked(status) {
@@ -926,15 +948,36 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_synced_through_its_parent_can_be_opened() {
+        let node = folder(1);
+        let mut syncing = checking(syncing(vec![], vec![(node.clone(), Badge::Synced)]));
+        let mut status = (*syncing.status).clone();
+        status
+            .locations
+            .insert(Some(node.id), PathBuf::from("/sync/f1"));
+        syncing.status = Arc::new(status);
+
+        let open = syncing.open_entry(&[&node]).expect("opens");
+
+        // Opening changes nothing, so it stays on while the server is checked.
+        assert!(matches!(
+            &open.message,
+            Some(BrowserMessage::Sync(Message::OpenLocal(path))) if path == Path::new("/sync/f1")
+        ));
+    }
+
+    #[test]
     fn a_mapped_folder_can_be_opened_moved_or_stopped() {
         let node = folder(1);
         let mapping = Mapping {
             remote: Some(node.id),
             local: Some(PathBuf::from("/sync")),
         };
+        let syncing = syncing(vec![mapping], vec![]);
+        assert!(syncing.open_entry(&[&node]).is_some());
         assert_eq!(
-            labels(&syncing(vec![mapping], vec![]), &node),
-            ["Open local folder", "Change local folder…", "Stop syncing"]
+            labels(&syncing, &node),
+            ["Change local folder…", "Stop syncing"]
         );
     }
 
@@ -945,10 +988,9 @@ mod tests {
             remote: Some(node.id),
             local: None,
         };
-        assert_eq!(
-            labels(&syncing(vec![mapping], vec![]), &node),
-            ["Sync again"]
-        );
+        let syncing = syncing(vec![mapping], vec![]);
+        assert!(syncing.open_entry(&[&node]).is_none());
+        assert_eq!(labels(&syncing, &node), ["Sync again"]);
     }
 
     fn checking(syncing: Syncing) -> Syncing {
@@ -980,14 +1022,12 @@ mod tests {
             remote: Some(node.id),
             local: Some(PathBuf::from("/sync")),
         };
-        let entries = checking(syncing(vec![mapping], vec![])).entries(&[&node]);
+        let syncing = checking(syncing(vec![mapping], vec![]));
 
-        let enabled: Vec<&str> = entries
-            .iter()
-            .filter(|entry| entry.message.is_some())
-            .map(|entry| entry.label)
-            .collect();
-        assert_eq!(enabled, ["Open local folder"]);
+        let open = syncing.open_entry(&[&node]).expect("opens");
+        assert!(open.message.is_some());
+        let entries = syncing.entries(&[&node]);
+        assert!(entries.iter().all(|entry| entry.message.is_none()));
     }
 
     #[test]
