@@ -19,8 +19,8 @@ use tokio::sync::mpsc;
 use api_client::Client;
 use protocol::UserId;
 pub use sync_core::{
-    Activity, Badge, Command, Commands, Fault, Item, ItemState, Mapping, Operation, Outage, Status,
-    Summary, Update, part_path, read_range,
+    Activity, Badge, Command, Commands, Fault, Item, ItemState, LocalFiles, Mapping, Operation,
+    Outage, Status, Summary, Update, part_path, read_range,
 };
 use sync_core::{Gate, Platform, Store};
 
@@ -40,6 +40,14 @@ impl Platform for Desktop {
     }
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
+        trash::delete(path).map_err(io::Error::other)
+    }
+
+    fn remove_folder(&self, path: &Path) -> io::Result<()> {
+        // Nothing to take away; the trash would fail on a missing folder in its own words.
+        if !path.exists() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
         trash::delete(path).map_err(io::Error::other)
     }
 

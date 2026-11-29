@@ -32,7 +32,8 @@ const HEADER_PADDING: [f32; 2] = [8.0, 12.0];
 pub struct Entry {
     pub icon: Icon,
     pub label: &'static str,
-    pub message: Message,
+    /// What choosing it sends; `None` shows it turned off.
+    pub message: Option<Message>,
 }
 
 /// The entry opening the selected folder in the web client: only a single folder has one.
@@ -41,7 +42,7 @@ pub fn web_entry(selected: &[&Node]) -> Option<Entry> {
         [node] if node.kind == NodeKind::Folder => Some(Entry {
             icon: Icon::Web,
             label: "Open in web",
-            message: Message::OpenInWeb(Some(node.id)),
+            message: Some(Message::OpenInWeb(Some(node.id))),
         }),
         _ => None,
     }
@@ -53,7 +54,7 @@ fn open_with_entry(selected: &[&Node]) -> Option<Entry> {
         [node] if viewers().viewer_for_node(node).is_some() => Some(Entry {
             icon: Icon::Web,
             label: Action::OpenWith.menu_label(),
-            message: Message::Act(Action::OpenWith),
+            message: Some(Message::Act(Action::OpenWith)),
         }),
         _ => None,
     }
@@ -96,7 +97,7 @@ fn entry<'a>(entry: Entry) -> Element<'a, Message> {
         entry.label,
         "",
         theme::tool,
-        Some(entry.message),
+        entry.message,
     )
 }
 
@@ -356,7 +357,7 @@ mod tests {
         let sync = Entry {
             icon: Icon::Sync,
             label: "Sync to local folder…",
-            message: Message::CloseMenu,
+            message: Some(Message::CloseMenu),
         };
         let mut ui = iced_test::simulator(view(
             &[&folder],

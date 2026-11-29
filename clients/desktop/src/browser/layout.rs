@@ -121,6 +121,9 @@ impl State {
         if let Some(confirm) = &self.syncing.confirm {
             layers.push(modal(syncing::confirm(confirm, self.syncing.status())));
         }
+        if let Some(leaving) = &self.syncing.leaving {
+            layers.push(modal(syncing::leave(leaving, self.syncing.status())));
+        }
         if let Some(dialog) = &self.dialog {
             layers.push(modal(dialog.view().map(Message::Dialog)));
         }
@@ -401,7 +404,7 @@ impl State {
         let entry = |icon, label, message| context_menu::Entry {
             icon,
             label,
-            message,
+            message: Some(message),
         };
         let id = node.id;
         let Some(folder) = self.protected.get(id) else {
