@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="5 5 52 52">
+  <!-- The house of home-space.svg alone, for the macOS menu bar, which draws it as a template:
+       only its shape counts, in the colour of the menu bar. The door is cut through to the ground. -->
+  <path fill="#000" d="M32 11 54 30.500l-3 3.500-3-2.600V47a4 4 0 0 1-4 4h-6V36a3 3 0 0 0-3-3h-6a3 3 0 0 0-3 3v15h-8a4 4 0 0 1-4-4V31.400L11 34l-3-3.500z"/>
+</svg>

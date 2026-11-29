@@ -1,8 +1,12 @@
-//! Starting the app at login, in the tray (`--background`). Linux only for now: an XDG autostart
-//! entry, or inside Flatpak the Background portal, which writes that entry for the sandbox.
+//! Starting the app at login, in the tray (`--background`). On Linux an XDG autostart entry, or
+//! inside Flatpak the Background portal, which writes that entry for the sandbox. On macOS a
+//! launch agent of the user's, which System Settings lists under Login Items.
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::{io::ErrorKind, path::Path};
 
 /// Whether this system can start the app at login.
-pub const SUPPORTED: bool = cfg!(target_os = "linux");
+pub const SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 
 /// The argument that starts the app with no window, in the tray.
 pub const BACKGROUND_ARG: &str = "--background";
@@ -12,11 +16,46 @@ pub async fn set(enabled: bool) -> Result<(), String> {
     imp::set(enabled).await
 }
 
+/// Writes `contents` to the file at `path`, or removes the file with `None`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn write_file(path: &Path, contents: Option<String>) -> Result<(), String> {
+    let Some(contents) = contents else {
+        return match std::fs::remove_file(path) {
+            Err(err) if err.kind() != ErrorKind::NotFound => {
+                Err(format!("could not remove {}: {err}", path.display()))
+            }
+            _ => Ok(()),
+        };
+    };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+    }
+    std::fs::write(path, contents)
+        .map_err(|err| format!("could not save {}: {err}", path.display()))
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_file_is_written_and_removed() {
+        let path = std::env::temp_dir()
+            .join(format!("home-space-autostart-{}", std::process::id()))
+            .join("entry");
+        write_file(&path, Some("start".to_owned())).expect("written");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "start");
+        write_file(&path, None).expect("removed");
+        assert!(!path.exists());
+        write_file(&path, None).expect("nothing to remove");
+        let _ = std::fs::remove_dir_all(path.parent().expect("dir"));
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod imp {
     use std::{
         collections::HashMap,
-        io::ErrorKind,
         path::{Path, PathBuf},
     };
 
@@ -61,19 +100,7 @@ mod imp {
 
     /// Writes the entry starting `exe` at `path`, or removes it with `None`.
     fn write_entry(path: &Path, exe: Option<&Path>) -> Result<(), String> {
-        let Some(exe) = exe else {
-            return match std::fs::remove_file(path) {
-                Err(err) if err.kind() != ErrorKind::NotFound => {
-                    Err(format!("could not remove {}: {err}", path.display()))
-                }
-                _ => Ok(()),
-            };
-        };
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
-        }
-        std::fs::write(path, entry(exe))
-            .map_err(|err| format!("could not save {}: {err}", path.display()))
+        super::write_file(path, exe.map(entry))
     }
 
     fn entry(exe: &Path) -> String {
@@ -184,23 +211,101 @@ mod imp {
             let entry = entry(Path::new("/opt/Home Space/HomeSpace"));
             assert!(entry.contains("Exec=\"/opt/Home Space/HomeSpace\" --background\n"));
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod imp {
+    use std::path::{Path, PathBuf};
+
+    use super::BACKGROUND_ARG;
+
+    /// The launch agent's label, which is the app's bundle identifier, and its file's name.
+    const LABEL: &str = "io.github.indomitable.home-space";
+
+    pub async fn set(enabled: bool) -> Result<(), String> {
+        let path = agent_path().ok_or("no home folder to keep the login item in")?;
+        let exe = std::env::current_exe().map_err(|err| err.to_string())?;
+        let contents = enabled.then(|| agent(&exe));
+        // It runs from the next login on: loading it now would only start a second app, which
+        // would hand over to this one.
+        tokio::task::spawn_blocking(move || super::write_file(&path, contents))
+            .await
+            .map_err(|err| err.to_string())?
+    }
+
+    /// `~/Library/LaunchAgents/io.github.indomitable.home-space.plist`.
+    fn agent_path() -> Option<PathBuf> {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        Some(
+            home.join("Library")
+                .join("LaunchAgents")
+                .join(format!("{LABEL}.plist")),
+        )
+    }
+
+    /// The launch agent that starts `exe` in the background when the user logs in, and only
+    /// then: it neither keeps the app running nor starts it again once it quits.
+    fn agent(exe: &Path) -> String {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>{LABEL}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{}</string>
+        <string>{BACKGROUND_ARG}</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+</dict>
+</plist>
+"#,
+            escape(&exe.to_string_lossy()),
+        )
+    }
+
+    /// `text` as the content of an XML element.
+    fn escape(text: &str) -> String {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
 
         #[test]
-        fn the_entry_is_written_and_removed() {
-            let path = std::env::temp_dir()
-                .join(format!("home-space-autostart-{}", std::process::id()))
-                .join(ENTRY);
-            write_entry(&path, Some(Path::new("/usr/bin/HomeSpace"))).expect("written");
-            assert!(path.exists());
-            write_entry(&path, None).expect("removed");
-            assert!(!path.exists());
-            write_entry(&path, None).expect("nothing to remove");
-            let _ = std::fs::remove_dir_all(path.parent().expect("dir"));
+        fn the_agent_starts_the_app_in_the_background() {
+            let agent = agent(Path::new(
+                "/Applications/Home Space.app/Contents/MacOS/HomeSpace",
+            ));
+            assert!(agent.contains(
+                "<string>/Applications/Home Space.app/Contents/MacOS/HomeSpace</string>\n        \
+                 <string>--background</string>"
+            ));
+            assert!(agent.contains("<key>RunAtLoad</key>\n    <true/>"));
+        }
+
+        #[test]
+        fn the_path_is_escaped() {
+            assert_eq!(
+                escape("/Users/me/R&D <old>"),
+                "/Users/me/R&amp;D &lt;old&gt;"
+            );
         }
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod imp {
     pub async fn set(_enabled: bool) -> Result<(), String> {
         Err("Starting at login is not available on this system yet.".to_owned())

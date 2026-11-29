@@ -22,8 +22,12 @@ const RESUME_RETRY: Duration = Duration::from_secs(30);
 const SIGNED_OUT: &str = "Not signed in";
 const RESUMING: &str = "Cannot reach the server; trying again";
 const STILL_RUNNING: &str = "Home Space is still running";
+#[cfg(not(target_os = "macos"))]
 const STILL_RUNNING_BODY: &str =
     "It keeps your files in sync. Open it again from its icon in the tray, or quit from there.";
+#[cfg(target_os = "macos")]
+const STILL_RUNNING_BODY: &str =
+    "It keeps your files in sync. Open it again from its icon in the menu bar, or quit from there.";
 
 pub struct App {
     screen: Screen,
@@ -94,6 +98,7 @@ impl App {
             quitting: false,
         };
         let window = if hidden {
+            tray::window_shown(false);
             later(TRAY_WAIT_AT_START, Message::CheckTray)
         } else {
             app.show_window()
@@ -293,6 +298,7 @@ impl App {
         if let Screen::Browser(state) = &mut self.screen {
             state.window_closed();
         }
+        tray::window_shown(false);
         Task::batch([window::close(id), tell_about_tray()])
     }
 
@@ -301,6 +307,7 @@ impl App {
         if self.quitting {
             return Task::none();
         }
+        tray::window_shown(true);
         if let Some(id) = self.window {
             return Task::batch([window::minimize(id, false), window::gain_focus(id)]);
         }

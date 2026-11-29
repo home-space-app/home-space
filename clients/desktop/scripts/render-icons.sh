@@ -6,6 +6,9 @@
 #
 # Needs rsvg-convert (librsvg: brew install librsvg, apt install librsvg2-bin).
 # The deb/rpm assets in desktop/Cargo.toml and the Flatpak manifest list these sizes.
+#
+# It also renders packaging/home-space-menubar.svg, the house alone, to
+# packaging/icons/menubar/home-space{,@2x}.png: the macOS menu bar icon (src/tray.rs), 18pt.
 set -euo pipefail
 
 sizes=(16 22 24 32 48 64 128 256 512)
@@ -19,3 +22,10 @@ for size in "${sizes[@]}"; do
     rsvg-convert -w "$size" -h "$size" "$packaging/home-space.svg" -o "$dir/home-space.png"
     echo "$dir/home-space.png"
 done
+
+menubar=$packaging/icons/menubar
+mkdir -p "$menubar"
+rsvg-convert -w 18 -h 18 "$packaging/home-space-menubar.svg" -o "$menubar/home-space.png"
+rsvg-convert -w 36 -h 36 "$packaging/home-space-menubar.svg" -o "$menubar/home-space@2x.png"
+echo "$menubar/home-space.png"
+echo "$menubar/home-space@2x.png"
