@@ -170,6 +170,7 @@ impl Syncing {
                 status: line,
                 badge: tray::Badge::Paused,
                 sync: tray::SyncControl::Paused,
+                ..tray::Look::default()
             };
         }
         let (line, badge) = match overall {
@@ -196,6 +197,7 @@ impl Syncing {
             status: line,
             badge,
             sync: tray::SyncControl::Running,
+            ..tray::Look::default()
         }
     }
 

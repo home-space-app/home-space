@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::session::data_dir;
+use crate::{session::data_dir, tray};
 
 const FILE: &str = "background.json";
 
@@ -25,6 +25,19 @@ pub struct BackgroundPrefs {
     /// Whether the user was told, once, that the app went on running in the tray.
     #[serde(default)]
     pub told_about_tray: bool,
+    /// How the tray icon is drawn; until the user chooses, as the desktop's other icons are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tray_icon: Option<TrayIcon>,
+}
+
+/// The tray icon the user chose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrayIcon {
+    /// The app's icon, in its colours.
+    Colour,
+    /// The house alone, in a shade for the panel.
+    Monochrome,
 }
 
 fn on() -> bool {
@@ -38,6 +51,7 @@ impl Default for BackgroundPrefs {
             start_at_login: false,
             notifications: on(),
             told_about_tray: false,
+            tray_icon: None,
         }
     }
 }
@@ -46,6 +60,14 @@ impl BackgroundPrefs {
     /// The saved choices; the defaults when there are none or they cannot be read.
     pub fn load() -> Self {
         path().map_or_else(Self::default, |path| load_from(&path))
+    }
+
+    /// Whether the tray icon is monochrome, as chosen or, until then, as fits the desktop.
+    pub fn monochrome_tray(&self) -> bool {
+        self.tray_icon
+            .map_or_else(tray::monochrome_by_default, |icon| {
+                icon == TrayIcon::Monochrome
+            })
     }
 
     /// Saves the choices.
@@ -104,6 +126,16 @@ mod tests {
     }
 
     #[test]
+    fn the_tray_icon_is_kept_by_name_once_chosen() {
+        let prefs: BackgroundPrefs =
+            serde_json::from_str(r#"{"tray_icon": "colour"}"#).expect("prefs");
+        assert_eq!(prefs.tray_icon, Some(TrayIcon::Colour));
+        assert!(!prefs.monochrome_tray());
+        let text = serde_json::to_string(&BackgroundPrefs::default()).expect("text");
+        assert!(!text.contains("tray_icon"));
+    }
+
+    #[test]
     fn the_choices_are_kept() {
         let path = temp_file("kept");
         let prefs = BackgroundPrefs {
@@ -111,6 +143,7 @@ mod tests {
             start_at_login: true,
             notifications: false,
             told_about_tray: true,
+            tray_icon: Some(TrayIcon::Monochrome),
         };
 
         save_to(&prefs, &path).expect("save");

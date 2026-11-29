@@ -1,6 +1,6 @@
 //! The settings' This computer tab: what the app does here in the background. Closing the window
-//! can leave it running in the tray, it can start at login, and it can notify while the window is
-//! closed. The choices are kept on this computer (`background_prefs`), never on the server.
+//! can leave it running in the tray, whose icon can be coloured or monochrome, it can start at
+//! login, and it can notify while the window is closed. The choices are kept on this computer (`background_prefs`), never on the server.
 
 use iced::{
     Alignment, Element, Length, Task,
@@ -10,7 +10,7 @@ use iced::{
 use super::{card, para};
 use crate::{
     autostart,
-    background_prefs::BackgroundPrefs,
+    background_prefs::{BackgroundPrefs, TrayIcon},
     browser::parts::{self, switch},
     icons::Icon,
     theme, tray,
@@ -31,6 +31,9 @@ const TRAY: &str = "Keep running in the menu bar";
 const TRAY_NOTE: &str = "Closing the window leaves Home Space syncing in the background, out of \
                          the Dock. Open it again, pause the sync or quit from its icon in the \
                          menu bar.";
+const MONOCHROME: &str = "Monochrome tray icon";
+const MONOCHROME_NOTE: &str = "A plain house, light or dark to suit the panel, like most icons in \
+                               the tray. Off, the tray shows the app's coloured icon.";
 const START_AT_LOGIN: &str = "Start at login";
 #[cfg(not(target_os = "macos"))]
 const START_AT_LOGIN_NOTE: &str = "Home Space starts in the tray when you log in to this computer.";
@@ -45,6 +48,7 @@ const NOTHING_HERE: &str = "There is nothing to set for this computer on this sy
 #[derive(Debug, Clone)]
 pub enum Message {
     SetTray(bool),
+    SetMonochrome(bool),
     SetStartAtLogin(bool),
     /// What the system answered starting at login, or not.
     StartAtLoginSet(bool, Result<(), String>),
@@ -72,6 +76,13 @@ impl State {
         match message {
             Message::SetTray(on) => self.change(|prefs| prefs.tray = on),
             Message::SetNotifications(on) => self.change(|prefs| prefs.notifications = on),
+            Message::SetMonochrome(on) => self.change(|prefs| {
+                prefs.tray_icon = Some(if on {
+                    TrayIcon::Monochrome
+                } else {
+                    TrayIcon::Colour
+                });
+            }),
             Message::SetStartAtLogin(on) => {
                 self.asking = true;
                 self.error = None;
@@ -109,6 +120,15 @@ impl State {
                 TRAY_NOTE,
                 self.prefs.tray,
                 Some(Message::SetTray(!self.prefs.tray)),
+            ));
+        }
+        if tray::STYLES {
+            let on = self.prefs.monochrome_tray();
+            body = body.push(choice(
+                MONOCHROME,
+                MONOCHROME_NOTE,
+                on,
+                Some(Message::SetMonochrome(!on)),
             ));
         }
         if autostart::SUPPORTED {
@@ -165,6 +185,7 @@ mod tests {
         };
         let mut ui = iced_test::simulator(state.view());
         assert_eq!(ui.find(TRAY).is_ok(), tray::SUPPORTED);
+        assert_eq!(ui.find(MONOCHROME).is_ok(), tray::STYLES);
         assert_eq!(ui.find(START_AT_LOGIN).is_ok(), autostart::SUPPORTED);
         assert_eq!(ui.find(NOTIFICATIONS).is_ok(), tray::SUPPORTED);
     }
