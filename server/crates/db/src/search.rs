@@ -47,7 +47,7 @@ impl Db {
         .bind(id)
         .bind(owner)
         .bind(terms)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(())
     }
@@ -71,7 +71,7 @@ impl Db {
         .bind(terms)
         .bind(provider)
         .bind(sha256)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         if updated.rows_affected() == 0 {
             Err(DbError::NotFound)
@@ -103,7 +103,7 @@ impl Db {
         .bind(owner)
         .bind(tsquery)
         .bind(limit)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(hits)
     }
@@ -126,7 +126,7 @@ impl Db {
         )
         .bind(ids)
         .bind(owner)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(rows
             .into_iter()
@@ -149,7 +149,7 @@ impl Db {
             " LIMIT $1"
         ))
         .bind(limit)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(nodes)
     }
@@ -174,7 +174,7 @@ impl Db {
         ))
         .bind(after)
         .bind(limit)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(states)
     }
@@ -185,14 +185,14 @@ impl Db {
         )
         .bind(id)
         .bind(owner)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(inside.unwrap_or(false))
     }
 
     pub async fn clear_search_entries(&self) -> Result<(), DbError> {
         sqlx::query("TRUNCATE search_entries")
-            .execute(self.pool())
+            .execute(self.pg()?)
             .await?;
         Ok(())
     }
@@ -226,7 +226,7 @@ mod tests {
         db.create_node(owner, new).await.expect("node")
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn matches_prefixes_of_indexed_terms(pool: PgPool) {
         let db = Db::from_pool(pool);
         let alice = user(&db, "alice").await;
@@ -239,7 +239,7 @@ mod tests {
         assert_eq!(hits[0].node.id, node.id);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn other_users_nodes_are_never_returned(pool: PgPool) {
         let db = Db::from_pool(pool);
         let alice = user(&db, "alice").await;
@@ -256,7 +256,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn deleting_a_node_removes_its_entry(pool: PgPool) {
         let db = Db::from_pool(pool);
         let alice = user(&db, "alice").await;
@@ -273,7 +273,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn name_matches_rank_above_content_matches(pool: PgPool) {
         let db = Db::from_pool(pool);
         let alice = user(&db, "alice").await;
@@ -296,7 +296,7 @@ mod tests {
         assert_eq!(ids, [named.id, mentioning.id]);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn locations_list_ancestors_root_first(pool: PgPool) {
         let db = Db::from_pool(pool);
         let alice = user(&db, "alice").await;
@@ -327,7 +327,7 @@ mod tests {
         assert!(!locations.contains_key(&top.id));
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn missing_entries_lists_only_unindexed_nodes(pool: PgPool) {
         let db = Db::from_pool(pool);
         let alice = user(&db, "alice").await;

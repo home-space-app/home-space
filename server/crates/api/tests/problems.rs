@@ -25,7 +25,7 @@ fn assert_problem(response: &Response, status: StatusCode, slug: &str) {
     assert!(body["detail"].is_string());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_unknown_path_is_a_not_found_problem_naming_the_path(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -36,7 +36,7 @@ async fn an_unknown_path_is_a_not_found_problem_naming_the_path(pool: PgPool) {
     assert_eq!(response.json()["instance"], "/api/v1/no-such-thing");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_wrong_method_is_a_problem(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -56,7 +56,7 @@ async fn a_wrong_method_is_a_problem(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn malformed_json_cannot_be_read(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -74,7 +74,7 @@ async fn malformed_json_cannot_be_read(pool: PgPool) {
     assert_problem(&response, StatusCode::BAD_REQUEST, "bad-request");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_missing_field_cannot_be_read(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -86,7 +86,7 @@ async fn a_missing_field_cannot_be_read(pool: PgPool) {
     assert_problem(&response, StatusCode::BAD_REQUEST, "bad-request");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_body_without_its_content_type_is_unsupported(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -108,7 +108,7 @@ async fn a_body_without_its_content_type_is_unsupported(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_id_that_is_not_a_uuid_cannot_be_read(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -118,7 +118,7 @@ async fn an_id_that_is_not_a_uuid_cannot_be_read(pool: PgPool) {
     assert_problem(&response, StatusCode::BAD_REQUEST, "bad-request");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn every_invalid_field_is_listed_at_once(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -151,7 +151,7 @@ async fn every_invalid_field_is_listed_at_once(pool: PgPool) {
     assert_eq!(pointers, ["/node_ids", "/expires_at", "/password"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_taken_name_is_its_own_problem_type(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;

@@ -81,7 +81,7 @@ async fn lost_and_found(app: &TestApp, token: &str) -> String {
         .to_owned()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn trash_requires_authentication(pool: PgPool) {
     let app = setup(pool).await;
     let list = app
@@ -94,7 +94,7 @@ async fn trash_requires_authentication(pool: PgPool) {
     assert_eq!(empty.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn deleting_a_folder_lists_its_files_in_the_bin(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -133,7 +133,7 @@ async fn deleting_a_folder_lists_its_files_in_the_bin(pool: PgPool) {
     assert_eq!(root_names(&app, &alice).await, ["Lost & Found"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn binned_files_are_gone_from_every_node_endpoint(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -164,7 +164,7 @@ async fn binned_files_are_gone_from_every_node_endpoint(pool: PgPool) {
     assert_eq!(version.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn binned_files_are_not_searchable_until_restored(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -193,7 +193,7 @@ async fn binned_files_are_not_searchable_until_restored(pool: PgPool) {
     assert_eq!(hits[0]["location"], json!(["Lost & Found"]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn restoring_returns_the_moved_files_and_the_target(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -225,7 +225,7 @@ async fn restoring_returns_the_moved_files_and_the_target(pool: PgPool) {
     assert_eq!(content.body, b"two");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn restore_conflicts_follow_the_chosen_mode(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -277,7 +277,7 @@ async fn restore_conflicts_follow_the_chosen_mode(pool: PgPool) {
     assert_eq!(merged.body, b"binned");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn restore_defaults_to_aborting_on_conflicts(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -302,7 +302,7 @@ async fn restore_defaults_to_aborting_on_conflicts(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn lost_and_found_cannot_be_deleted_but_can_be_renamed(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -340,7 +340,7 @@ async fn lost_and_found_cannot_be_deleted_but_can_be_renamed(pool: PgPool) {
     assert_eq!(still.status, StatusCode::CONFLICT);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn the_recycle_bin_folder_is_invisible_to_the_node_api(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -392,7 +392,7 @@ async fn the_recycle_bin_folder_is_invisible_to_the_node_api(pool: PgPool) {
     assert_eq!(app.get("/api/v1/trash", &alice).await.json(), json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn purging_deletes_one_file_and_emptying_deletes_the_rest(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -425,7 +425,7 @@ async fn purging_deletes_one_file_and_emptying_deletes_the_rest(pool: PgPool) {
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn purging_a_live_file_is_not_found(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -439,7 +439,7 @@ async fn purging_a_live_file_is_not_found(pool: PgPool) {
     assert_eq!(still.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn other_users_cannot_see_or_touch_binned_files(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -464,7 +464,7 @@ async fn other_users_cannot_see_or_touch_binned_files(pool: PgPool) {
     assert!(app.db.special_folders(alice_id).await.is_ok());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn bin_changes_are_announced_to_the_owner(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -499,7 +499,7 @@ async fn bin_changes_are_announced_to_the_owner(pool: PgPool) {
     assert_eq!(next(), [Event::TrashChanged]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn same_names_can_be_deleted_and_reused(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -566,7 +566,7 @@ async fn clash(app: &TestApp, token: &str) -> Clash {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn aborting_a_move_reports_nested_clashes_and_changes_nothing(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -588,7 +588,7 @@ async fn aborting_a_move_reports_nested_clashes_and_changes_nothing(pool: PgPool
     assert_eq!(app.get("/api/v1/trash", &alice).await.json(), json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn overriding_a_move_merges_like_a_single_move(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -619,7 +619,7 @@ async fn overriding_a_move_merges_like_a_single_move(pool: PgPool) {
     assert_eq!(app.get("/api/v1/trash", &alice).await.json(), json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn skipping_a_move_bins_clashing_files_and_announces_it(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -656,7 +656,7 @@ async fn skipping_a_move_bins_clashing_files_and_announces_it(pool: PgPool) {
     assert!(seen.contains(&Event::TrashChanged));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn moving_without_a_skipped_file_does_not_announce_the_bin(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -672,7 +672,7 @@ async fn moving_without_a_skipped_file_does_not_announce_the_bin(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn duplicates_inside_one_move_selection_are_reported(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -692,7 +692,7 @@ async fn duplicates_inside_one_move_selection_are_reported(pool: PgPool) {
     assert_eq!(body["moved"], json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn moving_validates_the_target_and_ownership(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -719,7 +719,7 @@ async fn moving_validates_the_target_and_ownership(pool: PgPool) {
     assert_eq!(unauthenticated.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn restore_overrides_do_not_leak_the_bin_folder(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;

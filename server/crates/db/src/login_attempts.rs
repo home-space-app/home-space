@@ -12,7 +12,7 @@ impl Db {
         memory: Duration,
         block: impl FnOnce(u32) -> Option<Duration>,
     ) -> Result<Result<(), OffsetDateTime>, DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         sqlx::query(
             "INSERT INTO login_attempts (tenant_id, username, source) VALUES ($1, $2, $3) \
              ON CONFLICT DO NOTHING",
@@ -73,7 +73,7 @@ impl Db {
         .bind(tenant)
         .bind(username)
         .bind(device_id)
-        .fetch_one(self.pool())
+        .fetch_one(self.pg()?)
         .await?;
         Ok(known)
     }
@@ -90,7 +90,7 @@ impl Db {
         .bind(tenant)
         .bind(username)
         .bind(source)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(())
     }
@@ -102,7 +102,7 @@ impl Db {
         source: &str,
         block: impl FnOnce(u32) -> Option<Duration>,
     ) -> Result<(), DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         let row = sqlx::query_as::<_, (i32, Option<OffsetDateTime>, OffsetDateTime)>(
             "SELECT failures, blocked_until, last_failed_at FROM login_attempts \
              WHERE tenant_id = $1 AND username = $2 AND source = $3 FOR UPDATE",
@@ -139,7 +139,7 @@ impl Db {
              AND (blocked_until IS NULL OR blocked_until <= now())",
         )
         .bind(before)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(pruned.rows_affected())
     }
@@ -160,7 +160,7 @@ mod tests {
         (failures >= 2).then_some(Duration::minutes(1))
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn attempts_are_blocked_once_the_policy_says_so(pool: PgPool) {
         let db = Db::from_pool(pool);
         assert_eq!(
@@ -188,7 +188,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn tenants_count_the_same_username_apart(pool: PgPool) {
         let db = Db::from_pool(pool);
         let other = crate::tenants::add_test_tenant(&db).await;
@@ -212,7 +212,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn clearing_starts_the_count_again(pool: PgPool) {
         let db = Db::from_pool(pool);
         db.begin_login_attempt(T, "alice", HOME, DAY, |_| None)
@@ -233,7 +233,7 @@ mod tests {
         assert_eq!(failures.get(), 1);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn pruning_keeps_blocked_usernames(pool: PgPool) {
         let db = Db::from_pool(pool);
         db.begin_login_attempt(T, "alice", HOME, DAY, |_| None)
@@ -254,7 +254,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn a_block_holds_only_for_the_source_that_earned_it(pool: PgPool) {
         let db = Db::from_pool(pool);
         for _ in 0..2 {
@@ -277,7 +277,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn clearing_one_source_keeps_the_block_of_another(pool: PgPool) {
         let db = Db::from_pool(pool);
         db.begin_login_attempt(T, "alice", ELSEWHERE, DAY, |_| Some(Duration::hours(1)))
@@ -299,7 +299,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn taking_an_attempt_back_leaves_the_ones_before_it(pool: PgPool) {
         let db = Db::from_pool(pool);
         for _ in 0..2 {
@@ -322,7 +322,7 @@ mod tests {
         assert_eq!(failures.get(), 2);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn failures_older_than_the_memory_are_not_counted(pool: PgPool) {
         let db = Db::from_pool(pool);
         db.begin_login_attempt(T, "alice", HOME, DAY, |_| None)
@@ -340,7 +340,7 @@ mod tests {
         assert_eq!(failures.get(), 1);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn rollback_preserves_a_block_earned_by_overlapping_failures(pool: PgPool) {
         let db = Db::from_pool(pool.clone());
         db.begin_login_attempt(T, "alice", HOME, DAY, after_two)

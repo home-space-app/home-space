@@ -87,7 +87,7 @@ fn names(body: &Value) -> Vec<&str> {
         .collect()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_link_shares_several_items(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -116,7 +116,7 @@ async fn a_link_shares_several_items(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_link_needs_at_least_one_item(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -126,7 +126,7 @@ async fn a_link_needs_at_least_one_item(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn another_users_file_cannot_be_shared(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -138,7 +138,7 @@ async fn another_users_file_cannot_be_shared(pool: PgPool) {
     assert_eq!(response.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_expiry_in_the_past_is_refused(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -155,7 +155,7 @@ async fn an_expiry_in_the_past_is_refused(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn the_owner_finds_the_links_of_a_node(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -175,7 +175,7 @@ async fn the_owner_finds_the_links_of_a_node(pool: PgPool) {
     assert_eq!(shares[0]["id"], id.as_str());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn other_users_do_not_see_or_change_a_link(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -207,7 +207,7 @@ async fn other_users_do_not_see_or_change_a_link(pool: PgPool) {
     assert_eq!(deleted.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn anyone_with_the_link_sees_the_shared_items(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -227,7 +227,7 @@ async fn anyone_with_the_link_sees_the_shared_items(pool: PgPool) {
     assert!(body["items"][0].get("parent_id").is_none());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_unknown_link_is_not_found(pool: PgPool) {
     let app = setup(pool).await;
 
@@ -241,7 +241,7 @@ async fn an_unknown_link_is_not_found(pool: PgPool) {
     assert_eq!(response.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_shared_folder_can_be_browsed(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -267,7 +267,7 @@ async fn a_shared_folder_can_be_browsed(pool: PgPool) {
     assert_eq!(names(&inner.json()), vec!["beach.jpg"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_file_in_a_shared_folder_can_be_downloaded(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -290,7 +290,7 @@ async fn a_file_in_a_shared_folder_can_be_downloaded(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_download_resumes_from_a_range(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -312,7 +312,7 @@ async fn a_download_resumes_from_a_range(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn nothing_outside_the_shared_items_is_reachable(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -342,7 +342,7 @@ async fn nothing_outside_the_shared_items_is_reachable(pool: PgPool) {
     assert_eq!(parent.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_shared_folder_cannot_be_downloaded_as_a_file(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -359,7 +359,7 @@ async fn a_shared_folder_cannot_be_downloaded_as_a_file(pool: PgPool) {
     assert_eq!(response.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_binned_item_is_no_longer_shared(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -391,7 +391,7 @@ async fn a_binned_item_is_no_longer_shared(pool: PgPool) {
     assert_eq!(content.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_password_hides_the_items_until_it_is_given(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -420,7 +420,7 @@ async fn a_password_hides_the_items_until_it_is_given(pool: PgPool) {
     assert_eq!(content.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn the_right_password_unlocks_the_link(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -458,7 +458,7 @@ async fn the_right_password_unlocks_the_link(pool: PgPool) {
     assert_eq!(content.body, b"pdf");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_wrong_password_is_refused(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -476,7 +476,7 @@ async fn a_wrong_password_is_refused(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn wrong_passwords_are_throttled(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -497,7 +497,7 @@ async fn wrong_passwords_are_throttled(pool: PgPool) {
     assert_eq!(response.status, StatusCode::TOO_MANY_REQUESTS);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_new_password_ends_the_access_given_for_the_old_one(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -534,7 +534,7 @@ async fn a_new_password_ends_the_access_given_for_the_old_one(pool: PgPool) {
     assert_eq!(listing.json()["needs_password"], true);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn removing_the_password_opens_the_link(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -562,7 +562,7 @@ async fn removing_the_password_opens_the_link(pool: PgPool) {
     assert_eq!(listing.json()["needs_password"], false);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_access_token_of_another_link_does_not_unlock(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -596,7 +596,7 @@ async fn an_access_token_of_another_link_does_not_unlock(pool: PgPool) {
     assert_eq!(listing.json()["needs_password"], true);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_users_access_token_does_not_unlock_a_link(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -619,7 +619,7 @@ async fn a_users_access_token_does_not_unlock_a_link(pool: PgPool) {
     assert_eq!(listing.json()["needs_password"], true);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_expired_link_is_gone(pool: PgPool) {
     let app = setup(pool.clone()).await;
     let alice = app.user_token("alice").await;
@@ -651,7 +651,7 @@ async fn an_expired_link_is_gone(pool: PgPool) {
     assert_eq!(content.status, StatusCode::GONE);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_link_can_be_made_to_never_expire(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -679,7 +679,7 @@ async fn a_link_can_be_made_to_never_expire(pool: PgPool) {
     assert!(updated.json()["expires_at"].is_null());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_stopped_link_no_longer_works(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -721,7 +721,7 @@ fn disposition(response: &Response) -> &str {
         .expect("disposition")
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn everything_a_link_shares_downloads_as_one_zip(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -750,7 +750,7 @@ async fn everything_a_link_shares_downloads_as_one_zip(pool: PgPool) {
     assert_eq!(zip_text(&response, "Photos/Trip/beach.jpg"), "sand");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_folder_inside_a_link_downloads_on_its_own(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -772,7 +772,7 @@ async fn a_folder_inside_a_link_downloads_on_its_own(pool: PgPool) {
     assert_eq!(zip_names(&response), ["Trip/", "Trip/beach.jpg"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn shared_items_with_the_same_name_are_numbered_in_the_zip(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -790,7 +790,7 @@ async fn shared_items_with_the_same_name_are_numbered_in_the_zip(pool: PgPool) {
     assert_eq!(names, ["report (2).txt", "report.txt"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_folder_outside_the_link_cannot_be_zipped(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -810,7 +810,7 @@ async fn a_folder_outside_the_link_cannot_be_zipped(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_zip_of_a_locked_link_needs_its_access_token(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -837,7 +837,7 @@ async fn a_zip_of_a_locked_link_needs_its_access_token(pool: PgPool) {
     assert_eq!(zip_names(&unlocked), ["report.txt"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_share_with_users_has_no_link(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -862,7 +862,7 @@ async fn a_share_with_users_has_no_link(pool: PgPool) {
     assert!(recipients[0]["added_at"].is_string());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_share_with_users_takes_no_password(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -880,7 +880,7 @@ async fn a_share_with_users_takes_no_password(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_share_is_not_for_its_owner(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -897,7 +897,7 @@ async fn a_share_is_not_for_its_owner(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_share_is_not_for_an_unknown_user(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -913,7 +913,7 @@ async fn a_share_is_not_for_an_unknown_user(pool: PgPool) {
     assert_eq!(response.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn the_owner_changes_who_a_share_is_for(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -946,7 +946,7 @@ async fn the_owner_changes_who_a_share_is_for(pool: PgPool) {
     assert_eq!(recipients[0]["user"]["username"], "carol");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_link_is_not_given_recipients(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -967,7 +967,7 @@ async fn a_link_is_not_given_recipients(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn the_owner_lists_links_and_shares_with_users(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;

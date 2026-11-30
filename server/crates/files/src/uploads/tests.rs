@@ -112,7 +112,7 @@ async fn content_of(fx: &Fixture, id: NodeId) -> String {
     content
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn chunks_store_the_same_file_as_a_single_upload(pool: PgPool) {
     let fx = fixture(pool).await;
     let id = start(&fx, 11).await;
@@ -134,7 +134,7 @@ async fn chunks_store_the_same_file_as_a_single_upload(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_wrong_offset_is_rejected_with_the_current_one(pool: PgPool) {
     let fx = fixture(pool).await;
     let id = start(&fx, 8).await;
@@ -150,7 +150,7 @@ async fn a_wrong_offset_is_rejected_with_the_current_one(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_interrupted_chunk_resumes_from_the_received_bytes(pool: PgPool) {
     let fx = fixture(pool).await;
     let id = start(&fx, 6).await;
@@ -171,7 +171,7 @@ async fn an_interrupted_chunk_resumes_from_the_received_bytes(pool: PgPool) {
     assert_eq!(node.sha256, Some(Sha256::digest(b"abcdef").to_vec()));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn completing_after_a_restart_rehashes_the_file(pool: PgPool) {
     let fx = fixture(pool).await;
     let id = start(&fx, 6).await;
@@ -182,7 +182,7 @@ async fn completing_after_a_restart_rehashes_the_file(pool: PgPool) {
     assert_eq!(content_of(&fx, node.id).await, "abcdef");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn sizes_over_the_limit_are_rejected(pool: PgPool) {
     let fx = fixture(pool).await;
     let result = fx
@@ -209,7 +209,7 @@ async fn sizes_over_the_limit_are_rejected(pool: PgPool) {
     assert!(matches!(result, Err(FilesError::TooLarge { limit: 2 })));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn other_users_cannot_see_or_feed_an_upload(pool: PgPool) {
     let fx = fixture(pool).await;
     let id = start(&fx, 4).await;
@@ -230,7 +230,7 @@ async fn other_users_cannot_see_or_feed_an_upload(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_replace_upload_versions_the_existing_file(pool: PgPool) {
     let fx = fixture(pool).await;
     let file = fx
@@ -271,7 +271,7 @@ async fn a_replace_upload_versions_the_existing_file(pool: PgPool) {
     assert_eq!(content_of(&fx, file.id).await, "newer");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn invalid_names_are_rejected_up_front(pool: PgPool) {
     let fx = fixture(pool).await;
     let result = fx
@@ -291,7 +291,7 @@ async fn invalid_names_are_rejected_up_front(pool: PgPool) {
     assert!(matches!(result, Err(FilesError::InvalidName)));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn cancelling_a_devices_uploads_leaves_the_others(pool: PgPool) {
     let fx = fixture(pool).await;
     let laptop = Uuid::now_v7();
@@ -334,7 +334,7 @@ async fn cancelling_a_devices_uploads_leaves_the_others(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn cancelling_and_expiring_remove_the_upload(pool: PgPool) {
     let fx = fixture(pool).await;
     let cancelled = start(&fx, 4).await;

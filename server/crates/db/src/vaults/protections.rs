@@ -39,7 +39,7 @@ impl Db {
             " WHERE owner_id = $1 ORDER BY created_at, node_id"
         ))
         .bind(user)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(folders)
     }
@@ -55,7 +55,7 @@ impl Db {
         ))
         .bind(user)
         .bind(node)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(folder)
     }
@@ -66,7 +66,7 @@ impl Db {
         node: NodeId,
         protection: NewProtection<'_>,
     ) -> Result<StoredProtection, ProtectError> {
-        let mut tx = self.begin().await?;
+        let mut tx = self.begin_pg().await?;
         lock_protections(&mut tx, user).await?;
         if let Some(refusal) = protection_refusal(&mut tx, user, node).await? {
             return Err(refusal.into());
@@ -153,7 +153,7 @@ impl Db {
         .bind(password.kdf.iterations)
         .bind(password.kdf.parallelism)
         .bind(password.recovery_wrapped_secret)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         changed.ok_or(DbError::NotFound)
     }
@@ -165,7 +165,7 @@ impl Db {
         from: &[ProtectionState],
         to: ProtectionState,
     ) -> Result<StoredProtection, DbError> {
-        let mut tx = self.begin().await?;
+        let mut tx = self.begin_pg().await?;
         lock_protections(&mut tx, user).await?;
         let state: ProtectionState = sqlx::query_scalar(
             "SELECT state FROM protected_folders WHERE owner_id = $1 AND node_id = $2 FOR UPDATE",
@@ -198,7 +198,7 @@ impl Db {
         node: NodeId,
         from: &[ProtectionState],
     ) -> Result<(), DbError> {
-        let mut tx = self.begin().await?;
+        let mut tx = self.begin_pg().await?;
         lock_protections(&mut tx, user).await?;
         let removed = sqlx::query(
             "DELETE FROM protected_folders WHERE owner_id = $1 AND node_id = $2 AND state = ANY($3)",
@@ -224,7 +224,7 @@ impl Tx {
         sqlx::query("SELECT pg_advisory_xact_lock_shared($1, hashtext($2::text))")
             .bind(PROTECTIONS_LOCK)
             .bind(self.owner)
-            .execute(&mut *self.conn)
+            .execute(self.conn.postgres()?)
             .await?;
         Ok(())
     }

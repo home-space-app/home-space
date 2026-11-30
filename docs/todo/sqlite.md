@@ -1,8 +1,8 @@
 # SQLite next to Postgres
 
-> **Status (2026-11-30):** plan only. It is the first of two connected stories; the second,
-> primary and secondary instances that keep the same data, is [replication.md](replication.md).
-> The open questions at the end need answers before phase 1.
+> **Status (2026-11-30):** phase 1 (spike) done, see [Phase 1 findings](#phase-1-findings). It is
+> the first of two connected stories; the second, primary and secondary instances that keep the
+> same data, is [replication.md](replication.md).
 
 ## Problem
 
@@ -30,7 +30,7 @@ Measured on `main` (0.15.2): 36 migrations (about 940 lines), 303 `sqlx::query*`
 
 | Postgres feature | Where | SQLite answer |
 |---|---|---|
-| `UUID`, `TIMESTAMPTZ`, `BYTEA`, `BIGSERIAL` | Every table | `BLOB` (16 bytes) for UUIDs, `TEXT` RFC 3339 UTC for times, `BLOB`, `INTEGER PRIMARY KEY AUTOINCREMENT`. sqlx's `uuid` and `time` features encode both |
+| `UUID`, `TIMESTAMPTZ`, `BYTEA`, `BIGSERIAL` | Every table | `BLOB` (16 bytes) for UUIDs, fixed-width UTC `TEXT` for times (see [findings](#phase-1-findings)), `BLOB`, `INTEGER PRIMARY KEY AUTOINCREMENT` |
 | `RETURNING`, `ON CONFLICT … DO UPDATE`, `WITH RECURSIVE`, `IS NOT DISTINCT FROM` | 37, 9, 13, many | SQLite 3.35+ has them all (`IS` for `IS NOT DISTINCT FROM`); **shared** |
 | `now()`, `interval '…'` arithmetic | Defaults, 7 queries | Bind times computed in Rust; **shared** (better for tests too) |
 | `= ANY($1)` with a bound array, `unnest` | 24 + 3 queries | `IN (SELECT value FROM json_each($1))` with a JSON array; **per backend** |
@@ -58,7 +58,7 @@ server/crates/db/
     sql/              # shared ANSI queries, one module per area (nodes, users, shares, …)
     pg/               # Postgres-only queries: arrays, FOR UPDATE, tsvector, advisory locks
     sqlite/           # SQLite-only queries: json_each, BEGIN IMMEDIATE, FTS5
-  Cargo.toml          # features "postgres" (default) and "sqlite"
+  Cargo.toml          # both drivers, always built (see findings)
 server/migrations/
   postgres/           # today's 0001…0036, moved, contents unchanged
   sqlite/             # 0001_baseline.sql = today's schema, then one file per later change
@@ -178,7 +178,77 @@ at a time.
    tests on both backends; `schema_parity`.
 4. **Ship**: `homespace-ctl` install choice, docs, the admin database card, the SD card warning.
 
+## Phase 1 findings
+
+What the spike settled, and where it departs from the plan above.
+
+**Done.** sqlx's `sqlite` feature is on. The Postgres migrations moved to `migrations/postgres`,
+unchanged. `migrations/sqlite/0001_baseline.sql` creates the whole schema of 0036. `Db` holds a
+`Backend` (Postgres pool, or SQLite reader and writer pools) and `DATABASE_URL` picks it. Ported
+to both backends: user creation, node reads, `create_node`, `delete_node`, every `Tx` lock,
+`insert_file`, `insert_folder`, `relocate`, and the change journal (`changes`,
+`compact_changes`, `prune_changes`). Their tests run on both (`on_both_backends!`).
+
+**Not ported yet.** Everything else. It goes through `Db::pg()?`, `Db::begin_pg()` or
+`DbTx::postgres()?`, which return `DbError::Unsupported` on SQLite, so the rest of phase 3 is
+searching for those three. At the end of the spike there are 149, 9 and 19 of them, against 29
+`on_backend!` calls.
+
+**How a query is written** (`db/src/backend.rs`):
+
+- Same SQL on both: `on_backend!(self.backend.reader(), |pool| sqlx::query_as…(SQL)…)`. Use
+  `reader()` or `writer()` on `Db`, or `tx.conn()` inside a transaction.
+- Different SQL: `on_backend!(target, postgres: sql!(postgres), sqlite: sql!(sqlite), |conn,
+  sql| …)`, with a small `macro_rules!` that builds the SQL text for each backend. The binds are
+  written once.
+- `= ANY($1)` becomes `in_ids!(postgres | sqlite, "$1")` with an `IdList` bind. Postgres gets a
+  `UUID[]`, SQLite gets a JSON array of hex ids read through `unhex(value) FROM json_each($1)`.
+- `FOR UPDATE` is added on Postgres only. On SQLite every write transaction is `BEGIN IMMEDIATE`
+  on the single writer, so it is locked already.
+
+**Decisions taken during the spike:**
+
+1. **Times are fixed-width text.** sqlx writes an `OffsetDateTime` as RFC 3339 with the trailing
+   zeros of the fraction dropped. Then `…:05Z` sorts after `…:05.5Z`, and comparisons and
+   `ORDER BY` on the text are wrong. Every time bound on SQLite goes through `DbTime`, which
+   writes `YYYY-MM-DDTHH:MM:SS.ffffffZ` (UTC, microseconds, like Postgres). Reading needs nothing,
+   because sqlx parses it as RFC 3339. Each time column has a
+   `CHECK (… GLOB '????-??-??T??:??:??.??????Z')` that refuses a time written any other way.
+   Defaults use `strftime('%Y-%m-%dT%H:%M:%f000Z')`.
+2. **Tables are `STRICT`**, so each column holds the type it declares. `BOOLEAN` becomes
+   `INTEGER` with a 0/1 check, `TEXT[]` becomes JSON `TEXT` checked as an array, and `JSONB`
+   becomes JSON `TEXT`.
+3. **`now()` in SQL is bound from Rust** (`DbTime::now()`) in the shared queries. Postgres gets
+   the app's clock instead of the transaction start, which is no worse.
+4. **`edited_on` is written by the `INSERT`** itself, from the `Db` or `Tx` device. A SQLite
+   `BEFORE` trigger cannot change `NEW`, and `RETURNING` does not see what an `AFTER` trigger
+   changes. The Postgres trigger stays and writes the same value.
+5. **The journal device** sits in a one-row table, `change_device`. A `Tx` for a device sets it
+   at `BEGIN` and clears it before `COMMIT`. A temp table would not work, because a trigger in
+   the main schema cannot read one.
+6. **Unique names at the root.** SQLite has no `NULLS NOT DISTINCT`, so `nodes_unique_name`
+   indexes `ifnull(parent_id, x'')`.
+7. **`recursive_triggers` is on**, so that nodes deleted through `ON DELETE CASCADE` are
+   journaled. The test `deleting_a_folder_journals_every_node_below_it` covers this.
+8. **No cargo features.** Both drivers are always built, so CI and every developer run the SQLite
+   tests too. The cost is compiling the bundled SQLite once (3.54, with FTS5).
+
+**Risks for phase 3:**
+
+- **One writer connection.** Code that holds a `Tx` and then calls a `Db` method that writes
+  waits for the writer until the pool times out. Postgres allows that today. The `files` crate
+  tests on SQLite will find these cases.
+- **Name order.** `ORDER BY name` follows the database collation on Postgres (`en_US.utf8` in the
+  container) and byte order on SQLite, so mixed case sorts differently. Either clients sort, or
+  SQLite gets a collation.
+- `unprotected!` (`in_protected_folder()`), search on FTS5 and the `TEXT[]` / JSON columns
+  (`sessions.auth_methods`, `devices.client_requires`, WebAuthn state) are not touched yet.
+- `schema_parity` is not written yet.
+
 ## Open questions
+
+Assumed for the spike: SQLite is a general "small server" option (1), and there are two
+migration folders because the column types differ (2).
 
 1. **Is SQLite still needed on the Pi?** Postgres 16 runs fine on a Pi 4 or 5 with 4 GB or more
    for one household. SQLite saves memory, a container and SD card writes, and it is the

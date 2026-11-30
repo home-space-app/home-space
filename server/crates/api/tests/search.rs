@@ -6,7 +6,7 @@ use sqlx::PgPool;
 
 use common::setup;
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn search_requires_authentication(pool: PgPool) {
     let app = setup(pool).await;
     let response = app
@@ -21,7 +21,7 @@ async fn search_requires_authentication(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn uploaded_files_are_found_by_name_with_their_location(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -49,7 +49,7 @@ async fn uploaded_files_are_found_by_name_with_their_location(pool: PgPool) {
     assert_eq!(hits[0]["location"], json!(["trips"]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn renamed_nodes_are_found_under_the_new_name_only(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -77,7 +77,7 @@ async fn renamed_nodes_are_found_under_the_new_name_only(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn deleted_nodes_disappear_from_results(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -97,7 +97,7 @@ async fn deleted_nodes_disappear_from_results(pool: PgPool) {
     assert!(hits.as_array().expect("array").is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn users_never_see_each_others_results(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -109,7 +109,7 @@ async fn users_never_see_each_others_results(pool: PgPool) {
     assert!(hits.as_array().expect("array").is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn blank_query_returns_an_empty_list(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -121,7 +121,7 @@ async fn blank_query_returns_an_empty_list(pool: PgPool) {
     assert_eq!(response.json(), json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn limit_caps_the_number_of_results(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;

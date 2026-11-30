@@ -117,7 +117,7 @@ async fn connect(addr: SocketAddr, token: &str) -> Socket {
     connect_async(request).await.expect("connect").0
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn owner_receives_node_created_and_others_do_not(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -149,7 +149,7 @@ async fn owner_receives_node_created_and_others_do_not(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn websocket_requires_authentication(pool: PgPool) {
     let app = setup(pool).await;
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -163,7 +163,7 @@ async fn websocket_requires_authentication(pool: PgPool) {
     assert!(connect_async(request).await.is_err());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_session_without_a_device_registers_the_one_its_hello_names(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -178,7 +178,7 @@ async fn a_session_without_a_device_registers_the_one_its_hello_names(pool: PgPo
     assert_eq!(created.json()["edited_on"], json!(device));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_hello_whose_device_could_not_be_registered_is_retried_at_the_next_ping(pool: PgPool) {
     let app = setup(pool.clone()).await;
     let token = app.user_token("alice").await;
@@ -218,7 +218,7 @@ async fn a_hello_whose_device_could_not_be_registered_is_retried_at_the_next_pin
     assert!(registered.await.is_ok(), "the device should come online");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn closing_the_socket_takes_the_device_offline(pool: PgPool) {
     let app = setup(pool).await;
     let device = Uuid::now_v7();
@@ -234,7 +234,7 @@ async fn closing_the_socket_takes_the_device_offline(pool: PgPool) {
     assert!(last_seen(&app, &token).await > seen_online);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_device_stays_online_until_its_last_socket_closes(pool: PgPool) {
     let app = setup(pool).await;
     let device = Uuid::now_v7();
@@ -252,7 +252,7 @@ async fn a_device_stays_online_until_its_last_socket_closes(pool: PgPool) {
     assert!(eventually(|| async { online(&app, &token, device).await == Some(false) }).await);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_session_with_a_device_ignores_the_hello(pool: PgPool) {
     let app = setup(pool).await;
     let device = Uuid::now_v7();
@@ -269,7 +269,7 @@ async fn a_session_with_a_device_ignores_the_hello(pool: PgPool) {
     assert_eq!(listed[0]["online"], json!(true));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn other_sockets_of_the_user_hear_a_device_come_online(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -315,7 +315,7 @@ async fn logout(app: &TestApp, refresh: &str) {
     assert_eq!(response.status, StatusCode::NO_CONTENT);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn logging_out_closes_the_sessions_socket_only(pool: PgPool) {
     let app = setup(pool).await;
     let (laptop, laptop_refresh) = sign_in_with_refresh(&app, "alice", Uuid::now_v7()).await;
@@ -336,7 +336,7 @@ async fn logging_out_closes_the_sessions_socket_only(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn signing_out_a_device_closes_its_socket(pool: PgPool) {
     let app = setup(pool).await;
     let laptop_device = Uuid::now_v7();
@@ -360,7 +360,7 @@ async fn signing_out_a_device_closes_its_socket(pool: PgPool) {
     closes_for_ended_session(&mut laptop_ws).await;
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn reusing_a_refresh_token_closes_the_sessions_socket(pool: PgPool) {
     let app = setup(pool).await;
     let (laptop, refresh) = sign_in_with_refresh(&app, "alice", Uuid::now_v7()).await;
@@ -388,7 +388,7 @@ async fn reusing_a_refresh_token_closes_the_sessions_socket(pool: PgPool) {
     closes_for_ended_session(&mut laptop_ws).await;
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn changing_the_password_closes_every_socket_of_the_user(pool: PgPool) {
     let app = setup(pool).await;
     let device = Uuid::now_v7();
@@ -410,7 +410,7 @@ async fn changing_the_password_closes_every_socket_of_the_user(pool: PgPool) {
     closes_for_ended_session(&mut socket).await;
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_socket_opened_with_a_ticket_closes_when_its_session_ends(pool: PgPool) {
     let app = setup(pool).await;
     let (token, refresh) = sign_in_with_refresh(&app, "alice", Uuid::now_v7()).await;
@@ -452,7 +452,7 @@ async fn try_connect(addr: SocketAddr, token: &str) -> Option<Socket> {
     connect_async(request).await.ok().map(|(socket, _)| socket)
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_user_can_open_only_so_many_sockets(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -473,7 +473,7 @@ async fn a_user_can_open_only_so_many_sockets(pool: PgPool) {
     assert!(eventually(|| async { try_connect(addr, &alice).await.is_some() }).await);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_message_larger_than_a_hello_closes_the_socket(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;

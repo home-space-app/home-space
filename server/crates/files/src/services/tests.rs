@@ -52,7 +52,7 @@ async fn fixture(pool: PgPool, max_upload_bytes: u64) -> Fixture {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn upload_then_download_returns_same_content(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let node = fx
@@ -83,7 +83,7 @@ async fn upload_then_download_returns_same_content(pool: PgPool) {
     assert_eq!(meta.mime, "text/plain");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn ancestors_run_from_root_to_parent(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let a = fx
@@ -134,7 +134,7 @@ async fn ancestors_run_from_root_to_parent(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn ancestors_of_another_users_node_are_not_found(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let a = fx
@@ -149,7 +149,7 @@ async fn ancestors_of_another_users_node_are_not_found(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn other_users_cannot_access_a_node(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let node = fx
@@ -182,7 +182,7 @@ async fn other_users_cannot_access_a_node(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn cannot_upload_into_another_users_folder(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let folder = fx
@@ -285,7 +285,7 @@ async fn version_content(fx: &Fixture, id: NodeId, version: i32) -> String {
     content
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn uploading_identical_content_changes_nothing(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let first = put(&fx, None, "a.txt", "same").await;
@@ -316,7 +316,7 @@ async fn uploading_identical_content_changes_nothing(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn uploading_different_content_keeps_the_old_one_as_a_version(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let first = put(&fx, None, "a.txt", "one").await;
@@ -326,7 +326,7 @@ async fn uploading_different_content_keeps_the_old_one_as_a_version(pool: PgPool
     assert_eq!(version_content(&fx, first.id, 1).await, "one");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_new_file_takes_the_client_modification_time(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let at = now_plus(-time::Duration::hours(1));
@@ -334,7 +334,7 @@ async fn a_new_file_takes_the_client_modification_time(pool: PgPool) {
     assert_eq!(node.updated_at, at);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_future_modification_time_counts_as_now(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let at = now_plus(time::Duration::days(1));
@@ -342,7 +342,7 @@ async fn a_future_modification_time_counts_as_now(pool: PgPool) {
     assert!(node.updated_at < at);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn newer_content_becomes_current(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let first = put_at(&fx, "a.txt", "old", now_plus(-time::Duration::hours(2)))
@@ -357,7 +357,7 @@ async fn newer_content_becomes_current(pool: PgPool) {
     assert_eq!(version_content(&fx, first.id, 1).await, "old");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn older_content_is_kept_as_a_version_and_the_current_one_stays(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let current_at = now_plus(-time::Duration::hours(1));
@@ -375,7 +375,7 @@ async fn older_content_is_kept_as_a_version_and_the_current_one_stays(pool: PgPo
     assert_eq!(version_content(&fx, first.id, 1).await, "older");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn replacing_with_older_content_keeps_it_as_a_version(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let file = put(&fx, None, "a.txt", "current").await;
@@ -397,7 +397,7 @@ async fn replacing_with_older_content_keeps_it_as_a_version(pool: PgPool) {
     assert_eq!(version_content(&fx, file.id, 1).await, "older");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_file_and_a_folder_can_share_a_name(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     put(&fx, None, "same", "x").await;
@@ -410,7 +410,7 @@ async fn a_file_and_a_folder_can_share_a_name(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn creating_a_folder_with_a_taken_name_conflicts(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     fx.files
@@ -426,7 +426,7 @@ async fn creating_a_folder_with_a_taken_name_conflicts(pool: PgPool) {
     assert!(matches!(result, Err(FilesError::Conflict)));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn folders_are_stored_with_the_directory_mime(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let folder = fx
@@ -438,7 +438,7 @@ async fn folders_are_stored_with_the_directory_mime(pool: PgPool) {
     assert_eq!(folder.mime, FOLDER_MIME);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn renaming_onto_a_taken_name_conflicts(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     put(&fx, None, "a.txt", "1").await;
@@ -455,7 +455,7 @@ async fn renaming_onto_a_taken_name_conflicts(pool: PgPool) {
     assert!(matches!(result, Err(FilesError::Conflict)));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn moving_an_identical_file_drops_the_source_and_merges_dates(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let folder = fx
@@ -492,7 +492,7 @@ async fn moving_an_identical_file_drops_the_source_and_merges_dates(pool: PgPool
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn moving_a_different_file_versions_the_destination_and_appends_history(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let folder = fx
@@ -515,7 +515,7 @@ async fn moving_a_different_file_versions_the_destination_and_appends_history(po
     assert_eq!(outcome.content_changed, [dest.id]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn moving_a_folder_merges_into_the_same_named_destination(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let target = fx
@@ -584,7 +584,7 @@ async fn moving_a_folder_merges_into_the_same_named_destination(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn purging_a_file_removes_its_content_and_version_blobs(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let file = put(&fx, None, "a.txt", "one").await;
@@ -625,7 +625,7 @@ async fn purging_a_file_removes_its_content_and_version_blobs(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn deleting_a_version_keeps_the_current_content(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let file = put(&fx, None, "a.txt", "one").await;
@@ -645,7 +645,7 @@ async fn deleting_a_version_keeps_the_current_content(pool: PgPool) {
     assert_eq!(content_of(&fx, file.id).await, "two");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn oversized_upload_is_rejected(pool: PgPool) {
     let fx = fixture(pool, 3).await;
     let result = fx
@@ -665,7 +665,7 @@ async fn oversized_upload_is_rejected(pool: PgPool) {
     assert!(matches!(result, Err(FilesError::TooLarge { limit: 3 })));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn invalid_name_is_rejected(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let result = fx
@@ -676,7 +676,7 @@ async fn invalid_name_is_rejected(pool: PgPool) {
     assert!(matches!(result, Err(FilesError::InvalidName)));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn folder_cannot_move_into_its_descendant(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let outer = fx
@@ -757,7 +757,7 @@ async fn bin_same_named_pair(fx: &Fixture) -> (Node, Node) {
     (old, new)
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn new_users_get_hidden_recycle_bin_and_lost_and_found(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let folders = fx
@@ -786,7 +786,7 @@ async fn new_users_get_hidden_recycle_bin_and_lost_and_found(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn the_recycle_bin_folder_is_not_reachable(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let trash = fx
@@ -876,7 +876,7 @@ async fn the_recycle_bin_folder_is_not_reachable(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn deleting_a_folder_bins_its_files_with_their_paths(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let p = folder(&fx, None, "p").await;
@@ -928,7 +928,7 @@ async fn deleting_a_folder_bins_its_files_with_their_paths(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn same_named_files_coexist_in_the_bin_and_their_name_can_be_reused(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let first = put(&fx, None, "a.txt", "one").await;
@@ -952,7 +952,7 @@ async fn same_named_files_coexist_in_the_bin_and_their_name_can_be_reused(pool: 
     assert!(blob_exists(&fx, second.id).await);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn binned_files_cannot_be_used(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let file = put(&fx, None, "a.txt", "one").await;
@@ -998,7 +998,7 @@ async fn binned_files_cannot_be_used(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn restoring_lands_in_lost_and_found_with_all_versions(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let dir = folder(&fx, None, "dir").await;
@@ -1052,7 +1052,7 @@ async fn binned_clash(fx: &Fixture) -> (Node, Node) {
     (live, binned)
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn aborting_a_restore_reports_the_conflicts_and_changes_nothing(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let (live, binned) = binned_clash(&fx).await;
@@ -1077,7 +1077,7 @@ async fn aborting_a_restore_reports_the_conflicts_and_changes_nothing(pool: PgPo
     assert_eq!(content_of(&fx, live.id).await, "live");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn overriding_a_restore_merges_into_the_live_file(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let (live, binned) = binned_clash(&fx).await;
@@ -1097,7 +1097,7 @@ async fn overriding_a_restore_merges_into_the_live_file(pool: PgPool) {
     assert!(!blob_exists(&fx, binned.id).await);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn skipping_a_restore_leaves_the_file_in_the_bin(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let (live, binned) = binned_clash(&fx).await;
@@ -1138,7 +1138,7 @@ async fn skipping_a_restore_leaves_the_file_in_the_bin(pool: PgPool) {
     assert!(blob_exists(&fx, binned.id).await);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn restoring_same_named_files_aborts_and_skips_them_all(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let (old, new) = bin_same_named_pair(&fx).await;
@@ -1172,7 +1172,7 @@ async fn restoring_same_named_files_aborts_and_skips_them_all(pool: PgPool) {
     assert_eq!(bin_paths(&fx).await.len(), 2);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn overriding_same_named_files_restores_the_newest_as_current(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let (old, new) = bin_same_named_pair(&fx).await;
@@ -1202,7 +1202,7 @@ async fn overriding_same_named_files_restores_the_newest_as_current(pool: PgPool
     assert!(bin_paths(&fx).await.is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn restoring_ignores_live_files_and_rejects_unknown_ids(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let live = put(&fx, None, "live.txt", "x").await;
@@ -1244,7 +1244,7 @@ async fn restoring_ignores_live_files_and_rejects_unknown_ids(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn lost_and_found_and_its_ancestors_cannot_be_deleted(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let found = lost_and_found(&fx).await;
@@ -1267,7 +1267,7 @@ async fn lost_and_found_and_its_ancestors_cannot_be_deleted(pool: PgPool) {
     assert!(fx.files.nodes.get(fx.alice, outer.id).await.is_ok());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn lost_and_found_can_be_renamed_and_stays_protected(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let found = lost_and_found(&fx).await;
@@ -1301,7 +1301,7 @@ async fn lost_and_found_can_be_renamed_and_stays_protected(pool: PgPool) {
     assert_eq!(batch.moved[0].parent_id, Some(found));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn purging_removes_one_binned_file_and_its_blobs(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let kept = put(&fx, None, "kept.txt", "k").await;
@@ -1359,7 +1359,7 @@ async fn purging_removes_one_binned_file_and_its_blobs(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn purging_only_works_on_binned_files(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let live = put(&fx, None, "live.txt", "x").await;
@@ -1376,7 +1376,7 @@ async fn purging_only_works_on_binned_files(pool: PgPool) {
     assert_eq!(content_of(&fx, live.id).await, "x");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn emptying_the_bin_removes_every_binned_file_and_blob(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let dir = folder(&fx, None, "dir").await;
@@ -1456,7 +1456,7 @@ async fn emptying_the_bin_removes_every_binned_file_and_blob(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn other_users_cannot_restore_or_purge_binned_files(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let file = put(&fx, None, "a.txt", "x").await;
@@ -1490,7 +1490,7 @@ async fn other_users_cannot_restore_or_purge_binned_files(pool: PgPool) {
     assert_eq!(bin_paths(&fx).await, ["/a.txt"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn replace_content_updates_size_and_hash(pool: PgPool) {
     let fx = fixture(pool, 1024).await;
     let file = fx

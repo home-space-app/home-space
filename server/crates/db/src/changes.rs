@@ -1,7 +1,11 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{Db, DbError, Node, NodeId, UserId};
+use crate::{
+    Db, DbError, Node, NodeId, UserId,
+    backend::{DbTx, Either},
+    params::{DbTime, IdList},
+};
 
 #[derive(Clone, Debug)]
 pub struct NodeChange {
@@ -24,6 +28,36 @@ pub struct ChangeBatch {
     pub more: bool,
 }
 
+macro_rules! latest_changes {
+    (postgres) => {
+        "SELECT node_id, seq, device_id FROM ( \
+             SELECT DISTINCT ON (node_id) node_id, seq, device_id FROM node_changes c \
+             WHERE owner_id = $1 AND seq > $2 AND NOT EXISTS \
+             (SELECT 1 FROM user_folders uf WHERE uf.trash_id = c.node_id) \
+             ORDER BY node_id, seq DESC \
+         ) latest ORDER BY seq LIMIT $3"
+    };
+    (sqlite) => {
+        "SELECT node_id, max(seq) AS seq, device_id FROM node_changes c \
+         WHERE owner_id = $1 AND seq > $2 AND NOT EXISTS \
+         (SELECT 1 FROM user_folders uf WHERE uf.trash_id = c.node_id) \
+         GROUP BY node_id ORDER BY seq LIMIT $3"
+    };
+}
+
+macro_rules! changed_nodes {
+    ($backend:ident) => {
+        concat!(
+            "SELECT ",
+            node_columns!(),
+            " FROM nodes WHERE owner_id = $1 AND id ",
+            in_ids!($backend, "$2"),
+            " AND ",
+            visible!("nodes")
+        )
+    };
+}
+
 impl Db {
     pub async fn changes(
         &self,
@@ -31,20 +65,23 @@ impl Db {
         since: Option<i64>,
         limit: i64,
     ) -> Result<ChangesSince, DbError> {
-        let pruned = sqlx::query_scalar::<_, i64>(
+        let pruned = on_backend!(self.backend.reader(), |pool| sqlx::query_scalar::<_, i64>(
             "SELECT through FROM node_changes_pruned WHERE owner_id = $1",
         )
         .bind(owner)
-        .fetch_optional(self.pool())
-        .await?
+        .fetch_optional(pool)
+        .await)?
         .unwrap_or(0);
         let Some(since) = since else {
-            let end = sqlx::query_scalar::<_, Option<i64>>(
+            let end = on_backend!(self.backend.reader(), |pool| sqlx::query_scalar::<
+                _,
+                Option<i64>,
+            >(
                 "SELECT max(seq) FROM node_changes WHERE owner_id = $1",
             )
             .bind(owner)
-            .fetch_one(self.pool())
-            .await?;
+            .fetch_one(pool)
+            .await)?;
             return Ok(ChangesSince::Kept(ChangeBatch {
                 changes: Vec::new(),
                 cursor: end.unwrap_or(0).max(pruned),
@@ -54,32 +91,30 @@ impl Db {
         if since < pruned {
             return Ok(ChangesSince::Pruned);
         }
-        let mut latest = sqlx::query_as::<_, (NodeId, i64, Option<Uuid>)>(
-            "SELECT node_id, seq, device_id FROM ( \
-                 SELECT DISTINCT ON (node_id) node_id, seq, device_id FROM node_changes c \
-                 WHERE owner_id = $1 AND seq > $2 AND NOT EXISTS \
-                 (SELECT 1 FROM user_folders uf WHERE uf.trash_id = c.node_id) \
-                 ORDER BY node_id, seq DESC \
-             ) latest ORDER BY seq LIMIT $3",
-        )
-        .bind(owner)
-        .bind(since)
-        .bind(limit + 1)
-        .fetch_all(self.pool())
-        .await?;
+        let mut latest = on_backend!(
+            self.backend.reader(),
+            postgres: latest_changes!(postgres),
+            sqlite: latest_changes!(sqlite),
+            |pool, sql| sqlx::query_as::<_, (NodeId, i64, Option<Uuid>)>(sql)
+                .bind(owner)
+                .bind(since)
+                .bind(limit + 1)
+                .fetch_all(pool)
+                .await
+        )?;
         let more = latest.len() > usize::try_from(limit).unwrap_or(usize::MAX);
         latest.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-        let ids = latest.iter().map(|(id, _, _)| *id).collect::<Vec<_>>();
-        let mut nodes = sqlx::query_as::<_, Node>(concat!(
-            "SELECT id, owner_id, parent_id, kind, name, size, sha256, mime, version, \
-             created_at, updated_at, edited_on FROM nodes \
-             WHERE owner_id = $1 AND id = ANY($2) AND ",
-            visible!("nodes")
-        ))
-        .bind(owner)
-        .bind(&ids)
-        .fetch_all(self.pool())
-        .await?;
+        let ids = latest.iter().map(|(id, _, _)| id).collect::<IdList>();
+        let mut nodes = on_backend!(
+            self.backend.reader(),
+            postgres: changed_nodes!(postgres),
+            sqlite: changed_nodes!(sqlite),
+            |pool, sql| sqlx::query_as::<_, Node>(sql)
+                .bind(owner)
+                .bind(&ids)
+                .fetch_all(pool)
+                .await
+        )?;
         let cursor = latest.last().map_or(since, |(_, seq, _)| *seq);
         let changes = latest
             .into_iter()
@@ -104,35 +139,63 @@ impl Db {
     }
 
     pub async fn compact_changes(&self) -> Result<u64, DbError> {
-        let dropped = sqlx::query(
-            "DELETE FROM node_changes c WHERE EXISTS ( \
+        let dropped = on_backend!(self.backend.writer(), |pool| sqlx::query(
+            "DELETE FROM node_changes AS c WHERE EXISTS ( \
                  SELECT 1 FROM node_changes later \
                  WHERE later.owner_id = c.owner_id AND later.node_id = c.node_id \
                  AND later.seq > c.seq \
              )",
         )
-        .execute(self.pool())
-        .await?;
-        Ok(dropped.rows_affected())
+        .execute(pool)
+        .await
+        .map(|done| done.rows_affected()))?;
+        Ok(dropped)
     }
 
     pub async fn prune_changes(&self, before: OffsetDateTime) -> Result<u64, DbError> {
-        let pruned = sqlx::query_scalar::<_, i64>(
-            "WITH dropped AS ( \
-                 DELETE FROM node_changes WHERE changed_at < $1 RETURNING owner_id, seq \
-             ), marks AS ( \
-                 INSERT INTO node_changes_pruned (owner_id, through) \
-                 SELECT owner_id, max(seq) FROM dropped GROUP BY owner_id \
-                 ON CONFLICT (owner_id) DO UPDATE \
-                 SET through = GREATEST(node_changes_pruned.through, EXCLUDED.through) \
-             ) \
-             SELECT count(*) FROM dropped",
-        )
-        .bind(before)
-        .fetch_one(self.pool())
-        .await?;
-        Ok(u64::try_from(pruned).unwrap_or(0))
+        let mut tx = DbTx::begin(&self.backend, None).await?;
+        let pruned = match tx.conn() {
+            Either::Postgres(conn) => {
+                let pruned = sqlx::query_scalar::<_, i64>(
+                    "WITH dropped AS ( \
+                         DELETE FROM node_changes WHERE changed_at < $1 RETURNING owner_id, seq \
+                     ), marks AS ( \
+                         INSERT INTO node_changes_pruned (owner_id, through) \
+                         SELECT owner_id, max(seq) FROM dropped GROUP BY owner_id \
+                         ON CONFLICT (owner_id) DO UPDATE \
+                         SET through = GREATEST(node_changes_pruned.through, EXCLUDED.through) \
+                     ) \
+                     SELECT count(*) FROM dropped",
+                )
+                .bind(DbTime(before))
+                .fetch_one(conn)
+                .await?;
+                u64::try_from(pruned).unwrap_or(0)
+            }
+            Either::Sqlite(conn) => prune_sqlite_changes(conn, DbTime(before)).await?,
+        };
+        tx.commit().await?;
+        Ok(pruned)
     }
+}
+
+async fn prune_sqlite_changes(
+    conn: &mut sqlx::SqliteConnection,
+    before: DbTime,
+) -> Result<u64, DbError> {
+    sqlx::query(
+        "INSERT INTO node_changes_pruned (owner_id, through) \
+         SELECT owner_id, max(seq) FROM node_changes WHERE changed_at < $1 GROUP BY owner_id \
+         ON CONFLICT (owner_id) DO UPDATE SET through = max(through, excluded.through)",
+    )
+    .bind(before)
+    .execute(&mut *conn)
+    .await?;
+    let dropped = sqlx::query("DELETE FROM node_changes WHERE changed_at < $1")
+        .bind(before)
+        .execute(conn)
+        .await?;
+    Ok(dropped.rows_affected())
 }
 
 #[cfg(test)]
@@ -192,9 +255,15 @@ mod tests {
         batch.changes.iter().map(|change| change.id).collect()
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
-    async fn a_node_changed_twice_is_listed_once_with_its_current_state(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    on_both_backends!(
+        a_node_changed_twice_is_listed_once_with_its_current_state,
+        changes_are_paged_and_scoped_to_their_owner,
+        compacting_keeps_the_latest_entry_of_each_node,
+        reading_from_before_a_prune_is_refused,
+        a_change_names_the_device_that_made_it_last,
+    );
+
+    async fn a_node_changed_twice_is_listed_once_with_its_current_state(db: Db) {
         let alice = db
             .create_user(crate::TenantId::DEFAULT, "alice", "x")
             .await
@@ -212,7 +281,7 @@ mod tests {
         assert_eq!(cursor(&db, alice).await, batch.cursor);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn binned_and_deleted_nodes_read_as_deleted(pool: PgPool) {
         let db = Db::from_pool(pool);
         let alice = db
@@ -234,9 +303,7 @@ mod tests {
         assert!(batch.changes.iter().all(|change| change.node.is_none()));
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
-    async fn changes_are_paged_and_scoped_to_their_owner(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    async fn changes_are_paged_and_scoped_to_their_owner(db: Db) {
         let alice = db
             .create_user(crate::TenantId::DEFAULT, "alice", "x")
             .await
@@ -259,9 +326,7 @@ mod tests {
         assert_eq!((empty.changes.len(), empty.cursor), (0, next.cursor));
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
-    async fn compacting_keeps_the_latest_entry_of_each_node(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    async fn compacting_keeps_the_latest_entry_of_each_node(db: Db) {
         let alice = db
             .create_user(crate::TenantId::DEFAULT, "alice", "x")
             .await
@@ -289,9 +354,7 @@ mod tests {
         assert_eq!(db.compact_changes().await.expect("again"), 0);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
-    async fn reading_from_before_a_prune_is_refused(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    async fn reading_from_before_a_prune_is_refused(db: Db) {
         let alice = db
             .create_user(crate::TenantId::DEFAULT, "alice", "x")
             .await
@@ -314,9 +377,7 @@ mod tests {
         assert!(batch.changes.is_empty());
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
-    async fn a_change_names_the_device_that_made_it_last(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    async fn a_change_names_the_device_that_made_it_last(db: Db) {
         let alice = db
             .create_user(crate::TenantId::DEFAULT, "alice", "x")
             .await

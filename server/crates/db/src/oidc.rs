@@ -32,7 +32,7 @@ impl Db {
         .bind(&pending.client_redirect)
         .bind(&pending.client_challenge)
         .bind(expires_at)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(())
     }
@@ -49,7 +49,7 @@ impl Db {
         )
         .bind(tenant)
         .bind(state_hash)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(pending)
     }
@@ -64,7 +64,7 @@ impl Db {
             "DELETE FROM webauthn_ceremonies WHERE expires_at <= now()",
         ] {
             removed += sqlx::query(query)
-                .execute(self.pool())
+                .execute(self.pg()?)
                 .await?
                 .rows_affected();
         }
@@ -79,7 +79,7 @@ mod tests {
 
     use super::*;
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn a_pending_sign_in_comes_back_only_to_its_tenant(pool: PgPool) {
         let db = Db::from_pool(pool);
         let other = crate::tenants::add_test_tenant(&db).await;

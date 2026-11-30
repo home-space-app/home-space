@@ -23,7 +23,7 @@ impl Db {
         ))
         .bind(owner)
         .bind(node)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(versions)
     }
@@ -43,7 +43,7 @@ impl Db {
         .bind(owner)
         .bind(node)
         .bind(version)
-        .fetch_one(self.pool())
+        .fetch_one(self.pg()?)
         .await?;
         Ok(version)
     }
@@ -64,7 +64,7 @@ impl Db {
         .bind(owner)
         .bind(node)
         .bind(version)
-        .fetch_one(self.pool())
+        .fetch_one(self.pg()?)
         .await?;
         Ok(id)
     }

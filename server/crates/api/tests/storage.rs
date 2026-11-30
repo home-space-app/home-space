@@ -45,7 +45,7 @@ fn usage(value: &Value) -> (u64, u64, u64) {
     (part("files"), part("versions"), part("trash"))
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn storage_splits_files_versions_and_recycle_bin(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -60,7 +60,7 @@ async fn storage_splits_files_versions_and_recycle_bin(pool: PgPool) {
     assert!(disk["total"].as_u64().expect("total") >= disk["available"].as_u64().expect("free"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn storage_counts_only_the_callers_files(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -72,7 +72,7 @@ async fn storage_counts_only_the_callers_files(pool: PgPool) {
     assert_eq!(usage(&response.json()["usage"]), (0, 0, 0));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn me_reports_the_administrator_role(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -85,7 +85,7 @@ async fn me_reports_the_administrator_role(pool: PgPool) {
     assert_eq!(me["external"], false);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn status_lists_every_users_storage(pool: PgPool) {
     let app = setup(pool).await;
     let admin = app.user_token("alice").await;
@@ -114,7 +114,7 @@ async fn status_lists_every_users_storage(pool: PgPool) {
     assert_eq!(body["config"]["password_login"], true);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn status_is_refused_to_regular_users(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("bob").await;
@@ -125,7 +125,7 @@ async fn status_is_refused_to_regular_users(pool: PgPool) {
     assert_eq!(response.json()["error"], "forbidden");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn status_needs_a_session(pool: PgPool) {
     let app = setup(pool).await;
 

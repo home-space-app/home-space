@@ -8,6 +8,8 @@ pub enum DbError {
     Stale,
     #[error("invalid value")]
     Invalid,
+    #[error("not supported on SQLite yet")]
+    Unsupported,
     #[error("migration failed: {0}")]
     Migrate(#[from] sqlx::migrate::MigrateError),
     #[error("database error: {0}")]

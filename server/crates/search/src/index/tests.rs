@@ -111,7 +111,7 @@ async fn names(index: &SearchIndex, owner: UserId, query: &str) -> Vec<String> {
         .collect()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn finds_a_file_by_a_prefix_of_a_word_in_its_name(pool: PgPool) {
     let fx = fixture(pool, Vec::new()).await;
     upload(&fx, None, "IMG_2024-holidayPhoto.jpg", "x").await;
@@ -125,21 +125,21 @@ async fn finds_a_file_by_a_prefix_of_a_word_in_its_name(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn every_word_must_match(pool: PgPool) {
     let fx = fixture(pool, Vec::new()).await;
     upload(&fx, None, "holiday.jpg", "x").await;
     assert!(names(&fx.index, fx.alice, "holiday work").await.is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn blank_query_returns_nothing(pool: PgPool) {
     let fx = fixture(pool, Vec::new()).await;
     upload(&fx, None, "holiday.jpg", "x").await;
     assert!(names(&fx.index, fx.alice, "  - ").await.is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn hits_report_their_location(pool: PgPool) {
     let fx = fixture(pool, Vec::new()).await;
     let folder = fx
@@ -157,7 +157,7 @@ async fn hits_report_their_location(pool: PgPool) {
     assert_eq!(hits[0].location, ["trips"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn rename_reindexes_the_name(pool: PgPool) {
     let fx = fixture(pool, Vec::new()).await;
     let node = upload(&fx, None, "old.txt", "x").await;
@@ -180,14 +180,14 @@ async fn rename_reindexes_the_name(pool: PgPool) {
     assert_eq!(names(&fx.index, fx.alice, "fresh").await, ["fresh.txt"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn users_only_find_their_own_nodes(pool: PgPool) {
     let fx = fixture(pool, Vec::new()).await;
     upload(&fx, None, "secret.txt", "x").await;
     assert!(names(&fx.index, fx.bob, "secret").await.is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn catch_up_indexes_nodes_created_without_the_index(pool: PgPool) {
     let fx = fixture(pool, Vec::new()).await;
     fx.files
@@ -210,7 +210,7 @@ async fn catch_up_indexes_nodes_created_without_the_index(pool: PgPool) {
     assert_eq!(names(&fx.index, fx.alice, "legacy").await, ["legacy.txt"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn catch_up_does_nothing_for_an_up_to_date_index(pool: PgPool) {
     let fx = fixture(pool, Vec::new()).await;
     upload(&fx, None, "a.txt", "x").await;
@@ -230,7 +230,7 @@ async fn eventually_finds(fx: &Fixture, query: &str, expected: &[&str]) {
     assert_eq!(names(&fx.index, fx.alice, query).await, expected);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn content_is_searchable_once_a_provider_extracted_it(pool: PgPool) {
     let fx = fixture(pool, vec![Arc::new(Plain)]).await;
     let node = upload(&fx, None, "notes.txt", "remember the zebra crossing").await;
@@ -239,7 +239,7 @@ async fn content_is_searchable_once_a_provider_extracted_it(pool: PgPool) {
     eventually_finds(&fx, "zebra", &["notes.txt"]).await;
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn files_without_a_matching_provider_keep_name_only_entries(pool: PgPool) {
     let fx = fixture(pool, vec![Arc::new(Plain)]).await;
     let node = fx
@@ -266,7 +266,7 @@ async fn files_without_a_matching_provider_keep_name_only_entries(pool: PgPool) 
     assert_eq!(names(&fx.index, fx.alice, "photo").await, ["photo.jpg"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn catch_up_re_extracts_content_that_changed(pool: PgPool) {
     let fx = fixture(pool, vec![Arc::new(Plain)]).await;
     let node = upload(&fx, None, "notes.txt", "alpha").await;
@@ -283,7 +283,7 @@ async fn catch_up_re_extracts_content_that_changed(pool: PgPool) {
     assert!(names(&fx.index, fx.alice, "alpha").await.is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_new_version_replaces_the_indexed_content(pool: PgPool) {
     let fx = fixture(pool, vec![Arc::new(Plain)]).await;
     let node = upload(&fx, None, "notes.txt", "alpha").await;
@@ -310,7 +310,7 @@ async fn a_new_version_replaces_the_indexed_content(pool: PgPool) {
     assert!(names(&fx.index, fx.alice, "alpha").await.is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn catch_up_leaves_extracted_content_alone(pool: PgPool) {
     let fx = fixture(pool, vec![Arc::new(Plain)]).await;
     let node = upload(&fx, None, "notes.txt", "alpha").await;
@@ -322,7 +322,7 @@ async fn catch_up_leaves_extracted_content_alone(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn rebuild_restores_names_and_content(pool: PgPool) {
     let fx = fixture(pool, vec![Arc::new(Plain)]).await;
     upload(&fx, None, "notes.txt", "alpha").await;

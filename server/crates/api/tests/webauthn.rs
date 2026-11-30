@@ -174,7 +174,7 @@ async fn sign_in_long_ago(pool: &PgPool) {
     .expect("backdate");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn the_first_key_brings_recovery_codes_and_each_key_is_listed(pool: PgPool) {
     let app = setup(pool.clone()).await;
     let token = app.user_token("alice").await;
@@ -230,7 +230,7 @@ async fn the_first_key_brings_recovery_codes_and_each_key_is_listed(pool: PgPool
     assert_eq!(later.json()["methods"], json!(["webauthn"]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_key_is_the_second_step_after_the_password_and_answers_once(pool: PgPool) {
     let app = setup(pool.clone()).await;
     let token = app.user_token("alice").await;
@@ -277,7 +277,7 @@ async fn a_key_is_the_second_step_after_the_password_and_answers_once(pool: PgPo
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_passkey_signs_in_on_its_own_and_a_security_key_does_not(pool: PgPool) {
     let app = setup(pool.clone()).await;
     let token = app.user_token("alice").await;
@@ -317,7 +317,7 @@ async fn a_passkey_signs_in_on_its_own_and_a_security_key_does_not(pool: PgPool)
     assert_eq!(methods[3], ["swk", "user"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn passkeys_need_the_servers_own_https_or_localhost_page_and_a_name(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -390,7 +390,7 @@ async fn passkey_start_from(app: &TestApp, host: &str, origin: &str) -> common::
     .await
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_tenant_with_a_public_url_takes_passkeys_only_there(pool: PgPool) {
     let app = setup_at(pool, ORIGIN).await;
 
@@ -430,7 +430,7 @@ async fn a_tenant_with_a_public_url_takes_passkeys_only_there(pool: PgPool) {
     assert_eq!(signed_in.status, StatusCode::OK, "{}", signed_in.json());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn without_a_public_url_a_development_server_takes_localhost(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -463,7 +463,7 @@ async fn without_a_public_url_a_development_server_takes_localhost(pool: PgPool)
     assert_eq!(finished.json()["key"]["rp_id"], "localhost");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_account_linked_to_the_provider_does_not_sign_in_with_a_passkey(pool: PgPool) {
     let app = setup(pool.clone()).await;
     let token = app.user_token("alice").await;
@@ -482,7 +482,7 @@ async fn an_account_linked_to_the_provider_does_not_sign_in_with_a_passkey(pool:
     assert_eq!(problem(&refused), "external-account", "{}", refused.json());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_key_confirms_it_is_the_user(pool: PgPool) {
     let app = setup(pool.clone()).await;
     let token = app.user_token("alice").await;
@@ -519,7 +519,7 @@ async fn a_key_confirms_it_is_the_user(pool: PgPool) {
     assert_eq!(codes.status, StatusCode::OK, "{}", codes.json());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn removing_the_last_key_or_a_reset_signs_in_with_the_password_alone(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -584,7 +584,7 @@ async fn removing_the_last_key_or_a_reset_signs_in_with_the_password_alone(pool:
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_passkey_works_only_on_its_own_site(pool: PgPool) {
     let (a, b) = setup_two_tenants(pool).await;
     let token = a.user_token("alice").await;
@@ -623,7 +623,7 @@ async fn a_passkey_works_only_on_its_own_site(pool: PgPool) {
     assert_eq!(problem(&refused), "webauthn-failed");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn of_two_answers_raced_with_one_key_only_the_higher_counter_signs_in(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -649,7 +649,7 @@ async fn of_two_answers_raced_with_one_key_only_the_higher_counter_signs_in(pool
     assert_eq!(problem(&older), "webauthn-failed");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn one_address_may_start_only_so_many_passkey_sign_ins(pool: PgPool) {
     let app = setup(pool).await;
     let start_from = |address: &'static str| {

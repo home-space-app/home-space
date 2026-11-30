@@ -49,7 +49,7 @@ impl Db {
         } else {
             TransferState::Uploading
         };
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         lock_active_users(&mut tx, &[new.sender, new.recipient]).await?;
         let same_tenant = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM users s JOIN users r ON r.tenant_id = s.tenant_id \
@@ -112,7 +112,7 @@ impl Db {
         ))
         .bind(id)
         .bind(caller)
-        .fetch_one(self.pool())
+        .fetch_one(self.pg()?)
         .await?;
         Ok(transfer)
     }
@@ -123,7 +123,7 @@ impl Db {
              FROM transfer_items WHERE transfer_id = $1 ORDER BY path",
         )
         .bind(id)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(items)
     }
@@ -140,7 +140,7 @@ impl Db {
         )
         .bind(item)
         .bind(sender)
-        .fetch_one(self.pool())
+        .fetch_one(self.pg()?)
         .await?;
         let transfer = self.transfer(sender, item.transfer_id).await?;
         Ok((transfer, item))
@@ -164,7 +164,7 @@ impl Db {
         .bind(recipient)
         .bind(to_device)
         .bind(not_from_device)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(transfers)
     }
@@ -180,7 +180,7 @@ impl Db {
         ))
         .bind(sender)
         .bind(device)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(transfers)
     }
@@ -190,7 +190,7 @@ impl Db {
         item: Uuid,
         sha256: &[u8],
     ) -> Result<Option<Transfer>, DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         let transfer_id = sqlx::query_scalar::<_, Uuid>(
             "UPDATE transfer_items i SET sha256 = $2 FROM transfers t \
              WHERE i.id = $1 AND t.id = i.transfer_id AND t.state = 'uploading' \
@@ -236,7 +236,7 @@ impl Db {
         .bind(id)
         .bind(from)
         .bind(to)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(finished.rows_affected() == 1)
     }
@@ -247,7 +247,7 @@ impl Db {
              WHERE id = $1 AND state = 'saved'",
         )
         .bind(id)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(())
     }
@@ -258,7 +258,7 @@ impl Db {
              WHERE i.transfer_id = $1",
         )
         .bind(id)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(uploads)
     }
@@ -267,7 +267,7 @@ impl Db {
         &self,
         now: OffsetDateTime,
     ) -> Result<(Vec<ExpiredTransfer>, Vec<Uuid>), DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         let uploads = sqlx::query_scalar::<_, Uuid>(
             "DELETE FROM uploads u USING transfer_items i, transfers t \
              WHERE i.id = u.transfer_item_id AND t.id = i.transfer_id AND t.expires_at < $1 \
@@ -297,7 +297,7 @@ impl Db {
 
     pub async fn transfer_ids(&self) -> Result<Vec<Uuid>, DbError> {
         let ids = sqlx::query_scalar::<_, Uuid>("SELECT id FROM transfers")
-            .fetch_all(self.pool())
+            .fetch_all(self.pg()?)
             .await?;
         Ok(ids)
     }
@@ -323,7 +323,7 @@ impl Db {
         ))
         .bind(id)
         .bind(owner)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         if nodes.is_empty() {
             return Err(DbError::NotFound);
@@ -404,7 +404,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn a_transfer_is_ready_once_every_file_is_in(pool: sqlx::PgPool) {
         let f = fixture(pool).await;
         let a = item("a.txt", NodeKind::File, None);
@@ -450,7 +450,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn a_single_file_carries_its_type(pool: sqlx::PgPool) {
         let f = fixture(pool).await;
         let link = TransferItem {
@@ -464,7 +464,7 @@ mod tests {
         assert_eq!(created.mime.as_deref(), Some("text/uri-list"));
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn only_the_sender_and_the_recipient_see_a_transfer(pool: sqlx::PgPool) {
         let f = fixture(pool).await;
         let carol =
@@ -487,7 +487,7 @@ mod tests {
         ));
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn a_finished_transfer_cannot_finish_again(pool: sqlx::PgPool) {
         let f = fixture(pool).await;
         let new = transfer(
@@ -511,7 +511,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn expired_transfers_are_removed(pool: sqlx::PgPool) {
         let f = fixture(pool).await;
         let old = transfer(

@@ -22,7 +22,7 @@ fn codes() -> Vec<Vec<u8>> {
     vec![b"a".to_vec(), b"b".to_vec()]
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn the_first_key_brings_recovery_codes_and_the_last_takes_them(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
@@ -84,7 +84,7 @@ async fn the_first_key_brings_recovery_codes_and_the_last_takes_them(pool: PgPoo
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn removing_the_app_keeps_the_codes_while_a_key_remains(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
@@ -113,7 +113,7 @@ async fn removing_the_app_keeps_the_codes_while_a_key_remains(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_user_has_at_most_twenty_keys_each_registered_once_per_tenant(pool: PgPool) {
     let db = Db::from_pool(pool);
     let other = crate::tenants::add_test_tenant(&db).await;
@@ -163,7 +163,7 @@ async fn a_user_has_at_most_twenty_keys_each_registered_once_per_tenant(pool: Pg
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn the_handle_is_made_once_and_finds_the_user_only_in_their_tenant(pool: PgPool) {
     let db = Db::from_pool(pool);
     let other = crate::tenants::add_test_tenant(&db).await;
@@ -190,7 +190,7 @@ async fn the_handle_is_made_once_and_finds_the_user_only_in_their_tenant(pool: P
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_ceremony_is_answered_once_by_its_kind_and_tenant_before_it_expires(pool: PgPool) {
     let db = Db::from_pool(pool.clone());
     let other = crate::tenants::add_test_tenant(&db).await;
@@ -256,7 +256,7 @@ async fn a_ceremony_is_answered_once_by_its_kind_and_tenant_before_it_expires(po
     assert_eq!(left, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_administrators_reset_removes_the_keys(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
@@ -278,7 +278,7 @@ async fn an_administrators_reset_removes_the_keys(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_tenant_has_passkeys_only_for_the_address_they_were_made_on(pool: PgPool) {
     let db = Db::from_pool(pool);
     let other = crate::tenants::add_test_tenant(&db).await;
@@ -310,7 +310,7 @@ async fn a_tenant_has_passkeys_only_for_the_address_they_were_made_on(pool: PgPo
     assert!(!has(other, "files.example.com").await);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_use_is_recorded_only_while_the_counter_goes_up(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, TenantId::DEFAULT, "alice").await;

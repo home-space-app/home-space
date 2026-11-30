@@ -76,7 +76,7 @@ impl Db {
         .bind(device.platform)
         .bind(device.version)
         .bind(device.requires)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(())
     }
@@ -96,7 +96,7 @@ impl Db {
         .bind(id)
         .bind(version)
         .bind(requires)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(())
     }
@@ -112,7 +112,7 @@ impl Db {
              FROM devices d WHERE d.user_id = $1 ORDER BY d.last_seen_at DESC, d.id",
         )
         .bind(user)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(devices)
     }
@@ -123,7 +123,7 @@ impl Db {
              JOIN users u ON u.id = v.viewer_id WHERE v.owner_id = $1 ORDER BY u.username",
         )
         .bind(user)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(rows
             .into_iter()
@@ -138,7 +138,7 @@ impl Db {
         visibility: DeviceVisibility,
         viewers: &[UserId],
     ) -> Result<Vec<UserId>, DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         let before = sqlx::query_scalar::<_, DeviceVisibility>(
             "SELECT visibility FROM devices WHERE user_id = $1 AND id = $2 FOR UPDATE",
         )
@@ -210,7 +210,7 @@ impl Db {
             " ORDER BY d.user_id <> $1, u.username, signed_in DESC, d.last_seen_at DESC, d.id"
         ))
         .bind(viewer)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(devices)
     }
@@ -229,7 +229,7 @@ impl Db {
         .bind(viewer)
         .bind(owner)
         .bind(id)
-        .fetch_one(self.pool())
+        .fetch_one(self.pg()?)
         .await?;
         Ok(visible)
     }
@@ -239,7 +239,7 @@ impl Db {
             .bind(user)
             .bind(id)
             .bind(name)
-            .execute(self.pool())
+            .execute(self.pg()?)
             .await?;
         if renamed.rows_affected() == 0 {
             Err(DbError::NotFound)
@@ -252,7 +252,7 @@ impl Db {
         sqlx::query("UPDATE devices SET last_seen_at = now() WHERE user_id = $1 AND id = $2")
             .bind(user)
             .bind(id)
-            .execute(self.pool())
+            .execute(self.pg()?)
             .await?;
         Ok(())
     }
@@ -264,13 +264,13 @@ impl Db {
                              AND s.device_id = d.id AND s.expires_at > now())",
         )
         .bind(seen_before)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(pruned.rows_affected())
     }
 
     pub async fn sign_out_device(&self, user: UserId, id: Uuid) -> Result<(), DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         sqlx::query_scalar::<_, i32>("SELECT 1 FROM devices WHERE user_id = $1 AND id = $2")
             .bind(user)
             .bind(id)
@@ -286,7 +286,7 @@ impl Db {
     }
 
     pub async fn remove_device(&self, user: UserId, id: Uuid) -> Result<Vec<UserId>, DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         let visibility = sqlx::query_scalar::<_, DeviceVisibility>(
             "SELECT visibility FROM devices WHERE user_id = $1 AND id = $2 FOR UPDATE",
         )

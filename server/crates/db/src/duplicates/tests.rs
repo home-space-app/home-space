@@ -27,7 +27,7 @@ async fn file(db: &Db, owner: UserId, name: &str, size: i64, sha256: &[u8]) -> N
     .expect("file")
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn lists_files_sharing_content_oldest_first(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -50,7 +50,7 @@ async fn lists_files_sharing_content_oldest_first(pool: PgPool) {
     assert_eq!(ids, vec![first.id, second.id]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn nodes_by_ids_stays_within_the_owner(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;

@@ -33,7 +33,7 @@ impl Db {
         .bind(code.authentication.authenticated_at)
         .bind(code.authentication.second_factor_at)
         .bind(expires_at)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(())
     }
@@ -51,7 +51,7 @@ impl Db {
         )
         .bind(tenant)
         .bind(code_hash)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(code)
     }
@@ -76,7 +76,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn a_login_code_is_taken_once_and_only_by_its_tenant(pool: PgPool) {
         let db = Db::from_pool(pool);
         let other = crate::tenants::add_test_tenant(&db).await;
@@ -107,7 +107,7 @@ mod tests {
         assert!(again.is_none(), "a code works only once");
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn an_expired_login_code_is_refused_and_pruned(pool: PgPool) {
         let db = Db::from_pool(pool);
         let alice = db

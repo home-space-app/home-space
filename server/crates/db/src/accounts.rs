@@ -54,7 +54,7 @@ impl Db {
             " WHERE u.tenant_id = $1 ORDER BY u.username"
         ))
         .bind(tenant)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(accounts)
     }
@@ -66,7 +66,7 @@ impl Db {
         ))
         .bind(id)
         .bind(tenant)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?
         .ok_or(DbError::NotFound)
     }
@@ -75,7 +75,7 @@ impl Db {
         let updated = sqlx::query("UPDATE users SET quota_bytes = $2 WHERE id = $1")
             .bind(id)
             .bind(quota_bytes)
-            .execute(self.pool())
+            .execute(self.pg()?)
             .await?;
         if updated.rows_affected() == 0 {
             return Err(DbError::NotFound);
@@ -84,7 +84,7 @@ impl Db {
     }
 
     pub async fn set_disabled(&self, id: UserId, disabled: bool) -> Result<(), DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         let marked = sqlx::query_scalar::<_, bool>(
             "UPDATE users SET disabled_at = CASE \
                  WHEN $2 OR delete_at IS NOT NULL THEN COALESCE(disabled_at, now()) END \
@@ -110,7 +110,7 @@ impl Db {
         id: UserId,
         delete_at: OffsetDateTime,
     ) -> Result<OffsetDateTime, DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         let due = sqlx::query_scalar::<_, OffsetDateTime>(
             "UPDATE users SET delete_at = COALESCE(delete_at, $2), \
              disabled_at = COALESCE(disabled_at, now()) WHERE id = $1 RETURNING delete_at",
@@ -131,7 +131,7 @@ impl Db {
              disabled_at = CASE WHEN delete_at IS NULL THEN disabled_at END WHERE id = $1",
         )
         .bind(id)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         if updated.rows_affected() == 0 {
             return Err(DbError::NotFound);
@@ -143,7 +143,7 @@ impl Db {
         let users = sqlx::query_scalar::<_, UserId>(
             "SELECT id FROM users WHERE delete_at <= now() ORDER BY delete_at",
         )
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(users)
     }
@@ -153,7 +153,7 @@ impl Db {
             "SELECT id FROM users WHERE id = $1 AND delete_at <= now()",
         )
         .bind(id)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         if due.is_none() {
             return Ok(None);
@@ -162,17 +162,17 @@ impl Db {
             "SELECT id FROM transfers WHERE sender_id = $1 OR recipient_id = $1",
         )
         .bind(id)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         let uploads = sqlx::query_scalar::<_, Uuid>("SELECT id FROM uploads WHERE owner_id = $1")
             .bind(id)
-            .fetch_all(self.pool())
+            .fetch_all(self.pg()?)
             .await?;
         Ok(Some(DeletedAccount { transfers, uploads }))
     }
 
     pub async fn delete_due_user(&self, id: UserId) -> Result<bool, DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         let deleted = sqlx::query("DELETE FROM users WHERE id = $1 AND delete_at <= now()")
             .bind(id)
             .execute(&mut *tx)
@@ -228,7 +228,7 @@ mod tests {
 
     use super::*;
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn a_marked_user_is_deleted_only_once_due(pool: PgPool) {
         let db = Db::from_pool(pool.clone());
         let user = db
@@ -275,7 +275,7 @@ mod tests {
         assert_eq!(journal, 0);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn a_disabled_user_or_one_marked_for_deletion_gets_no_new_uploads(pool: PgPool) {
         let db = Db::from_pool(pool);
         let user = db
@@ -312,7 +312,7 @@ mod tests {
         db.create_upload(user.id, new).await.expect("upload");
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn disabling_keeps_the_first_time_and_enabling_clears_it(pool: PgPool) {
         let db = Db::from_pool(pool);
         let user = db

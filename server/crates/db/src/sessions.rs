@@ -32,7 +32,7 @@ impl Db {
         token_hash: &[u8],
         expires_at: OffsetDateTime,
     ) -> Result<(), DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         sqlx::query(
             "INSERT INTO sessions \
              (id, user_id, device_id, auth_methods, authenticated_at, second_factor_at, expires_at) \
@@ -59,7 +59,7 @@ impl Db {
         token_hash: &[u8],
         expires_at: OffsetDateTime,
     ) -> Result<bool, DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         let extended = sqlx::query(
             "UPDATE sessions SET expires_at = $3 WHERE id = $1 AND user_id = $2 AND expires_at > now()",
         )
@@ -97,7 +97,7 @@ impl Db {
         .bind(session_id)
         .bind(user_id)
         .bind(tenant)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(device.map(|device_id| LiveSession { device_id }))
     }
@@ -116,7 +116,7 @@ impl Db {
         .bind(session_id)
         .bind(user_id)
         .bind(tenant)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(authentication)
     }
@@ -136,7 +136,7 @@ impl Db {
         .bind(session_id)
         .bind(user_id)
         .bind(second_factor)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(confirmed.rows_affected() == 1)
     }
@@ -154,7 +154,7 @@ impl Db {
         .bind(session_id)
         .bind(user_id)
         .bind(device_id)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(())
     }
@@ -169,7 +169,7 @@ impl Db {
         token_hash: &[u8],
         expires_at: OffsetDateTime,
     ) -> Result<Option<Uuid>, DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         let device = sqlx::query_scalar::<_, Option<Uuid>>(
             "SELECT device_id FROM sessions \
              WHERE id = $1 AND user_id = $2 AND label IS NULL AND expires_at > now() \
@@ -211,26 +211,26 @@ impl Db {
     pub async fn end_session(&self, session_id: Uuid) -> Result<(), DbError> {
         sqlx::query("DELETE FROM sessions WHERE id = $1")
             .bind(session_id)
-            .execute(self.pool())
+            .execute(self.pg()?)
             .await?;
         Ok(())
     }
 
     pub async fn end_other_sessions(&self, user_id: UserId, keep: Uuid) -> Result<u64, DbError> {
-        end_others(self.pool(), user_id, keep).await
+        end_others(self.pg()?, user_id, keep).await
     }
 
     pub async fn end_user_sessions(&self, user_id: UserId) -> Result<(), DbError> {
         sqlx::query("DELETE FROM sessions WHERE user_id = $1")
             .bind(user_id)
-            .execute(self.pool())
+            .execute(self.pg()?)
             .await?;
         Ok(())
     }
 
     pub async fn prune_sessions(&self) -> Result<u64, DbError> {
         let pruned = sqlx::query("DELETE FROM sessions WHERE expires_at <= now()")
-            .execute(self.pool())
+            .execute(self.pg()?)
             .await?;
         Ok(pruned.rows_affected())
     }
@@ -290,14 +290,14 @@ mod tests {
     use super::*;
 
     const BEFORE_SESSIONS: [&str; 6] = [
-        include_str!("../../../migrations/0001_init.sql"),
-        include_str!("../../../migrations/0002_search.sql"),
-        include_str!("../../../migrations/0003_versions.sql"),
-        include_str!("../../../migrations/0004_trash.sql"),
-        include_str!("../../../migrations/0005_changes.sql"),
-        include_str!("../../../migrations/0006_oidc.sql"),
+        include_str!("../../../migrations/postgres/0001_init.sql"),
+        include_str!("../../../migrations/postgres/0002_search.sql"),
+        include_str!("../../../migrations/postgres/0003_versions.sql"),
+        include_str!("../../../migrations/postgres/0004_trash.sql"),
+        include_str!("../../../migrations/postgres/0005_changes.sql"),
+        include_str!("../../../migrations/postgres/0006_oidc.sql"),
     ];
-    const SESSIONS: &str = include_str!("../../../migrations/0007_sessions.sql");
+    const SESSIONS: &str = include_str!("../../../migrations/postgres/0007_sessions.sql");
 
     async fn token(pool: &PgPool, user: Uuid, family: Uuid, revoked: bool, days: i32) {
         sqlx::query(
@@ -318,7 +318,7 @@ mod tests {
 
     #[sqlx::test(migrations = false)]
     async fn upgrade_says_how_existing_sessions_signed_in(pool: PgPool) {
-        let mut before = sqlx::migrate!("../../migrations");
+        let mut before = sqlx::migrate!("../../migrations/postgres");
         let upto = before
             .migrations
             .iter()
@@ -350,10 +350,12 @@ mod tests {
         .await
         .expect("sessions");
 
-        sqlx::raw_sql(include_str!("../../../migrations/0029_session_auth.sql"))
-            .execute(&pool)
-            .await
-            .expect("upgrade");
+        sqlx::raw_sql(include_str!(
+            "../../../migrations/postgres/0029_session_auth.sql"
+        ))
+        .execute(&pool)
+        .await
+        .expect("upgrade");
 
         let db = Db::from_pool(pool);
         for (session, user, method, days) in
@@ -412,7 +414,7 @@ mod tests {
         assert!(unexpired);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn an_expired_app_session_takes_its_extensions_with_it(pool: PgPool) {
         let user = Uuid::now_v7();
         sqlx::query("INSERT INTO users (id, tenant_id, username, password_hash) VALUES ($1, 1, 'alice', 'x')")
@@ -467,7 +469,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn ending_a_session_removes_its_refresh_tokens(pool: PgPool) {
         let user = Uuid::now_v7();
         sqlx::query("INSERT INTO users (id, tenant_id, username, password_hash) VALUES ($1, 1, 'alice', 'x')")
@@ -508,7 +510,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn a_session_and_its_refresh_token_are_found_only_in_their_tenant(pool: PgPool) {
         let db = Db::from_pool(pool);
         let other = crate::tenants::add_test_tenant(&db).await;

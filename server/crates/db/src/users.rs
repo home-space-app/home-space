@@ -1,8 +1,8 @@
-use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
-    Db, DbError, FOLDER_MIME, LOST_AND_FOUND, NodeId, PasswordSet, TenantId, User, UserId, sessions,
+    Db, DbError, FOLDER_MIME, LOST_AND_FOUND, NodeId, PasswordSet, TenantId, User, UserId,
+    backend::DbTx, sessions,
 };
 
 macro_rules! user_columns {
@@ -20,7 +20,7 @@ impl Db {
         username: &str,
         password_hash: &str,
     ) -> Result<User, DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = DbTx::begin(&self.backend, None).await?;
         let user = insert_user(&mut tx, tenant, username, Some(password_hash)).await?;
         tx.commit().await?;
         Ok(user)
@@ -34,9 +34,9 @@ impl Db {
         subject: &str,
         email: Option<&str>,
     ) -> Result<User, DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = DbTx::begin(&self.backend, None).await?;
         let user = insert_user(&mut tx, tenant, username, None).await?;
-        sqlx::query(
+        on_backend!(tx.conn(), |conn| sqlx::query(
             "INSERT INTO user_identities (tenant_id, issuer, subject, user_id, email) \
              VALUES ($1, $2, $3, $4, $5)",
         )
@@ -45,8 +45,9 @@ impl Db {
         .bind(subject)
         .bind(user.id)
         .bind(email)
-        .execute(&mut *tx)
-        .await?;
+        .execute(conn)
+        .await
+        .map(drop))?;
         tx.commit().await?;
         Ok(User {
             external: true,
@@ -70,7 +71,7 @@ impl Db {
         .bind(tenant)
         .bind(issuer)
         .bind(subject)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(user)
     }
@@ -87,7 +88,7 @@ impl Db {
         ))
         .bind(tenant)
         .bind(username)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(user)
     }
@@ -99,7 +100,7 @@ impl Db {
             " FROM users WHERE id = $1"
         ))
         .bind(id)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(user)
     }
@@ -111,7 +112,7 @@ impl Db {
             " FROM users WHERE tenant_id = $1 ORDER BY username"
         ))
         .bind(tenant)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(users)
     }
@@ -120,7 +121,7 @@ impl Db {
         let updated = sqlx::query("UPDATE users SET is_admin = $2 WHERE id = $1")
             .bind(id)
             .bind(is_admin)
-            .execute(self.pool())
+            .execute(self.pg()?)
             .await?;
         if updated.rows_affected() == 0 {
             return Err(DbError::NotFound);
@@ -133,7 +134,7 @@ impl Db {
         id: UserId,
         password_hash: &str,
     ) -> Result<PasswordSet, DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         let updated = sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1")
             .bind(id)
             .bind(password_hash)
@@ -169,7 +170,7 @@ impl Db {
         password_hash: &str,
         keep: Uuid,
     ) -> Result<(), DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         let updated = sqlx::query(
             "UPDATE users SET password_hash = $2 WHERE id = $1 AND password_hash IS NOT NULL \
              AND NOT EXISTS (SELECT 1 FROM user_identities WHERE user_id = $1)",
@@ -193,12 +194,12 @@ impl Db {
 }
 
 async fn insert_user(
-    tx: &mut Transaction<'_, Postgres>,
+    tx: &mut DbTx,
     tenant: TenantId,
     username: &str,
     password_hash: Option<&str>,
 ) -> Result<User, DbError> {
-    let user = sqlx::query_as::<_, User>(concat!(
+    let user = on_backend!(tx.conn(), |conn| sqlx::query_as::<_, User>(concat!(
         "INSERT INTO users (id, tenant_id, username, password_hash) VALUES ($1, $2, $3, $4) \
          RETURNING ",
         user_columns!(),
@@ -207,33 +208,35 @@ async fn insert_user(
     .bind(tenant)
     .bind(username)
     .bind(password_hash)
-    .fetch_one(&mut **tx)
-    .await?;
+    .fetch_one(conn)
+    .await)?;
     let trash_id = NodeId::new();
     let lost_and_found_id = NodeId::new();
     for (id, name) in [
         (trash_id, format!(".recycle-bin-{trash_id}")),
         (lost_and_found_id, LOST_AND_FOUND.to_owned()),
     ] {
-        sqlx::query(
+        on_backend!(tx.conn(), |conn| sqlx::query(
             "INSERT INTO nodes (id, owner_id, parent_id, kind, name, mime) \
              VALUES ($1, $2, NULL, 'folder', $3, $4)",
         )
         .bind(id)
         .bind(user.id)
-        .bind(name)
+        .bind(&name)
         .bind(FOLDER_MIME)
-        .execute(&mut **tx)
-        .await?;
+        .execute(conn)
+        .await
+        .map(drop))?;
     }
-    sqlx::query(
+    on_backend!(tx.conn(), |conn| sqlx::query(
         "INSERT INTO user_folders (user_id, trash_id, lost_and_found_id) VALUES ($1, $2, $3)",
     )
     .bind(user.id)
     .bind(trash_id)
     .bind(lost_and_found_id)
-    .execute(&mut **tx)
-    .await?;
+    .execute(conn)
+    .await
+    .map(drop))?;
     Ok(user)
 }
 
@@ -243,7 +246,7 @@ mod tests {
 
     use super::*;
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn password_less_users_get_no_password(pool: PgPool) {
         let db = Db::from_pool(pool);
         let user = db
@@ -257,7 +260,7 @@ mod tests {
         assert!(user.external && found.external);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn a_password_makes_a_linked_user_local(pool: PgPool) {
         let db = Db::from_pool(pool);
         let issuer = "https://idp.example";
@@ -281,7 +284,7 @@ mod tests {
         assert_eq!(again, PasswordSet::Replaced);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn usernames_are_unique_per_tenant(pool: PgPool) {
         let db = Db::from_pool(pool);
         let other = crate::tenants::add_test_tenant(&db).await;
@@ -308,7 +311,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn identities_are_per_tenant(pool: PgPool) {
         let db = Db::from_pool(pool);
         let other = crate::tenants::add_test_tenant(&db).await;
@@ -330,7 +333,7 @@ mod tests {
         assert_ne!(found.id, here.id);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn an_identity_takes_its_users_tenant(pool: PgPool) {
         let db = Db::from_pool(pool.clone());
         let other = crate::tenants::add_test_tenant(&db).await;
@@ -349,7 +352,7 @@ mod tests {
         assert!(linked.is_err());
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn new_users_must_name_their_tenant(pool: PgPool) {
         let inserted = sqlx::query("INSERT INTO users (id, username) VALUES ($1, 'alice')")
             .bind(UserId::new())

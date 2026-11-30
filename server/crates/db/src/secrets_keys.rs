@@ -31,7 +31,7 @@ impl Db {
         let check =
             sqlx::query_scalar("SELECT sealed FROM secrets_key_checks WHERE tenant_id = $1")
                 .bind(tenant)
-                .fetch_optional(self.pool())
+                .fetch_optional(self.pg()?)
                 .await?;
         Ok(check)
     }
@@ -47,18 +47,18 @@ impl Db {
         )
         .bind(tenant)
         .bind(sealed)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(recorded.rows_affected() == 1)
     }
 
     pub async fn sealed_secrets(&self, tenant: TenantId) -> Result<SealedSecrets, DbError> {
-        let mut conn = self.pool().acquire().await?;
+        let mut conn = self.pg()?.acquire().await?;
         read_sealed(&mut conn, tenant).await
     }
 
     pub async fn end_tenant_sessions(&self, tenant: TenantId) -> Result<u64, DbError> {
-        let mut conn = self.pool().acquire().await?;
+        let mut conn = self.pg()?.acquire().await?;
         end_tenant_sessions(&mut conn, tenant).await
     }
 
@@ -66,7 +66,7 @@ impl Db {
         &self,
         tenant: TenantId,
     ) -> Result<SecretsRotation, DbError> {
-        let mut tx = self.begin().await?;
+        let mut tx = self.begin_pg().await?;
         sqlx::query(
             "LOCK TABLE user_totp, secrets_key_checks \
              IN SHARE ROW EXCLUSIVE MODE",

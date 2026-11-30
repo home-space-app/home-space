@@ -12,7 +12,7 @@ fn codes(names: &[&str]) -> Vec<Vec<u8>> {
     names.iter().map(|name| name.as_bytes().to_vec()).collect()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_app_counts_once_it_is_confirmed_and_then_cannot_be_replaced(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
@@ -43,7 +43,7 @@ async fn an_app_counts_once_it_is_confirmed_and_then_cannot_be_replaced(pool: Pg
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_time_step_is_accepted_once_and_never_an_earlier_one(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
@@ -59,7 +59,7 @@ async fn a_time_step_is_accepted_once_and_never_an_earlier_one(pool: PgPool) {
     assert!(!db.accept_totp_step(alice, 9).await.expect("db"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_recovery_code_works_once_and_a_new_set_voids_the_old(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
@@ -84,7 +84,7 @@ async fn a_recovery_code_works_once_and_a_new_set_voids_the_old(pool: PgPool) {
     assert!(db.use_recovery_code(alice, b"c").await.expect("db"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_waiting_sign_in_is_found_only_by_its_tenant_and_finishes_once(pool: PgPool) {
     let db = Db::from_pool(pool.clone());
     let other = crate::tenants::add_test_tenant(&db).await;
@@ -142,7 +142,7 @@ async fn a_waiting_sign_in_is_found_only_by_its_tenant_and_finishes_once(pool: P
     assert_eq!(left, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_administrators_reset_removes_the_factors_and_ends_the_sessions(pool: PgPool) {
     let db = Db::from_pool(pool);
     let other = crate::tenants::add_test_tenant(&db).await;
