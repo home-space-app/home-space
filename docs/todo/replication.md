@@ -5,7 +5,8 @@
 > The open questions at the end need answers before phase 1.
 >
 > **Decided (2026-11-30):** the instances sync through Home Space's **own replication log**, not
-> Postgres streaming replication, so Postgres and SQLite instances can mix.
+> Postgres streaming replication, so Postgres and SQLite instances can mix. Failover is
+> **manual**: `homespace-ctl cluster promote`; automatic failover with a witness stays a later idea.
 
 ## Problem
 
@@ -270,8 +271,7 @@ small witness (a container on the router, a VPS) could make automatic failover s
 ## Open questions
 
 1. ~~**Mechanism.**~~ Decided: own replication log.
-2. **Failover.** Manual promote with one command (the plan), or automatic, which needs a third
-   witness machine to avoid split brain?
+2. ~~**Failover.**~~ Decided: manual promote.
 3. **Lag.** Asynchronous (the primary never waits; a failover may lose the last second or so), or
    synchronous (each write waits for at least one secondary, slower and blocked while the Pi is
    down)?
