@@ -1,6 +1,8 @@
-use sqlx::{Postgres, Transaction};
-
-use crate::{Db, DbError, TenantId, UserId};
+use crate::{
+    Db, DbError, TenantId, UserId,
+    backend::{Conn, DbTx, Either},
+    params::DbTime,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
 pub struct SealedTotp {
@@ -20,7 +22,7 @@ impl SealedSecrets {
 }
 
 pub struct SecretsRotation {
-    tx: Transaction<'static, Postgres>,
+    tx: DbTx,
     tenant: TenantId,
     pub check: Option<Vec<u8>>,
     pub sealed: SealedSecrets,
@@ -28,11 +30,12 @@ pub struct SecretsRotation {
 
 impl Db {
     pub async fn secrets_key_check(&self, tenant: TenantId) -> Result<Option<Vec<u8>>, DbError> {
-        let check =
-            sqlx::query_scalar("SELECT sealed FROM secrets_key_checks WHERE tenant_id = $1")
+        let check = on_backend!(self.backend.reader(), |pool| {
+            sqlx::query_scalar::<_, Vec<u8>>(SECRETS_KEY_CHECK)
                 .bind(tenant)
-                .fetch_optional(self.pg()?)
-                .await?;
+                .fetch_optional(pool)
+                .await
+        })?;
         Ok(check)
     }
 
@@ -41,44 +44,59 @@ impl Db {
         tenant: TenantId,
         sealed: &[u8],
     ) -> Result<bool, DbError> {
-        let recorded = sqlx::query(
+        let recorded = on_backend!(self.backend.writer(), |pool| sqlx::query(
             "INSERT INTO secrets_key_checks (tenant_id, sealed) VALUES ($1, $2) \
              ON CONFLICT (tenant_id) DO NOTHING",
         )
         .bind(tenant)
         .bind(sealed)
-        .execute(self.pg()?)
-        .await?;
-        Ok(recorded.rows_affected() == 1)
+        .execute(pool)
+        .await
+        .map(|done| done.rows_affected()))?;
+        Ok(recorded == 1)
     }
 
     pub async fn sealed_secrets(&self, tenant: TenantId) -> Result<SealedSecrets, DbError> {
-        let mut conn = self.pg()?.acquire().await?;
-        read_sealed(&mut conn, tenant).await
+        let totp = on_backend!(self.backend.reader(), |pool| {
+            sqlx::query_as::<_, SealedTotp>(SEALED_TOTP)
+                .bind(tenant)
+                .fetch_all(pool)
+                .await
+        })?;
+        Ok(SealedSecrets { totp })
     }
 
     pub async fn end_tenant_sessions(&self, tenant: TenantId) -> Result<u64, DbError> {
-        let mut conn = self.pg()?.acquire().await?;
-        end_tenant_sessions(&mut conn, tenant).await
+        let ended = on_backend!(self.backend.writer(), |pool| sqlx::query(
+            END_TENANT_SESSIONS
+        )
+        .bind(tenant)
+        .execute(pool)
+        .await
+        .map(|done| done.rows_affected()))?;
+        Ok(ended)
     }
 
     pub async fn begin_secrets_rotation(
         &self,
         tenant: TenantId,
     ) -> Result<SecretsRotation, DbError> {
-        let mut tx = self.begin_pg().await?;
-        sqlx::query(
-            "LOCK TABLE user_totp, secrets_key_checks \
-             IN SHARE ROW EXCLUSIVE MODE",
+        let mut tx = self.begin().await?;
+        if let Either::Postgres(conn) = tx.conn() {
+            sqlx::query(
+                "LOCK TABLE user_totp, secrets_key_checks \
+                 IN SHARE ROW EXCLUSIVE MODE",
+            )
+            .execute(conn)
+            .await?;
+        }
+        let check = on_backend!(tx.conn(), |conn| sqlx::query_scalar::<_, Vec<u8>>(
+            SECRETS_KEY_CHECK
         )
-        .execute(&mut *tx)
-        .await?;
-        let check =
-            sqlx::query_scalar("SELECT sealed FROM secrets_key_checks WHERE tenant_id = $1")
-                .bind(tenant)
-                .fetch_optional(&mut *tx)
-                .await?;
-        let sealed = read_sealed(&mut tx, tenant).await?;
+        .bind(tenant)
+        .fetch_optional(conn)
+        .await)?;
+        let sealed = read_sealed(tx.conn(), tenant).await?;
         Ok(SecretsRotation {
             tx,
             tenant,
@@ -94,22 +112,31 @@ impl SecretsRotation {
             return Err(DbError::Stale);
         }
         for totp in &resealed.totp {
-            sqlx::query("UPDATE user_totp SET secret = $3 WHERE tenant_id = $1 AND user_id = $2")
-                .bind(self.tenant)
-                .bind(totp.user)
-                .bind(&totp.sealed)
-                .execute(&mut *self.tx)
-                .await?;
+            on_backend!(self.tx.conn(), |conn| sqlx::query(
+                "UPDATE user_totp SET secret = $3 WHERE tenant_id = $1 AND user_id = $2"
+            )
+            .bind(self.tenant)
+            .bind(totp.user)
+            .bind(&totp.sealed)
+            .execute(conn)
+            .await
+            .map(drop))?;
         }
-        sqlx::query(
+        on_backend!(self.tx.conn(), |conn| sqlx::query(
             "INSERT INTO secrets_key_checks (tenant_id, sealed) VALUES ($1, $2) \
-             ON CONFLICT (tenant_id) DO UPDATE SET sealed = EXCLUDED.sealed, created_at = now()",
+             ON CONFLICT (tenant_id) DO UPDATE SET sealed = EXCLUDED.sealed, created_at = $3",
         )
         .bind(self.tenant)
         .bind(check)
-        .execute(&mut *self.tx)
-        .await?;
-        let ended = end_tenant_sessions(&mut self.tx, self.tenant).await?;
+        .bind(DbTime::now())
+        .execute(conn)
+        .await
+        .map(drop))?;
+        let ended = on_backend!(self.tx.conn(), |conn| sqlx::query(END_TENANT_SESSIONS)
+            .bind(self.tenant)
+            .execute(conn)
+            .await
+            .map(|done| done.rows_affected()))?;
         self.tx.commit().await?;
         Ok(ended)
     }
@@ -120,31 +147,20 @@ fn same_rows(sealed: &SealedSecrets, resealed: &SealedSecrets) -> bool {
     totp.eq(resealed.totp.iter().map(|row| row.user))
 }
 
-async fn read_sealed(
-    conn: &mut sqlx::PgConnection,
-    tenant: TenantId,
-) -> Result<SealedSecrets, DbError> {
-    let totp = sqlx::query_as::<_, SealedTotp>(
-        "SELECT user_id AS user, secret AS sealed FROM user_totp \
-         WHERE tenant_id = $1 ORDER BY user_id",
-    )
-    .bind(tenant)
-    .fetch_all(conn)
-    .await?;
-    Ok(SealedSecrets { totp })
-}
+const SECRETS_KEY_CHECK: &str = "SELECT sealed FROM secrets_key_checks WHERE tenant_id = $1";
 
-async fn end_tenant_sessions(
-    conn: &mut sqlx::PgConnection,
-    tenant: TenantId,
-) -> Result<u64, DbError> {
-    let ended = sqlx::query(
-        "DELETE FROM sessions s USING users u WHERE u.id = s.user_id AND u.tenant_id = $1",
-    )
-    .bind(tenant)
-    .execute(conn)
-    .await?;
-    Ok(ended.rows_affected())
+const SEALED_TOTP: &str = "SELECT user_id AS user, secret AS sealed FROM user_totp \
+     WHERE tenant_id = $1 ORDER BY user_id";
+
+const END_TENANT_SESSIONS: &str =
+    "DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE tenant_id = $1)";
+
+async fn read_sealed(conn: Conn<'_>, tenant: TenantId) -> Result<SealedSecrets, DbError> {
+    let totp = on_backend!(conn, |conn| sqlx::query_as::<_, SealedTotp>(SEALED_TOTP)
+        .bind(tenant)
+        .fetch_all(conn)
+        .await)?;
+    Ok(SealedSecrets { totp })
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ use uuid::Uuid;
 
 use crate::{
     Db, DbError, FOLDER_MIME, LOST_AND_FOUND, NodeId, PasswordSet, TenantId, User, UserId,
-    backend::DbTx, sessions,
+    backend::DbTx, params::DbTime, sessions,
 };
 
 macro_rules! user_columns {
@@ -61,18 +61,20 @@ impl Db {
         issuer: &str,
         subject: &str,
     ) -> Result<Option<User>, DbError> {
-        let user = sqlx::query_as::<_, User>(concat!(
-            "SELECT ",
-            user_columns!(),
-            " FROM users WHERE id = \
+        let user = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<_, User>(
+            concat!(
+                "SELECT ",
+                user_columns!(),
+                " FROM users WHERE id = \
              (SELECT user_id FROM user_identities \
              WHERE tenant_id = $1 AND issuer = $2 AND subject = $3)"
-        ))
+            )
+        )
         .bind(tenant)
         .bind(issuer)
         .bind(subject)
-        .fetch_optional(self.pg()?)
-        .await?;
+        .fetch_optional(pool)
+        .await)?;
         Ok(user)
     }
 
@@ -81,49 +83,54 @@ impl Db {
         tenant: TenantId,
         username: &str,
     ) -> Result<Option<User>, DbError> {
-        let user = sqlx::query_as::<_, User>(concat!(
-            "SELECT ",
-            user_columns!(),
-            " FROM users WHERE tenant_id = $1 AND username = $2"
-        ))
+        let user = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<_, User>(
+            concat!(
+                "SELECT ",
+                user_columns!(),
+                " FROM users WHERE tenant_id = $1 AND username = $2"
+            )
+        )
         .bind(tenant)
         .bind(username)
-        .fetch_optional(self.pg()?)
-        .await?;
+        .fetch_optional(pool)
+        .await)?;
         Ok(user)
     }
 
     pub async fn find_user(&self, id: UserId) -> Result<Option<User>, DbError> {
-        let user = sqlx::query_as::<_, User>(concat!(
-            "SELECT ",
-            user_columns!(),
-            " FROM users WHERE id = $1"
-        ))
+        let user = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<_, User>(
+            concat!("SELECT ", user_columns!(), " FROM users WHERE id = $1")
+        )
         .bind(id)
-        .fetch_optional(self.pg()?)
-        .await?;
+        .fetch_optional(pool)
+        .await)?;
         Ok(user)
     }
 
     pub async fn list_users(&self, tenant: TenantId) -> Result<Vec<User>, DbError> {
-        let users = sqlx::query_as::<_, User>(concat!(
-            "SELECT ",
-            user_columns!(),
-            " FROM users WHERE tenant_id = $1 ORDER BY username"
-        ))
+        let users = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<_, User>(
+            concat!(
+                "SELECT ",
+                user_columns!(),
+                " FROM users WHERE tenant_id = $1 ORDER BY username"
+            )
+        )
         .bind(tenant)
-        .fetch_all(self.pg()?)
-        .await?;
+        .fetch_all(pool)
+        .await)?;
         Ok(users)
     }
 
     pub async fn set_admin(&self, id: UserId, is_admin: bool) -> Result<(), DbError> {
-        let updated = sqlx::query("UPDATE users SET is_admin = $2 WHERE id = $1")
-            .bind(id)
-            .bind(is_admin)
-            .execute(self.pg()?)
-            .await?;
-        if updated.rows_affected() == 0 {
+        let updated = on_backend!(self.backend.writer(), |pool| sqlx::query(
+            "UPDATE users SET is_admin = $2 WHERE id = $1"
+        )
+        .bind(id)
+        .bind(is_admin)
+        .execute(pool)
+        .await
+        .map(|done| done.rows_affected()))?;
+        if updated == 0 {
             return Err(DbError::NotFound);
         }
         Ok(())
@@ -134,28 +141,38 @@ impl Db {
         id: UserId,
         password_hash: &str,
     ) -> Result<PasswordSet, DbError> {
-        let mut tx = self.pg()?.begin().await?;
-        let updated = sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1")
-            .bind(id)
-            .bind(password_hash)
-            .execute(&mut *tx)
-            .await?;
-        if updated.rows_affected() == 0 {
+        let mut tx = self.begin().await?;
+        let updated = on_backend!(tx.conn(), |conn| sqlx::query(
+            "UPDATE users SET password_hash = $2 WHERE id = $1"
+        )
+        .bind(id)
+        .bind(password_hash)
+        .execute(conn)
+        .await
+        .map(|done| done.rows_affected()))?;
+        if updated == 0 {
             return Err(DbError::NotFound);
         }
-        let unlinked = sqlx::query("DELETE FROM user_identities WHERE user_id = $1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        let unlinked = on_backend!(tx.conn(), |conn| sqlx::query(
+            "DELETE FROM user_identities WHERE user_id = $1"
+        )
+        .bind(id)
+        .execute(conn)
+        .await
+        .map(|done| done.rows_affected()))?;
         for ended in [
             "DELETE FROM login_codes WHERE user_id = $1",
             "DELETE FROM pending_logins WHERE user_id = $1",
             "DELETE FROM sessions WHERE user_id = $1",
         ] {
-            sqlx::query(ended).bind(id).execute(&mut *tx).await?;
+            on_backend!(tx.conn(), |conn| sqlx::query(ended)
+                .bind(id)
+                .execute(conn)
+                .await
+                .map(drop))?;
         }
         tx.commit().await?;
-        Ok(if unlinked.rows_affected() == 0 {
+        Ok(if unlinked == 0 {
             PasswordSet::Replaced
         } else {
             PasswordSet::MadeLocal
@@ -170,24 +187,29 @@ impl Db {
         password_hash: &str,
         keep: Uuid,
     ) -> Result<(), DbError> {
-        let mut tx = self.pg()?.begin().await?;
-        let updated = sqlx::query(
+        let mut tx = self.begin().await?;
+        let updated = on_backend!(tx.conn(), |conn| sqlx::query(
             "UPDATE users SET password_hash = $2 WHERE id = $1 AND password_hash IS NOT NULL \
              AND NOT EXISTS (SELECT 1 FROM user_identities WHERE user_id = $1)",
         )
         .bind(id)
         .bind(password_hash)
-        .execute(&mut *tx)
-        .await?;
-        if updated.rows_affected() == 0 {
+        .execute(conn)
+        .await
+        .map(|done| done.rows_affected()))?;
+        if updated == 0 {
             return Err(DbError::NotFound);
         }
-        sessions::end_others(&mut *tx, id, keep).await?;
-        sqlx::query("UPDATE sessions SET authenticated_at = now() WHERE id = $1 AND user_id = $2")
-            .bind(keep)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        sessions::end_others(tx.conn(), id, keep).await?;
+        on_backend!(tx.conn(), |conn| sqlx::query(
+            "UPDATE sessions SET authenticated_at = $3 WHERE id = $1 AND user_id = $2"
+        )
+        .bind(keep)
+        .bind(id)
+        .bind(DbTime::now())
+        .execute(conn)
+        .await
+        .map(drop))?;
         tx.commit().await?;
         Ok(())
     }
@@ -242,13 +264,11 @@ async fn insert_user(
 
 #[cfg(test)]
 mod tests {
-    use sqlx::PgPool;
 
     use super::*;
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn password_less_users_get_no_password(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn password_less_users_get_no_password(db: Db) {
         let user = db
             .create_user_with_identity(TenantId::DEFAULT, "sso", "https://idp.example", "sub", None)
             .await
@@ -260,9 +280,8 @@ mod tests {
         assert!(user.external && found.external);
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn a_password_makes_a_linked_user_local(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn a_password_makes_a_linked_user_local(db: Db) {
         let issuer = "https://idp.example";
         let user = db
             .create_user_with_identity(TenantId::DEFAULT, "maria", issuer, "sub", None)
@@ -284,9 +303,8 @@ mod tests {
         assert_eq!(again, PasswordSet::Replaced);
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn usernames_are_unique_per_tenant(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn usernames_are_unique_per_tenant(db: Db) {
         let other = crate::tenants::add_test_tenant(&db).await;
         let here = db
             .create_user(TenantId::DEFAULT, "admin", "hash")
@@ -311,9 +329,8 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn identities_are_per_tenant(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn identities_are_per_tenant(db: Db) {
         let other = crate::tenants::add_test_tenant(&db).await;
         let issuer = "https://idp.example";
         let here = db
@@ -333,31 +350,34 @@ mod tests {
         assert_ne!(found.id, here.id);
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn an_identity_takes_its_users_tenant(pool: PgPool) {
-        let db = Db::from_pool(pool.clone());
+    #[db::test]
+    async fn an_identity_takes_its_users_tenant(db: Db) {
         let other = crate::tenants::add_test_tenant(&db).await;
         let user = db
             .create_user(TenantId::DEFAULT, "alice", "hash")
             .await
             .expect("user");
-        let linked = sqlx::query(
+        let linked = on_backend!(db.backend.writer(), |pool| sqlx::query(
             "INSERT INTO user_identities (tenant_id, issuer, subject, user_id) \
              VALUES ($1, 'https://idp.example', 'sub', $2)",
         )
         .bind(other)
         .bind(user.id)
-        .execute(&pool)
-        .await;
+        .execute(pool)
+        .await
+        .map(drop));
         assert!(linked.is_err());
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn new_users_must_name_their_tenant(pool: PgPool) {
-        let inserted = sqlx::query("INSERT INTO users (id, username) VALUES ($1, 'alice')")
-            .bind(UserId::new())
-            .execute(&pool)
-            .await;
+    #[db::test]
+    async fn new_users_must_name_their_tenant(db: Db) {
+        let inserted = on_backend!(db.backend.writer(), |pool| sqlx::query(
+            "INSERT INTO users (id, username) VALUES ($1, 'alice')"
+        )
+        .bind(UserId::new())
+        .execute(pool)
+        .await
+        .map(drop));
         assert!(inserted.is_err());
     }
 }

@@ -200,7 +200,6 @@ async fn prune_sqlite_changes(
 
 #[cfg(test)]
 mod tests {
-    use sqlx::PgPool;
 
     use crate::{NewContent, NewNode, NodeKind};
 
@@ -255,14 +254,7 @@ mod tests {
         batch.changes.iter().map(|change| change.id).collect()
     }
 
-    on_both_backends!(
-        a_node_changed_twice_is_listed_once_with_its_current_state,
-        changes_are_paged_and_scoped_to_their_owner,
-        compacting_keeps_the_latest_entry_of_each_node,
-        reading_from_before_a_prune_is_refused,
-        a_change_names_the_device_that_made_it_last,
-    );
-
+    #[db::test]
     async fn a_node_changed_twice_is_listed_once_with_its_current_state(db: Db) {
         let alice = db
             .create_user(crate::TenantId::DEFAULT, "alice", "x")
@@ -281,9 +273,8 @@ mod tests {
         assert_eq!(cursor(&db, alice).await, batch.cursor);
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn binned_and_deleted_nodes_read_as_deleted(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn binned_and_deleted_nodes_read_as_deleted(db: Db) {
         let alice = db
             .create_user(crate::TenantId::DEFAULT, "alice", "x")
             .await
@@ -303,6 +294,7 @@ mod tests {
         assert!(batch.changes.iter().all(|change| change.node.is_none()));
     }
 
+    #[db::test]
     async fn changes_are_paged_and_scoped_to_their_owner(db: Db) {
         let alice = db
             .create_user(crate::TenantId::DEFAULT, "alice", "x")
@@ -326,6 +318,7 @@ mod tests {
         assert_eq!((empty.changes.len(), empty.cursor), (0, next.cursor));
     }
 
+    #[db::test]
     async fn compacting_keeps_the_latest_entry_of_each_node(db: Db) {
         let alice = db
             .create_user(crate::TenantId::DEFAULT, "alice", "x")
@@ -354,6 +347,7 @@ mod tests {
         assert_eq!(db.compact_changes().await.expect("again"), 0);
     }
 
+    #[db::test]
     async fn reading_from_before_a_prune_is_refused(db: Db) {
         let alice = db
             .create_user(crate::TenantId::DEFAULT, "alice", "x")
@@ -377,6 +371,7 @@ mod tests {
         assert!(batch.changes.is_empty());
     }
 
+    #[db::test]
     async fn a_change_names_the_device_that_made_it_last(db: Db) {
         let alice = db
             .create_user(crate::TenantId::DEFAULT, "alice", "x")

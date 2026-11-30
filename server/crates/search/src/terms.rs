@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use db::PrefixQuery;
+
 const MAX_QUERY_TERMS: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,19 +83,13 @@ pub fn index_terms(text: &str, max_terms: usize) -> String {
     terms.join(" ")
 }
 
-pub fn tsquery(input: &str) -> Option<String> {
+pub fn prefix_query(input: &str) -> PrefixQuery {
     let mut seen = HashSet::<String>::new();
-    let terms = runs(input)
+    runs(input)
         .flat_map(parts)
         .filter(|term| seen.insert(term.clone()))
         .take(MAX_QUERY_TERMS)
-        .map(|term| format!("{term}:*"))
-        .collect::<Vec<_>>();
-    if terms.is_empty() {
-        None
-    } else {
-        Some(terms.join(" & "))
-    }
+        .collect()
 }
 
 #[cfg(test)]
@@ -153,27 +149,28 @@ mod tests {
         assert_eq!(index_terms(" - _ ", NO_LIMIT), "");
     }
 
+    fn query(terms: &[&str]) -> PrefixQuery {
+        terms.iter().copied().collect()
+    }
+
     #[test]
     fn query_requires_every_word_as_prefix() {
-        assert_eq!(tsquery("holi pho").as_deref(), Some("holi:* & pho:*"));
+        assert_eq!(prefix_query("holi pho"), query(&["holi", "pho"]));
     }
 
     #[test]
     fn query_splits_camel_case_like_the_index() {
-        assert_eq!(
-            tsquery("holidayPhoto").as_deref(),
-            Some("holiday:* & photo:*")
-        );
+        assert_eq!(prefix_query("holidayPhoto"), query(&["holiday", "photo"]));
     }
 
     #[test]
-    fn query_drops_tsquery_syntax() {
-        assert_eq!(tsquery("a' | !b & (c)").as_deref(), Some("a:* & b:* & c:*"));
+    fn query_drops_search_syntax() {
+        assert_eq!(prefix_query("a' | !b & (c)"), query(&["a", "b", "c"]));
     }
 
     #[test]
-    fn blank_query_is_none() {
-        assert_eq!(tsquery("  -- "), None);
+    fn blank_query_is_empty() {
+        assert!(prefix_query("  -- ").is_empty());
     }
 
     #[test]
@@ -183,7 +180,6 @@ mod tests {
             .map(|n| format!("{}{}", letter(n / 26), letter(n % 26)))
             .collect::<Vec<_>>()
             .join(" ");
-        let query = tsquery(&input).expect("query");
-        assert!(query.split(" & ").count() <= MAX_QUERY_TERMS);
+        assert_eq!(prefix_query(&input).len(), MAX_QUERY_TERMS);
     }
 }

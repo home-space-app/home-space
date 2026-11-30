@@ -1,6 +1,6 @@
 use uuid::Uuid;
 
-use crate::{Db, DbError, RefreshToken, TenantId};
+use crate::{Db, DbError, RefreshToken, TenantId, params::DbTime};
 
 macro_rules! token_columns {
     () => {
@@ -14,7 +14,10 @@ impl Db {
         tenant: TenantId,
         token_hash: &[u8],
     ) -> Result<Option<RefreshToken>, DbError> {
-        let token = sqlx::query_as::<_, RefreshToken>(concat!(
+        let token = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<
+            _,
+            RefreshToken,
+        >(concat!(
             "SELECT ",
             token_columns!(),
             " FROM refresh_tokens t JOIN users u ON u.id = t.user_id \
@@ -22,18 +25,20 @@ impl Db {
         ))
         .bind(token_hash)
         .bind(tenant)
-        .fetch_optional(self.pg()?)
-        .await?;
+        .fetch_optional(pool)
+        .await)?;
         Ok(token)
     }
 
     pub async fn revoke_refresh_token(&self, id: Uuid) -> Result<bool, DbError> {
-        let updated = sqlx::query(
-            "UPDATE refresh_tokens SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL",
+        let updated = on_backend!(self.backend.writer(), |pool| sqlx::query(
+            "UPDATE refresh_tokens SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL",
         )
         .bind(id)
-        .execute(self.pg()?)
-        .await?;
-        Ok(updated.rows_affected() == 1)
+        .bind(DbTime::now())
+        .execute(pool)
+        .await
+        .map(|done| done.rows_affected()))?;
+        Ok(updated == 1)
     }
 }

@@ -1,19 +1,30 @@
-use uuid::Uuid;
+use crate::{Db, DbError, NodeId, Tx, UserId, params::IdList};
 
-use crate::{Db, DbError, NodeId, Tx, UserId};
+macro_rules! any_protected {
+    ($backend:ident) => {
+        concat!(
+            "SELECT EXISTS (SELECT 1 FROM nodes n WHERE n.owner_id = $1 AND n.id ",
+            in_ids!($backend, "$2"),
+            " AND (",
+            in_protected_folder!($backend, "n"),
+            " OR EXISTS (SELECT 1 FROM protected_folders p WHERE p.node_id = n.id)))"
+        )
+    };
+}
 
 impl Db {
     pub async fn any_protected(&self, user: UserId, nodes: &[NodeId]) -> Result<bool, DbError> {
-        let ids: Vec<Uuid> = nodes.iter().map(|node| node.0).collect();
-        let found = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM nodes n WHERE n.owner_id = $1 AND n.id = ANY($2) \
-             AND (in_protected_folder(n.id) \
-                  OR EXISTS (SELECT 1 FROM protected_folders p WHERE p.node_id = n.id)))",
-        )
-        .bind(user)
-        .bind(&ids)
-        .fetch_one(self.pg()?)
-        .await?;
+        let ids = nodes.iter().collect::<IdList>();
+        let found = on_backend!(
+            self.backend.reader(),
+            postgres: any_protected!(postgres),
+            sqlite: any_protected!(sqlite),
+            |pool, sql| sqlx::query_scalar::<_, bool>(sql)
+                .bind(user)
+                .bind(&ids)
+                .fetch_one(pool)
+                .await
+        )?;
         Ok(found)
     }
 }
@@ -26,7 +37,7 @@ impl Tx {
         let Some(node) = node else {
             return Ok(None);
         };
-        let found = sqlx::query_scalar(
+        let found = on_backend!(self.conn.conn(), |conn| sqlx::query_scalar(
             "WITH RECURSIVE up AS ( \
                  SELECT id, parent_id FROM nodes WHERE id = $1 AND owner_id = $2 \
                  UNION ALL \
@@ -35,8 +46,8 @@ impl Tx {
         )
         .bind(node)
         .bind(self.owner)
-        .fetch_optional(self.conn.postgres()?)
-        .await?;
+        .fetch_optional(conn)
+        .await)?;
         Ok(found)
     }
 }

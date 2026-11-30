@@ -3,7 +3,10 @@ use uuid::Uuid;
 
 use protocol::TransferState;
 
-use crate::{Db, DbError, NodeId, NodeKind, UserId, accounts::lock_active_users};
+use crate::{
+    Db, DbError, NodeId, NodeKind, UserId, accounts::lock_active_users, backend::Either,
+    params::DbTime,
+};
 
 mod types;
 pub use types::{ExpiredTransfer, IncomingScope, NewTransfer, SubtreeNode, Transfer, TransferItem};
@@ -18,7 +21,7 @@ macro_rules! transfer_query {
              (SELECT count(*) FROM transfer_items i \
               WHERE i.transfer_id = t.id AND i.kind = 'file') AS file_count, \
              (SELECT CASE WHEN count(*) = 1 THEN min(i.path) END FROM transfer_items i \
-              WHERE i.transfer_id = t.id AND strpos(i.path, '/') = 0) AS name, \
+              WHERE i.transfer_id = t.id AND i.path NOT LIKE '%/%') AS name, \
              (SELECT i.mime FROM transfer_items i \
               WHERE i.transfer_id = t.id AND i.kind = 'file' AND t.item_count = 1) AS mime \
              FROM transfers t \
@@ -28,6 +31,29 @@ macro_rules! transfer_query {
              LEFT JOIN devices sd ON sd.user_id = t.sender_id AND sd.id = t.sender_device \
              WHERE ",
             $where
+        )
+    };
+}
+
+macro_rules! subtree {
+    ($backend:ident) => {
+        concat!(
+            "WITH RECURSIVE tree AS ( \
+                 SELECT id, owner_id, parent_id, kind, name, size, sha256, mime, version, \
+                 created_at, updated_at, edited_on, CAST('' AS TEXT) AS rel FROM nodes \
+                 WHERE id = $1 AND owner_id = $2 AND ",
+            visible!("nodes"),
+            " AND ",
+            unprotected!($backend, "nodes"),
+            " AND NOT EXISTS (SELECT 1 FROM protected_folders p WHERE p.node_id = nodes.id) \
+                 UNION ALL \
+                 SELECT n.id, n.owner_id, n.parent_id, n.kind, n.name, n.size, n.sha256, \
+                 n.mime, n.version, n.created_at, n.updated_at, n.edited_on, \
+                 t.rel || '/' || n.name FROM nodes n \
+                 JOIN tree t ON n.parent_id = t.id AND n.owner_id = $2 \
+                 WHERE n.trashed_at IS NULL \
+                 AND NOT EXISTS (SELECT 1 FROM protected_folders p WHERE p.node_id = n.id) \
+             ) SELECT * FROM tree ORDER BY rel"
         )
     };
 }
@@ -49,23 +75,23 @@ impl Db {
         } else {
             TransferState::Uploading
         };
-        let mut tx = self.pg()?.begin().await?;
-        lock_active_users(&mut tx, &[new.sender, new.recipient]).await?;
-        let same_tenant = sqlx::query_scalar::<_, bool>(
+        let mut tx = self.begin().await?;
+        lock_active_users(tx.conn(), &[new.sender, new.recipient]).await?;
+        let same_tenant = on_backend!(tx.conn(), |conn| sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM users s JOIN users r ON r.tenant_id = s.tenant_id \
              WHERE s.id = $1 AND r.id = $2)",
         )
         .bind(new.sender)
         .bind(new.recipient)
-        .fetch_one(&mut *tx)
-        .await?;
+        .fetch_one(conn)
+        .await)?;
         if !same_tenant {
             return Err(DbError::NotFound);
         }
-        sqlx::query(
+        on_backend!(tx.conn(), |conn| sqlx::query(
             "INSERT INTO transfers (id, sender_id, sender_device, recipient_id, \
              recipient_device, state, total_bytes, item_count, message, expires_at, ready_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CASE WHEN $11 THEN now() END)",
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CASE WHEN $11 THEN $12 END)",
         )
         .bind(new.id)
         .bind(new.sender)
@@ -76,12 +102,14 @@ impl Db {
         .bind(total_bytes)
         .bind(i32::try_from(new.items.len()).map_err(|_| DbError::Invalid)?)
         .bind(new.message)
-        .bind(new.expires_at)
+        .bind(DbTime(new.expires_at))
         .bind(ready)
-        .execute(&mut *tx)
-        .await?;
+        .bind(DbTime::now())
+        .execute(conn)
+        .await
+        .map(drop))?;
         for item in &new.items {
-            sqlx::query(
+            on_backend!(tx.conn(), |conn| sqlx::query(
                 "INSERT INTO transfer_items \
                  (id, transfer_id, path, kind, size, sha256, mime, modified_at, node_id) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
@@ -93,38 +121,44 @@ impl Db {
             .bind(item.size)
             .bind(&item.sha256)
             .bind(&item.mime)
-            .bind(item.modified_at)
+            .bind(item.modified_at.map(DbTime))
             .bind(item.node_id)
-            .execute(&mut *tx)
-            .await?;
+            .execute(conn)
+            .await
+            .map(drop))?;
         }
-        let transfer = sqlx::query_as::<_, Transfer>(transfer_query!("t.id = $1"))
-            .bind(new.id)
-            .fetch_one(&mut *tx)
-            .await?;
+        let transfer = on_backend!(tx.conn(), |conn| sqlx::query_as::<_, Transfer>(
+            transfer_query!("t.id = $1")
+        )
+        .bind(new.id)
+        .fetch_one(conn)
+        .await)?;
         tx.commit().await?;
         Ok(transfer)
     }
 
     pub async fn transfer(&self, caller: UserId, id: Uuid) -> Result<Transfer, DbError> {
-        let transfer = sqlx::query_as::<_, Transfer>(transfer_query!(
-            "t.id = $1 AND (t.sender_id = $2 OR t.recipient_id = $2)"
-        ))
+        let transfer = on_backend!(self.backend.writer(), |pool| sqlx::query_as::<_, Transfer>(
+            transfer_query!("t.id = $1 AND (t.sender_id = $2 OR t.recipient_id = $2)")
+        )
         .bind(id)
         .bind(caller)
-        .fetch_one(self.pg()?)
-        .await?;
+        .fetch_one(pool)
+        .await)?;
         Ok(transfer)
     }
 
     pub async fn transfer_items(&self, id: Uuid) -> Result<Vec<TransferItem>, DbError> {
-        let items = sqlx::query_as::<_, TransferItem>(
+        let items = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<
+            _,
+            TransferItem,
+        >(
             "SELECT id, transfer_id, path, kind, size, sha256, mime, modified_at, node_id \
              FROM transfer_items WHERE transfer_id = $1 ORDER BY path",
         )
         .bind(id)
-        .fetch_all(self.pg()?)
-        .await?;
+        .fetch_all(pool)
+        .await)?;
         Ok(items)
     }
 
@@ -133,15 +167,18 @@ impl Db {
         sender: UserId,
         item: Uuid,
     ) -> Result<(Transfer, TransferItem), DbError> {
-        let item = sqlx::query_as::<_, TransferItem>(
+        let item = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<
+            _,
+            TransferItem,
+        >(
             "SELECT i.id, i.transfer_id, i.path, i.kind, i.size, i.sha256, i.mime, \
              i.modified_at, i.node_id FROM transfer_items i \
              JOIN transfers t ON t.id = i.transfer_id WHERE i.id = $1 AND t.sender_id = $2",
         )
         .bind(item)
         .bind(sender)
-        .fetch_one(self.pg()?)
-        .await?;
+        .fetch_one(pool)
+        .await)?;
         let transfer = self.transfer(sender, item.transfer_id).await?;
         Ok((transfer, item))
     }
@@ -155,17 +192,19 @@ impl Db {
             IncomingScope::ToDevice(device) => (Some(device), None),
             IncomingScope::AllExceptFrom(device) => (None, device),
         };
-        let transfers = sqlx::query_as::<_, Transfer>(transfer_query!(
-            "t.recipient_id = $1 AND t.state IN ('ready', 'declined') \
-             AND ($2::uuid IS NULL OR t.recipient_device = $2) \
-             AND ($3::uuid IS NULL OR t.sender_device IS DISTINCT FROM $3) \
+        let transfers = on_backend!(self.backend.writer(), |pool| sqlx::query_as::<_, Transfer>(
+            transfer_query!(
+                "t.recipient_id = $1 AND t.state IN ('ready', 'declined') \
+             AND ($2 IS NULL OR t.recipient_device = $2) \
+             AND ($3 IS NULL OR t.sender_device IS DISTINCT FROM $3) \
              ORDER BY t.created_at DESC, t.id"
-        ))
+            )
+        )
         .bind(recipient)
         .bind(to_device)
         .bind(not_from_device)
-        .fetch_all(self.pg()?)
-        .await?;
+        .fetch_all(pool)
+        .await)?;
         Ok(transfers)
     }
 
@@ -174,14 +213,16 @@ impl Db {
         sender: UserId,
         device: Option<Uuid>,
     ) -> Result<Vec<Transfer>, DbError> {
-        let transfers = sqlx::query_as::<_, Transfer>(transfer_query!(
-            "t.sender_id = $1 AND t.sender_device IS NOT DISTINCT FROM $2 \
+        let transfers = on_backend!(self.backend.writer(), |pool| sqlx::query_as::<_, Transfer>(
+            transfer_query!(
+                "t.sender_id = $1 AND t.sender_device IS NOT DISTINCT FROM $2 \
              ORDER BY t.created_at DESC, t.id"
-        ))
+            )
+        )
         .bind(sender)
         .bind(device)
-        .fetch_all(self.pg()?)
-        .await?;
+        .fetch_all(pool)
+        .await)?;
         Ok(transfers)
     }
 
@@ -190,32 +231,35 @@ impl Db {
         item: Uuid,
         sha256: &[u8],
     ) -> Result<Option<Transfer>, DbError> {
-        let mut tx = self.pg()?.begin().await?;
-        let transfer_id = sqlx::query_scalar::<_, Uuid>(
-            "UPDATE transfer_items i SET sha256 = $2 FROM transfers t \
-             WHERE i.id = $1 AND t.id = i.transfer_id AND t.state = 'uploading' \
-             RETURNING i.transfer_id",
+        let mut tx = self.begin().await?;
+        let transfer_id = on_backend!(tx.conn(), |conn| sqlx::query_scalar::<_, Uuid>(
+            "UPDATE transfer_items SET sha256 = $2 \
+             WHERE id = $1 AND EXISTS (SELECT 1 FROM transfers t \
+                 WHERE t.id = transfer_items.transfer_id AND t.state = 'uploading') \
+             RETURNING transfer_id",
         )
         .bind(item)
         .bind(sha256)
-        .fetch_one(&mut *tx)
-        .await?;
-        let ready = sqlx::query(
-            "UPDATE transfers SET state = 'ready', ready_at = now() \
+        .fetch_one(conn)
+        .await)?;
+        let ready = on_backend!(tx.conn(), |conn| sqlx::query(
+            "UPDATE transfers SET state = 'ready', ready_at = $2 \
              WHERE id = $1 AND state = 'uploading' AND NOT EXISTS ( \
                  SELECT 1 FROM transfer_items WHERE transfer_id = $1 \
                  AND kind = 'file' AND sha256 IS NULL)",
         )
         .bind(transfer_id)
-        .execute(&mut *tx)
-        .await?;
-        let transfer = if ready.rows_affected() == 1 {
-            Some(
+        .bind(DbTime::now())
+        .execute(conn)
+        .await
+        .map(|done| done.rows_affected()))?;
+        let transfer = if ready == 1 {
+            Some(on_backend!(tx.conn(), |conn| {
                 sqlx::query_as::<_, Transfer>(transfer_query!("t.id = $1"))
                     .bind(transfer_id)
-                    .fetch_one(&mut *tx)
-                    .await?,
-            )
+                    .fetch_one(conn)
+                    .await
+            })?)
         } else {
             None
         };
@@ -229,37 +273,54 @@ impl Db {
         from: &[TransferState],
         to: TransferState,
     ) -> Result<bool, DbError> {
-        let finished = sqlx::query(
-            "UPDATE transfers SET state = $3, finished_at = now() \
-             WHERE id = $1 AND state = ANY($2)",
-        )
-        .bind(id)
-        .bind(from)
-        .bind(to)
-        .execute(self.pg()?)
-        .await?;
-        Ok(finished.rows_affected() == 1)
+        let now = DbTime::now();
+        let finished = match self.backend.writer() {
+            Either::Postgres(pool) => sqlx::query(
+                "UPDATE transfers SET state = $3, finished_at = $4 \
+                 WHERE id = $1 AND state = ANY($2)",
+            )
+            .bind(id)
+            .bind(from)
+            .bind(to)
+            .bind(now)
+            .execute(pool)
+            .await?
+            .rows_affected(),
+            Either::Sqlite(pool) => sqlx::query(
+                "UPDATE transfers SET state = $3, finished_at = $4 \
+                 WHERE id = $1 AND state IN (SELECT value FROM json_each($2))",
+            )
+            .bind(id)
+            .bind(serde_json::to_string(from).map_err(|_| DbError::Invalid)?)
+            .bind(to)
+            .bind(now)
+            .execute(pool)
+            .await?
+            .rows_affected(),
+        };
+        Ok(finished == 1)
     }
 
     pub async fn reopen_transfer(&self, id: Uuid) -> Result<(), DbError> {
-        sqlx::query(
+        on_backend!(self.backend.writer(), |pool| sqlx::query(
             "UPDATE transfers SET state = 'ready', finished_at = NULL \
              WHERE id = $1 AND state = 'saved'",
         )
         .bind(id)
-        .execute(self.pg()?)
-        .await?;
+        .execute(pool)
+        .await
+        .map(drop))?;
         Ok(())
     }
 
     pub async fn transfer_uploads(&self, id: Uuid) -> Result<Vec<Uuid>, DbError> {
-        let uploads = sqlx::query_scalar::<_, Uuid>(
+        let uploads = on_backend!(self.backend.reader(), |pool| sqlx::query_scalar::<_, Uuid>(
             "SELECT u.id FROM uploads u JOIN transfer_items i ON i.id = u.transfer_item_id \
              WHERE i.transfer_id = $1",
         )
         .bind(id)
-        .fetch_all(self.pg()?)
-        .await?;
+        .fetch_all(pool)
+        .await)?;
         Ok(uploads)
     }
 
@@ -267,22 +328,25 @@ impl Db {
         &self,
         now: OffsetDateTime,
     ) -> Result<(Vec<ExpiredTransfer>, Vec<Uuid>), DbError> {
-        let mut tx = self.pg()?.begin().await?;
-        let uploads = sqlx::query_scalar::<_, Uuid>(
-            "DELETE FROM uploads u USING transfer_items i, transfers t \
-             WHERE i.id = u.transfer_item_id AND t.id = i.transfer_id AND t.expires_at < $1 \
-             RETURNING u.id",
+        let mut tx = self.begin().await?;
+        let uploads = on_backend!(tx.conn(), |conn| sqlx::query_scalar::<_, Uuid>(
+            "DELETE FROM uploads WHERE transfer_item_id IN ( \
+                 SELECT i.id FROM transfer_items i JOIN transfers t ON t.id = i.transfer_id \
+                 WHERE t.expires_at < $1) \
+             RETURNING id",
         )
-        .bind(now)
-        .fetch_all(&mut *tx)
-        .await?;
-        let expired = sqlx::query_as::<_, (Uuid, UserId, UserId)>(
-            "DELETE FROM transfers WHERE expires_at < $1 \
+        .bind(DbTime(now))
+        .fetch_all(conn)
+        .await)?;
+        let expired = on_backend!(tx.conn(), |conn| {
+            sqlx::query_as::<_, (Uuid, UserId, UserId)>(
+                "DELETE FROM transfers WHERE expires_at < $1 \
              RETURNING id, sender_id, recipient_id",
-        )
-        .bind(now)
-        .fetch_all(&mut *tx)
-        .await?;
+            )
+            .bind(DbTime(now))
+            .fetch_all(conn)
+            .await
+        })?;
         tx.commit().await?;
         let expired = expired
             .into_iter()
@@ -296,35 +360,25 @@ impl Db {
     }
 
     pub async fn transfer_ids(&self) -> Result<Vec<Uuid>, DbError> {
-        let ids = sqlx::query_scalar::<_, Uuid>("SELECT id FROM transfers")
-            .fetch_all(self.pg()?)
-            .await?;
+        let ids = on_backend!(self.backend.reader(), |pool| sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM transfers"
+        )
+        .fetch_all(pool)
+        .await)?;
         Ok(ids)
     }
 
     pub async fn subtree(&self, owner: UserId, id: NodeId) -> Result<Vec<SubtreeNode>, DbError> {
-        let nodes = sqlx::query_as::<_, SubtreeNode>(concat!(
-            "WITH RECURSIVE tree AS ( \
-                 SELECT id, owner_id, parent_id, kind, name, size, sha256, mime, version, \
-                 created_at, updated_at, edited_on, ''::text AS rel FROM nodes \
-                 WHERE id = $1 AND owner_id = $2 AND ",
-            visible!("nodes"),
-            " AND ",
-            unprotected!("nodes"),
-            " AND NOT EXISTS (SELECT 1 FROM protected_folders p WHERE p.node_id = nodes.id) \
-                 UNION ALL \
-                 SELECT n.id, n.owner_id, n.parent_id, n.kind, n.name, n.size, n.sha256, \
-                 n.mime, n.version, n.created_at, n.updated_at, n.edited_on, \
-                 t.rel || '/' || n.name FROM nodes n \
-                 JOIN tree t ON n.parent_id = t.id AND n.owner_id = $2 \
-                 WHERE n.trashed_at IS NULL \
-                 AND NOT EXISTS (SELECT 1 FROM protected_folders p WHERE p.node_id = n.id) \
-             ) SELECT * FROM tree ORDER BY rel"
-        ))
-        .bind(id)
-        .bind(owner)
-        .fetch_all(self.pg()?)
-        .await?;
+        let nodes = on_backend!(
+            self.backend.reader(),
+            postgres: subtree!(postgres),
+            sqlite: subtree!(sqlite),
+            |pool, sql| sqlx::query_as::<_, SubtreeNode>(sql)
+                .bind(id)
+                .bind(owner)
+                .fetch_all(pool)
+                .await
+        )?;
         if nodes.is_empty() {
             return Err(DbError::NotFound);
         }
@@ -344,8 +398,7 @@ mod tests {
         phone: Uuid,
     }
 
-    async fn fixture(pool: sqlx::PgPool) -> Fixture {
-        let db = Db::from_pool(pool);
+    async fn fixture(db: Db) -> Fixture {
         let alice = db
             .create_user(crate::TenantId::DEFAULT, "alice", "x")
             .await
@@ -404,9 +457,9 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn a_transfer_is_ready_once_every_file_is_in(pool: sqlx::PgPool) {
-        let f = fixture(pool).await;
+    #[db::test]
+    async fn a_transfer_is_ready_once_every_file_is_in(db: Db) {
+        let f = fixture(db).await;
         let a = item("a.txt", NodeKind::File, None);
         let b = item("b.txt", NodeKind::File, None);
         let new = transfer(
@@ -450,9 +503,9 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn a_single_file_carries_its_type(pool: sqlx::PgPool) {
-        let f = fixture(pool).await;
+    #[db::test]
+    async fn a_single_file_carries_its_type(db: Db) {
+        let f = fixture(db).await;
         let link = TransferItem {
             mime: Some("text/uri-list".to_owned()),
             ..item("link.uris", NodeKind::File, None)
@@ -464,9 +517,9 @@ mod tests {
         assert_eq!(created.mime.as_deref(), Some("text/uri-list"));
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn only_the_sender_and_the_recipient_see_a_transfer(pool: sqlx::PgPool) {
-        let f = fixture(pool).await;
+    #[db::test]
+    async fn only_the_sender_and_the_recipient_see_a_transfer(db: Db) {
+        let f = fixture(db).await;
         let carol =
             f.db.create_user(crate::TenantId::DEFAULT, "carol", "x")
                 .await
@@ -487,9 +540,9 @@ mod tests {
         ));
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn a_finished_transfer_cannot_finish_again(pool: sqlx::PgPool) {
-        let f = fixture(pool).await;
+    #[db::test]
+    async fn a_finished_transfer_cannot_finish_again(db: Db) {
+        let f = fixture(db).await;
         let new = transfer(
             &f,
             vec![item("a.txt", NodeKind::File, Some(vec![1]))],
@@ -511,9 +564,9 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn expired_transfers_are_removed(pool: sqlx::PgPool) {
-        let f = fixture(pool).await;
+    #[db::test]
+    async fn expired_transfers_are_removed(db: Db) {
+        let f = fixture(db).await;
         let old = transfer(
             &f,
             vec![item("a.txt", NodeKind::File, None)],

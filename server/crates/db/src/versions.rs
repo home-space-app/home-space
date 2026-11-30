@@ -15,16 +15,18 @@ impl Db {
         node: NodeId,
     ) -> Result<Vec<FileVersion>, DbError> {
         self.get_node(owner, node).await?;
-        let versions = sqlx::query_as::<_, FileVersion>(concat!(
-            "SELECT ",
-            version_columns!(),
-            " FROM file_versions \
+        let versions = on_backend!(self.backend.reader(), |pool| {
+            sqlx::query_as::<_, FileVersion>(concat!(
+                "SELECT ",
+                version_columns!(),
+                " FROM file_versions \
              WHERE owner_id = $1 AND node_id = $2 ORDER BY version DESC"
-        ))
-        .bind(owner)
-        .bind(node)
-        .fetch_all(self.pg()?)
-        .await?;
+            ))
+            .bind(owner)
+            .bind(node)
+            .fetch_all(pool)
+            .await
+        })?;
         Ok(versions)
     }
 
@@ -34,17 +36,19 @@ impl Db {
         node: NodeId,
         version: i32,
     ) -> Result<FileVersion, DbError> {
-        let version = sqlx::query_as::<_, FileVersion>(concat!(
-            "SELECT ",
-            version_columns!(),
-            " FROM file_versions \
+        let version = on_backend!(self.backend.reader(), |pool| {
+            sqlx::query_as::<_, FileVersion>(concat!(
+                "SELECT ",
+                version_columns!(),
+                " FROM file_versions \
              WHERE owner_id = $1 AND node_id = $2 AND version = $3"
-        ))
-        .bind(owner)
-        .bind(node)
-        .bind(version)
-        .fetch_one(self.pg()?)
-        .await?;
+            ))
+            .bind(owner)
+            .bind(node)
+            .bind(version)
+            .fetch_one(pool)
+            .await
+        })?;
         Ok(version)
     }
 
@@ -54,18 +58,20 @@ impl Db {
         node: NodeId,
         version: i32,
     ) -> Result<Uuid, DbError> {
-        let id = sqlx::query_scalar::<_, Uuid>(concat!(
-            "DELETE FROM file_versions fv \
+        let id = on_backend!(self.backend.writer(), |pool| sqlx::query_scalar::<_, Uuid>(
+            concat!(
+                "DELETE FROM file_versions AS fv \
              WHERE fv.owner_id = $1 AND fv.node_id = $2 AND fv.version = $3 \
              AND EXISTS (SELECT 1 FROM nodes n WHERE n.id = fv.node_id AND ",
-            visible!("n"),
-            ") RETURNING fv.id"
-        ))
+                visible!("n"),
+                ") RETURNING id"
+            )
+        )
         .bind(owner)
         .bind(node)
         .bind(version)
-        .fetch_one(self.pg()?)
-        .await?;
+        .fetch_one(pool)
+        .await)?;
         Ok(id)
     }
 }

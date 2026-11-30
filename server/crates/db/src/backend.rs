@@ -53,6 +53,17 @@ pub(crate) enum Either<P, S> {
     Sqlite(S),
 }
 
+pub(crate) type Conn<'a> = Either<&'a mut PgConnection, &'a mut SqliteConnection>;
+
+impl Conn<'_> {
+    pub(crate) fn reborrow(&mut self) -> Conn<'_> {
+        match self {
+            Self::Postgres(conn) => Either::Postgres(&mut **conn),
+            Self::Sqlite(conn) => Either::Sqlite(&mut **conn),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum Backend {
     Postgres(PgPool),
@@ -87,13 +98,6 @@ impl Backend {
         match self {
             Self::Postgres(pool) => Either::Postgres(pool),
             Self::Sqlite(pools) => Either::Sqlite(&pools.writer),
-        }
-    }
-
-    pub(crate) fn postgres(&self) -> Result<&PgPool, DbError> {
-        match self {
-            Self::Postgres(pool) => Ok(pool),
-            Self::Sqlite(_) => Err(DbError::Unsupported),
         }
     }
 
@@ -177,24 +181,10 @@ impl DbTx {
         }
     }
 
-    pub(crate) fn conn(&mut self) -> Either<&mut PgConnection, &mut SqliteConnection> {
+    pub(crate) fn conn(&mut self) -> Conn<'_> {
         match self {
             Self::Postgres(tx) => Either::Postgres(&mut **tx),
             Self::Sqlite { tx, .. } => Either::Sqlite(&mut **tx),
-        }
-    }
-
-    pub(crate) fn postgres(&mut self) -> Result<&mut PgConnection, DbError> {
-        match self {
-            Self::Postgres(tx) => Ok(&mut **tx),
-            Self::Sqlite { .. } => Err(DbError::Unsupported),
-        }
-    }
-
-    pub(crate) fn into_postgres(self) -> Result<Transaction<'static, Postgres>, DbError> {
-        match self {
-            Self::Postgres(tx) => Ok(tx),
-            Self::Sqlite { .. } => Err(DbError::Unsupported),
         }
     }
 

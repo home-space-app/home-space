@@ -1,5 +1,3 @@
-use sqlx::PgPool;
-
 use super::*;
 use crate::SharePermission;
 use crate::{NewNode, SharedAccess};
@@ -40,9 +38,8 @@ fn new_share(token: &str) -> NewShareLink<'_> {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_node_inside_a_shared_folder_is_reachable(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_node_inside_a_shared_folder_is_reachable(db: Db) {
     let alice = user(&db, "alice").await;
     let folder = node(&db, alice, None, NodeKind::Folder).await;
     let inner = node(&db, alice, Some(folder.id), NodeKind::Folder).await;
@@ -60,9 +57,8 @@ async fn a_node_inside_a_shared_folder_is_reachable(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_sibling_of_a_shared_folder_is_not_reachable(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_sibling_of_a_shared_folder_is_not_reachable(db: Db) {
     let alice = user(&db, "alice").await;
     let parent = node(&db, alice, None, NodeKind::Folder).await;
     let shared = node(&db, alice, Some(parent.id), NodeKind::Folder).await;
@@ -81,9 +77,8 @@ async fn a_sibling_of_a_shared_folder_is_not_reachable(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn another_users_node_cannot_be_shared(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn another_users_node_cannot_be_shared(db: Db) {
     let alice = user(&db, "alice").await;
     let bob = user(&db, "bob").await;
     let theirs = node(&db, bob, None, NodeKind::File).await;
@@ -94,9 +89,8 @@ async fn another_users_node_cannot_be_shared(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn changing_the_password_raises_its_version(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn changing_the_password_raises_its_version(db: Db) {
     let alice = user(&db, "alice").await;
     let file = node(&db, alice, None, NodeKind::File).await;
     let share = db
@@ -121,9 +115,8 @@ async fn changing_the_password_raises_its_version(pool: PgPool) {
     assert_eq!(updated.password_version, share.password_version + 1);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_new_link_only_reads(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_new_link_only_reads(db: Db) {
     let alice = user(&db, "alice").await;
     let file = node(&db, alice, None, NodeKind::File).await;
     let share = db
@@ -140,9 +133,8 @@ async fn a_new_link_only_reads(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn changing_the_expiry_keeps_the_password(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn changing_the_expiry_keeps_the_password(db: Db) {
     let alice = user(&db, "alice").await;
     let file = node(&db, alice, None, NodeKind::File).await;
     let new = NewShareLink {
@@ -173,9 +165,8 @@ async fn changing_the_expiry_keeps_the_password(pool: PgPool) {
     assert!(updated.expires_at.is_some());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn deleting_a_share_removes_its_link(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn deleting_a_share_removes_its_link(db: Db) {
     let alice = user(&db, "alice").await;
     let file = node(&db, alice, None, NodeKind::File).await;
     let share = db
@@ -196,9 +187,8 @@ fn new_user_share() -> NewUserShare {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_share_with_users_only_reads_and_has_no_link(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_share_with_users_only_reads_and_has_no_link(db: Db) {
     let alice = user(&db, "alice").await;
     let bob = user(&db, "bob").await;
     let file = node(&db, alice, None, NodeKind::File).await;
@@ -215,9 +205,8 @@ async fn a_share_with_users_only_reads_and_has_no_link(pool: PgPool) {
     assert_eq!(only[0].permission, SharePermission::Read);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_share_cannot_be_for_its_owner(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_share_cannot_be_for_its_owner(db: Db) {
     let alice = user(&db, "alice").await;
     let file = node(&db, alice, None, NodeKind::File).await;
     assert!(matches!(
@@ -227,9 +216,8 @@ async fn a_share_cannot_be_for_its_owner(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_share_cannot_be_for_an_unknown_user(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_share_cannot_be_for_an_unknown_user(db: Db) {
     let alice = user(&db, "alice").await;
     let file = node(&db, alice, None, NodeKind::File).await;
     assert!(matches!(
@@ -240,9 +228,8 @@ async fn a_share_cannot_be_for_an_unknown_user(pool: PgPool) {
     assert!(db.owned_shares(alice, None).await.expect("list").is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn shares_stay_within_their_tenant(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn shares_stay_within_their_tenant(db: Db) {
     let other = crate::tenants::add_test_tenant(&db).await;
     let alice = user(&db, "alice").await;
     let bob = user(&db, "bob").await;
@@ -295,9 +282,8 @@ async fn shares_stay_within_their_tenant(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn changing_recipients_keeps_when_the_others_were_added(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn changing_recipients_keeps_when_the_others_were_added(db: Db) {
     let alice = user(&db, "alice").await;
     let bob = user(&db, "bob").await;
     let carol = user(&db, "carol").await;
@@ -330,9 +316,8 @@ async fn changing_recipients_keeps_when_the_others_were_added(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn the_owner_lists_links_and_shares_with_users(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn the_owner_lists_links_and_shares_with_users(db: Db) {
     let alice = user(&db, "alice").await;
     let bob = user(&db, "bob").await;
     let file = node(&db, alice, None, NodeKind::File).await;

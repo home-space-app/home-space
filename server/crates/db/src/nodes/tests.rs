@@ -69,6 +69,7 @@ async fn cursor(db: &Db, owner: UserId) -> i64 {
     }
 }
 
+#[db::test]
 async fn names_are_unique_among_siblings_at_the_root_and_below(db: Db) {
     let alice = user(&db, "alice").await;
     let docs = folder(&db, alice, None, "docs").await.expect("docs");
@@ -83,6 +84,7 @@ async fn names_are_unique_among_siblings_at_the_root_and_below(db: Db) {
     folder(&db, bob, None, "docs").await.expect("another owner");
 }
 
+#[db::test]
 async fn a_folder_is_listed_with_its_ancestors_from_the_root(db: Db) {
     let alice = user(&db, "alice").await;
     let a = folder(&db, alice, None, "a").await.expect("a");
@@ -98,6 +100,7 @@ async fn a_folder_is_listed_with_its_ancestors_from_the_root(db: Db) {
     assert_eq!(db.get_node(alice, c.id).await.expect("node"), c);
 }
 
+#[db::test]
 async fn deleting_a_folder_journals_every_node_below_it(db: Db) {
     let alice = user(&db, "alice").await;
     let outer = folder(&db, alice, None, "outer").await.expect("outer");
@@ -121,6 +124,7 @@ async fn deleting_a_folder_journals_every_node_below_it(db: Db) {
     ));
 }
 
+#[db::test]
 async fn locking_nodes_takes_all_of_them_or_none(db: Db) {
     let alice = user(&db, "alice").await;
     let a = folder(&db, alice, None, "a").await.expect("a");
@@ -141,6 +145,7 @@ async fn locking_nodes_takes_all_of_them_or_none(db: Db) {
     assert_eq!(nested, [b.id]);
 }
 
+#[db::test]
 async fn a_node_keeps_the_device_that_wrote_it(db: Db) {
     let alice = user(&db, "alice").await;
     let laptop = Uuid::now_v7();
@@ -164,6 +169,7 @@ async fn a_node_keeps_the_device_that_wrote_it(db: Db) {
     assert_eq!(elsewhere.edited_on, None);
 }
 
+#[db::test]
 async fn a_modification_time_is_kept_to_the_microsecond(db: Db) {
     let alice = user(&db, "alice").await;
     let whole = datetime!(2026-01-02 03:04:05 UTC);
@@ -205,12 +211,3 @@ async fn sqlite_refuses_a_time_not_written_as_db_time() {
         DbError::Invalid
     ));
 }
-
-on_both_backends!(
-    names_are_unique_among_siblings_at_the_root_and_below,
-    a_folder_is_listed_with_its_ancestors_from_the_root,
-    deleting_a_folder_journals_every_node_below_it,
-    locking_nodes_takes_all_of_them_or_none,
-    a_node_keeps_the_device_that_wrote_it,
-    a_modification_time_is_kept_to_the_microsecond,
-);
