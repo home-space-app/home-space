@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use super::plan::{InstallPlan, Owner, SecretStore, Storage, defaults};
+use super::plan::{Database, InstallPlan, Owner, SecretStore, Storage, defaults};
 
 const NGINX_TEMPLATE: &str = include_str!("../../../../../docs/nginx/example.domain.com.conf");
 const NGINX_EXAMPLE_NAME: &str = "example.domain.com";
@@ -8,6 +8,8 @@ const NGINX_EXAMPLE_UPSTREAM: &str = "server 127.0.0.1:8080;";
 
 pub const SECRETS_DIR: &str = "secrets";
 const SECRETS_MOUNT: &str = "/run/secrets";
+const POSTGRES_VOLUME: &str = "pgdata";
+const SQLITE_VOLUME: &str = "db";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SecretName {
@@ -38,11 +40,16 @@ impl SecretName {
 }
 
 pub fn secrets(plan: &InstallPlan) -> Vec<(SecretName, &str)> {
-    let mut secrets = vec![
-        (SecretName::DbPassword, plan.db_password.value.as_str()),
+    let mut secrets: Vec<(SecretName, &str)> = plan
+        .database
+        .password()
+        .map(|password| (SecretName::DbPassword, password.value.as_str()))
+        .into_iter()
+        .collect();
+    secrets.extend([
         (SecretName::JwtSecret, plan.jwt_secret.value.as_str()),
         (SecretName::SecretsKey, plan.secrets_key.value.as_str()),
-    ];
+    ]);
     if let Some(secret) = plan
         .auth
         .oidc()
@@ -78,7 +85,6 @@ pub fn env_vars(plan: &InstallPlan, owner: Option<&Owner>) -> Vec<EnvVar> {
             "HOMESPACE_PASSWORD_LOGIN",
             plan.auth.password_login().to_string(),
         ),
-        var("HOMESPACE_DB_USER", plan.db_user.clone()),
         var(
             "HOMESPACE_MAX_UPLOAD_BYTES",
             defaults::MAX_UPLOAD_BYTES.to_string(),
@@ -92,6 +98,9 @@ pub fn env_vars(plan: &InstallPlan, owner: Option<&Owner>) -> Vec<EnvVar> {
             defaults::REFRESH_TTL_SECS.to_string(),
         ),
     ];
+    if let Database::Postgres { user, .. } = &plan.database {
+        vars.push(var("HOMESPACE_DB_USER", user.clone()));
+    }
     if let Storage::HostDirs { db, files, .. } = &plan.storage {
         vars.push(var("HOMESPACE_DB_DIR", db.display().to_string()));
         vars.push(var("HOMESPACE_DATA_DIR", files.display().to_string()));
@@ -144,10 +153,16 @@ pub fn compose(plan: &InstallPlan) -> String {
          # file; manage users with `homespace-ctl user ...`.\n",
     );
     let _ = write!(out, "name: {}\n\nservices:\n", plan.project);
-    db_service(&mut out, plan, files_mode, host_dirs);
+    let database_volume = match plan.database {
+        Database::Postgres { .. } => {
+            db_service(&mut out, plan, files_mode, host_dirs);
+            POSTGRES_VOLUME
+        }
+        Database::Sqlite => SQLITE_VOLUME,
+    };
     app_service(&mut out, plan, files_mode, host_dirs, &secret_names);
     if !host_dirs {
-        out.push_str("\nvolumes:\n  pgdata:\n  files:\n");
+        let _ = write!(out, "\nvolumes:\n  {database_volume}:\n  files:\n");
     }
     out
 }
@@ -177,7 +192,7 @@ fn db_service(out: &mut String, plan: &InstallPlan, files_mode: bool, host_dirs:
              - /etc/passwd:/etc/passwd:ro\n",
         );
     } else {
-        out.push_str("      - pgdata:/var/lib/postgresql\n");
+        let _ = writeln!(out, "      - {POSTGRES_VOLUME}:/var/lib/postgresql");
     }
     if files_mode {
         secret_mount(out, SecretName::DbPassword);
@@ -198,12 +213,20 @@ fn app_service(
 ) {
     out.push_str("  app:\n");
     let _ = writeln!(out, "    image: {}", defaults::APP_IMAGE);
-    out.push_str(
-        "    restart: unless-stopped\n    depends_on:\n      db:\n        condition: service_healthy\n",
-    );
+    out.push_str("    restart: unless-stopped\n");
+    if let Database::Postgres { .. } = plan.database {
+        out.push_str("    depends_on:\n      db:\n        condition: service_healthy\n");
+    }
     run_as(out, plan, host_dirs);
     out.push_str("    environment:\n");
-    out.push_str("      DATABASE_URL: postgres://${HOMESPACE_DB_USER}@db:5432/homespace\n");
+    match plan.database {
+        Database::Postgres { .. } => {
+            out.push_str("      DATABASE_URL: postgres://${HOMESPACE_DB_USER}@db:5432/homespace\n")
+        }
+        Database::Sqlite => {
+            let _ = writeln!(out, "      DATABASE_URL: {}", defaults::SQLITE_URL);
+        }
+    }
     for name in secret_names {
         if files_mode {
             let _ = writeln!(
@@ -243,10 +266,22 @@ fn app_service(
     } else {
         out.push_str("      - files:/data\n");
     }
+    if plan.database == Database::Sqlite {
+        sqlite_mount(out, host_dirs);
+    }
     if files_mode {
         for &name in secret_names {
             secret_mount(out, name);
         }
+    }
+}
+
+fn sqlite_mount(out: &mut String, host_dirs: bool) {
+    let sqlite_dir = defaults::SQLITE_DIR;
+    if host_dirs {
+        let _ = writeln!(out, "      - ${{HOMESPACE_DB_DIR}}:{sqlite_dir}:Z");
+    } else {
+        let _ = writeln!(out, "      - {SQLITE_VOLUME}:{sqlite_dir}");
     }
 }
 
@@ -293,7 +328,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::install::plan::{Auth, Oidc, Proxy, Runtime, Secret, ServiceUser};
+    use crate::install::plan::{Auth, Database, Oidc, Proxy, Runtime, Secret, ServiceUser};
     use crate::installation::Engine;
 
     fn plan(secrets: SecretStore, storage: Storage, auth: Auth) -> InstallPlan {
@@ -306,10 +341,12 @@ mod tests {
             project: "homespace".to_owned(),
             secrets,
             storage,
-            db_user: "homespace".to_owned(),
-            db_password: Secret {
-                value: "dbpass".to_owned(),
-                generated: true,
+            database: Database::Postgres {
+                user: "homespace".to_owned(),
+                password: Secret {
+                    value: "dbpass".to_owned(),
+                    generated: true,
+                },
             },
             jwt_secret: Secret {
                 value: "jwtsecret".to_owned(),
@@ -411,6 +448,46 @@ mod tests {
         assert!(!compose.contains("userns_mode"));
         assert!(!compose.contains("\nvolumes:\n"));
         assert!(!compose.contains("${HOMESPACE_DB_PASSWORD}"), "{compose}");
+    }
+
+    #[test]
+    fn sqlite_in_volumes_runs_without_a_database_container() {
+        let mut plan = plan(SecretStore::Files, Storage::Volumes, Auth::Passwords);
+        plan.database = Database::Sqlite;
+        let compose = compose(&plan);
+        assert!(!compose.contains("postgres"), "{compose}");
+        assert!(!compose.contains("depends_on"), "{compose}");
+        assert!(!compose.contains("db_password"), "{compose}");
+        assert!(compose.contains("      DATABASE_URL: sqlite:///db/homespace.db\n"));
+        assert!(
+            compose.contains("      - files:/data\n      - db:/db\n"),
+            "{compose}"
+        );
+        assert!(
+            compose.contains("\nvolumes:\n  db:\n  files:\n"),
+            "{compose}"
+        );
+        assert_eq!(compose.matches("image:").count(), 1, "{compose}");
+    }
+
+    #[test]
+    fn sqlite_in_host_dirs_keeps_the_database_in_its_directory() {
+        let mut plan = plan(SecretStore::EnvFile, host_dirs(), Auth::Passwords);
+        plan.database = Database::Sqlite;
+        let compose = compose(&plan);
+        assert!(
+            compose.contains("      - ${HOMESPACE_DB_DIR}:/db:Z\n"),
+            "{compose}"
+        );
+        assert!(!compose.contains("HOMESPACE_DB_PASSWORD"), "{compose}");
+        assert!(!compose.contains("\nvolumes:\n"), "{compose}");
+        let text = env_file(&env_vars(&plan, None), false);
+        assert!(
+            text.contains("HOMESPACE_DB_DIR='/srv/homespace/db'\n"),
+            "{text}"
+        );
+        assert!(!text.contains("HOMESPACE_DB_USER"), "{text}");
+        assert!(!text.contains("dbpass"), "{text}");
     }
 
     #[test]

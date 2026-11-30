@@ -42,6 +42,7 @@ impl QuotaUsage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabaseInfo {
     pub version: String,
+    pub size_bytes: i64,
     pub migrations: i64,
 }
 
@@ -112,7 +113,8 @@ impl Db {
                 "SELECT u.id, u.username, u.is_admin, \
              EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id = u.id) AS external, ",
                 usage_select!(),
-                " FROM users u WHERE u.tenant_id = $1 ORDER BY u.username"
+                " FROM users u WHERE u.tenant_id = $1 ORDER BY ",
+                name_order!("u.username")
             ))
             .bind(tenant)
             .fetch_all(pool)
@@ -122,11 +124,13 @@ impl Db {
     }
 
     pub async fn database_info(&self) -> Result<DatabaseInfo, DbError> {
-        let version = on_backend!(
+        let (version, size_bytes) = on_backend!(
             self.backend.reader(),
-            postgres: "SELECT 'PostgreSQL ' || split_part(current_setting('server_version'), ' ', 1)",
-            sqlite: "SELECT 'SQLite ' || sqlite_version()",
-            |pool, sql| sqlx::query_scalar::<_, String>(sql).fetch_one(pool).await
+            postgres: "SELECT 'PostgreSQL ' || split_part(current_setting('server_version'), ' ', 1), \
+                       pg_database_size(current_database())",
+            sqlite: "SELECT 'SQLite ' || sqlite_version(), page_count * page_size \
+                     FROM pragma_page_count(), pragma_page_size()",
+            |pool, sql| sqlx::query_as::<_, (String, i64)>(sql).fetch_one(pool).await
         )?;
         let migrations = on_backend!(self.backend.reader(), |pool| sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM _sqlx_migrations WHERE success"
@@ -135,6 +139,7 @@ impl Db {
         .await)?;
         Ok(DatabaseInfo {
             version,
+            size_bytes,
             migrations,
         })
     }

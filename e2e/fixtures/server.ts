@@ -17,22 +17,20 @@ export interface TestServer {
   logPath: string;
 }
 
+/** A worker's own database: a Postgres database on the run's server, or a SQLite file. */
+interface TestDatabase {
+  url: string;
+  name: string;
+  drop(): Promise<void>;
+}
+
 /**
- * Creates a database on the run's Postgres, starts `homespace` on a free port, serving the web
- * build, and bootstraps an administrator with `homespace-ctl`. `stop` kills it and drops
- * everything it made.
+ * Creates a database (on the run's Postgres, or a SQLite file with `E2E_DATABASE=sqlite`), starts
+ * `homespace` on a free port, serving the web build, and bootstraps an administrator with
+ * `homespace-ctl`. `stop` kills it and drops everything it made.
  */
 export async function startServer(workerIndex: number): Promise<TestServer & { stop(): Promise<void> }> {
-  const adminUrl = process.env.E2E_DATABASE_URL;
-  if (!adminUrl) {
-    throw new Error('E2E_DATABASE_URL is not set; the global setup should have set it');
-  }
-  const database = `e2e_${process.env.E2E_RUN_ID ?? 'local'}_w${workerIndex}`;
-  await withAdmin(adminUrl, async (client) => {
-    await client.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
-    await client.query(`CREATE DATABASE ${database}`);
-  });
-  const databaseUrl = withDatabase(adminUrl, database);
+  const database = await createDatabase(workerIndex);
 
   const port = await getPort({ host: '127.0.0.1' });
   const storage = mkdtempSync(path.join(os.tmpdir(), `homespace-e2e-w${workerIndex}-`));
@@ -40,7 +38,7 @@ export async function startServer(workerIndex: number): Promise<TestServer & { s
   const logPath = path.join(paths.results, `server-w${workerIndex}.log`);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    DATABASE_URL: databaseUrl,
+    DATABASE_URL: database.url,
     HOMESPACE_JWT_SECRET: randomBytes(48).toString('base64'),
     HOMESPACE_BIND: `127.0.0.1:${port}`,
     HOMESPACE_PORT: String(port),
@@ -72,7 +70,7 @@ export async function startServer(workerIndex: number): Promise<TestServer & { s
     log.end();
     throw new Error(`creating the administrator failed:\n${add.stdout}\n${add.stderr}`);
   }
-  console.log(`[e2e] worker ${workerIndex}: server on ${url}, database ${database}, log ${logPath}`);
+  console.log(`[e2e] worker ${workerIndex}: server on ${url}, database ${database.name}, log ${logPath}`);
 
   return {
     url,
@@ -83,10 +81,48 @@ export async function startServer(workerIndex: number): Promise<TestServer & { s
       log.end();
       rmSync(storage, { recursive: true, force: true });
       if (process.env.E2E_KEEP_DATABASES !== '1') {
-        await withAdmin(adminUrl, (client) =>
-          client.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`),
-        );
+        await database.drop();
       }
+    },
+  };
+}
+
+async function createDatabase(workerIndex: number): Promise<TestDatabase> {
+  if (process.env.E2E_DATABASE === 'sqlite') {
+    return createSqliteDatabase(workerIndex);
+  }
+  return createPostgresDatabase(workerIndex);
+}
+
+function createSqliteDatabase(workerIndex: number): TestDatabase {
+  const dir = mkdtempSync(path.join(os.tmpdir(), `homespace-e2e-db-w${workerIndex}-`));
+  const file = path.join(dir, 'homespace.db');
+  return {
+    url: `sqlite://${file}`,
+    name: file,
+    async drop() {
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+async function createPostgresDatabase(workerIndex: number): Promise<TestDatabase> {
+  const adminUrl = process.env.E2E_DATABASE_URL;
+  if (!adminUrl) {
+    throw new Error('E2E_DATABASE_URL is not set; the global setup should have set it');
+  }
+  const name = `e2e_${process.env.E2E_RUN_ID ?? 'local'}_w${workerIndex}`;
+  await withAdmin(adminUrl, async (client) => {
+    await client.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await client.query(`CREATE DATABASE ${name}`);
+  });
+  return {
+    url: withDatabase(adminUrl, name),
+    name,
+    async drop() {
+      await withAdmin(adminUrl, (client) =>
+        client.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`),
+      );
     },
   };
 }

@@ -111,6 +111,7 @@ async fn status_lists_every_users_storage(db: Db) {
             .any(|engine| database.starts_with(engine)),
         "{database}"
     );
+    assert!(body["database"]["size_bytes"].as_u64().expect("size") > 0);
     assert!(body["database"]["migrations"].as_i64().expect("migrations") > 0);
     assert_eq!(body["config"]["password_login"], true);
 }

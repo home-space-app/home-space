@@ -10,8 +10,11 @@ pub const PROTECTED_FOLDERS: &str = "protected_folders";
 
 pub const DEVICE_UNLOCKERS: &str = "device_unlockers";
 
+pub const DATABASE_SIZE: &str = "database_size";
+
 pub const ALL: &[&str] = &[
     BROWSER_LOGIN,
+    DATABASE_SIZE,
     DEVICE_UNLOCKERS,
     PASSKEYS,
     PROTECTED_FOLDERS,
@@ -21,6 +24,7 @@ pub const ALL: &[&str] = &[
 
 const DISPLAY_NAMES: &[(&str, &str)] = &[
     (BROWSER_LOGIN, "Sign-in in the browser"),
+    (DATABASE_SIZE, "Database size on the administration page"),
     (DEVICE_UNLOCKERS, "Phones as encryption keys"),
     (PASSKEYS, "Passkeys"),
     (PROTECTED_FOLDERS, "Protected folders"),

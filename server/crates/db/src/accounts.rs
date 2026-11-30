@@ -59,7 +59,8 @@ impl Db {
         let accounts = on_backend!(self.backend.writer(), |pool| sqlx::query_as::<_, Account>(
             concat!(
                 account_select!(),
-                " WHERE u.tenant_id = $1 ORDER BY u.username"
+                " WHERE u.tenant_id = $1 ORDER BY ",
+                name_order!("u.username")
             )
         )
         .bind(tenant)

@@ -1,7 +1,9 @@
 mod admin;
+mod disk;
 mod plan;
 mod render;
 mod runtime;
+mod summary;
 pub mod system;
 mod wizard;
 
@@ -24,7 +26,7 @@ pub fn run(args: &InstallArgs) -> Result<()> {
     refuse_second_record(&record)?;
     let runtimes = runtime::detect();
     let plan = wizard::ask(&runtimes)?;
-    if !wizard::confirm_plan(&plan)? {
+    if !summary::confirm_plan(&plan)? {
         println!("Nothing was changed.");
         return Ok(());
     }

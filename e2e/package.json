@@ -2,10 +2,11 @@
   "name": "home-space-e2e",
   "private": true,
   "type": "module",
-  "description": "End-to-end tests: a throwaway Postgres, the real server and web build, and real clients.",
+  "description": "End-to-end tests: a throwaway Postgres or SQLite, the real server and web build, and real clients.",
   "scripts": {
     "test": "playwright test",
     "test:web": "playwright test --project=web",
+    "test:web:sqlite": "E2E_DATABASE=sqlite playwright test --project=web",
     "test:android": "playwright test --project=android",
     "report": "playwright show-report",
     "build:android": "cd ../clients/mobile && ./gradlew :androidApp:assembleDebug",

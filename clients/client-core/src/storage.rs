@@ -1,6 +1,6 @@
 use time::{Duration, OffsetDateTime};
 
-use protocol::{DiskSpace, ServerStatus, Storage, StorageUsage, UserStorage};
+use protocol::{DatabaseStatus, DiskSpace, ServerStatus, Storage, StorageUsage, UserStorage};
 
 use crate::format::human_size;
 
@@ -25,6 +25,14 @@ pub fn usage_summary(storage: &Storage) -> String {
     match storage.disk {
         Some(disk) => format!("{used} · {} free", bytes(disk.available)),
         None => used,
+    }
+}
+
+pub fn database_summary(database: &DatabaseStatus) -> String {
+    let migrations = format!("{} migrations applied", database.migrations);
+    match database.size_bytes {
+        Some(size) => format!("{} · {} · {migrations}", database.version, bytes(size)),
+        None => format!("{} · {migrations}", database.version),
     }
 }
 
@@ -192,6 +200,32 @@ mod tests {
             disk: None,
         };
         assert_eq!(usage_summary(&storage), "1.0 GB used");
+    }
+
+    #[test]
+    fn database_summary_names_version_size_and_migrations() {
+        let database = DatabaseStatus {
+            version: "SQLite 3.54.0".to_owned(),
+            size_bytes: Some(120 * 1024 * 1024),
+            migrations: 1,
+        };
+        assert_eq!(
+            database_summary(&database),
+            "SQLite 3.54.0 · 120.0 MB · 1 migrations applied"
+        );
+    }
+
+    #[test]
+    fn database_summary_of_an_older_server_has_no_size() {
+        let database = DatabaseStatus {
+            version: "PostgreSQL 18.1".to_owned(),
+            size_bytes: None,
+            migrations: 36,
+        };
+        assert_eq!(
+            database_summary(&database),
+            "PostgreSQL 18.1 · 36 migrations applied"
+        );
     }
 
     #[test]

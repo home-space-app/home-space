@@ -95,7 +95,8 @@ macro_rules! share_recipients {
              FROM share_users su JOIN users u ON u.id = su.user_id \
              WHERE su.share_id ",
             in_ids!($backend, "$1"),
-            " ORDER BY u.username"
+            " ORDER BY ",
+            name_order!("u.username")
         )
     };
 }
@@ -110,7 +111,8 @@ macro_rules! share_items {
             in_ids!($backend, "$1"),
             " AND ",
             visible!("n"),
-            " ORDER BY n.kind = 'file', n.name"
+            " ORDER BY n.kind = 'file', ",
+            name_order!("n.name")
         )
     };
 }

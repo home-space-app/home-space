@@ -66,6 +66,7 @@ test('a file holding an old version of another file is listed as outdated', asyn
   await duplicates.goto();
 
   await expect(duplicates.noCopies).toBeVisible();
+  await duplicates.showOutdated();
   await expect(duplicates.outdated).toHaveCount(1);
   await expect(duplicates.outdated).toContainText('report backup.txt');
   await expect(duplicates.outdated).toContainText('Version 1 of report.txt');

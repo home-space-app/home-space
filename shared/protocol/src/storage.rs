@@ -86,6 +86,8 @@ pub enum StorageBackend {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DatabaseStatus {
     pub version: String,
+    #[serde(default)]
+    pub size_bytes: Option<u64>,
     pub migrations: i64,
 }
 
@@ -165,6 +167,7 @@ mod tests {
             },
             database: DatabaseStatus {
                 version: String::new(),
+                size_bytes: None,
                 migrations: 0,
             },
         };

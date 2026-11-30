@@ -8,7 +8,10 @@ use sqlx::{
 };
 use uuid::Uuid;
 
-use crate::{DEVICE_SETTING, DbError};
+use crate::{
+    DEVICE_SETTING, DbError,
+    name_order::{DEFAULT_COLLATION, compare_names},
+};
 
 const PG_MAX_CONNECTIONS: u32 = 10;
 const SQLITE_READERS: u32 = 8;
@@ -82,7 +85,7 @@ impl Backend {
             return connect_postgres(url, password).await.map(Self::Postgres);
         }
         if password.is_some() {
-            return Err(DbError::Invalid);
+            return Err(DbError::PasswordForSqlite);
         }
         SqlitePools::connect(url).await.map(Self::Sqlite)
     }
@@ -130,7 +133,8 @@ impl SqlitePools {
             .synchronous(SqliteSynchronous::Normal)
             .foreign_keys(true)
             .busy_timeout(SQLITE_BUSY_TIMEOUT)
-            .pragma("recursive_triggers", "ON");
+            .pragma("recursive_triggers", "ON")
+            .collation(DEFAULT_COLLATION, compare_names);
         let writer = SqlitePoolOptions::new()
             .max_connections(1)
             .connect_with(options.clone())
@@ -201,5 +205,16 @@ impl DbTx {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn sqlite_refuses_a_database_password() {
+        let refused = Backend::connect("sqlite::memory:", Some("secret")).await;
+        assert!(matches!(refused, Err(DbError::PasswordForSqlite)));
     }
 }

@@ -1,12 +1,13 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use inquire::{Confirm, Password, PasswordDisplayMode, Select, Text, validator::Validation};
+use inquire::{Password, PasswordDisplayMode, Select, Text, validator::Validation};
 
 use super::{
+    disk,
     plan::{
-        Auth, InstallPlan, Oidc, Proxy, Runtime, Secret, SecretStore, ServiceUser, Storage,
-        defaults,
+        Auth, Database, InstallPlan, Oidc, Proxy, Runtime, Secret, SecretStore, ServiceUser,
+        Storage, defaults,
     },
     render::env_safe,
     runtime, system,
@@ -48,13 +49,6 @@ fn text(
         .to_owned())
 }
 
-fn confirm(message: &str, default: bool) -> Result<bool> {
-    Confirm::new(message)
-        .with_default(default)
-        .prompt()
-        .context("reading the answer")
-}
-
 pub fn ask(runtimes: &[Runtime]) -> Result<InstallPlan> {
     println!("Home Space installation. Press Enter to take the default answer.\n");
     let runtime = ask_runtime(runtimes)?;
@@ -79,19 +73,9 @@ pub fn ask(runtimes: &[Runtime]) -> Result<InstallPlan> {
             (".env file next to compose.yaml", SecretStore::EnvFile),
         ],
     )?;
+    let database = ask_database()?;
     let storage = ask_storage(runtime)?;
-    let db_user = text("Database user:", defaults::DB_USER, |user: &str| {
-        valid_if(
-            is_db_identifier(user),
-            "lowercase letters, digits and _, starting with a letter",
-        )
-    })?;
-    let db_password = ask_secret("Database password", secrets::db_password, |value: &str| {
-        valid_if(
-            value.len() >= 12 && env_safe(value),
-            "at least 12 characters, without ' or line breaks",
-        )
-    })?;
+    warn_if_database_on_sd_card(&storage, runtime);
     let jwt_secret = ask_secret("JWT signing secret", secrets::jwt_secret, |value: &str| {
         if !env_safe(value) {
             return valid_if(false, "no ' or line breaks");
@@ -120,8 +104,7 @@ pub fn ask(runtimes: &[Runtime]) -> Result<InstallPlan> {
         project,
         secrets,
         storage,
-        db_user,
-        db_password,
+        database,
         jwt_secret,
         secrets_key: Secret {
             value: secrets::secrets_key(),
@@ -133,6 +116,48 @@ pub fn ask(runtimes: &[Runtime]) -> Result<InstallPlan> {
         port,
         listen: listen.to_owned(),
     })
+}
+
+fn ask_database() -> Result<Database> {
+    let sqlite = choose(
+        "Which database should Home Space use?",
+        "SQLite is a file next to the data: no database container and little memory, for small \
+         machines such as a Raspberry Pi",
+        &[
+            ("PostgreSQL (recommended)", false),
+            ("SQLite (small machines)", true),
+        ],
+    )?;
+    if sqlite {
+        return Ok(Database::Sqlite);
+    }
+    let user = text("Database user:", defaults::DB_USER, |user: &str| {
+        valid_if(
+            is_db_identifier(user),
+            "lowercase letters, digits and _, starting with a letter",
+        )
+    })?;
+    let password = ask_secret("Database password", secrets::db_password, |value: &str| {
+        valid_if(
+            value.len() >= 12 && env_safe(value),
+            "at least 12 characters, without ' or line breaks",
+        )
+    })?;
+    Ok(Database::Postgres { user, password })
+}
+
+fn warn_if_database_on_sd_card(storage: &Storage, runtime: Runtime) {
+    let database_dir = match storage {
+        Storage::HostDirs { db, .. } => Some(db.clone()),
+        Storage::Volumes => runtime::volumes_dir(runtime.engine),
+    };
+    if let Some(dir) = database_dir.filter(|dir| disk::is_on_sd_card(dir)) {
+        println!(
+            "Warning: {} is on an SD card. A database writes often and wears an SD card out; \
+             put it on a USB or SATA disk if this machine has one.",
+            dir.display()
+        );
+    }
 }
 
 fn ask_runtime(runtimes: &[Runtime]) -> Result<Runtime> {
@@ -371,64 +396,6 @@ fn ask_auth() -> Result<Auth> {
     } else {
         Auth::OidcAndPasswords(oidc)
     })
-}
-
-pub fn confirm_plan(plan: &InstallPlan) -> Result<bool> {
-    let secret = |secret: &Secret| {
-        if secret.generated {
-            "generated"
-        } else {
-            "entered"
-        }
-    };
-    println!("\nSummary");
-    println!("  Engine:          {}", plan.runtime.engine.program());
-    println!("  Directory:       {}", plan.dir.display());
-    println!(
-        "  Secrets:         {}",
-        match plan.secrets {
-            SecretStore::Files => "secret files in secrets/",
-            SecretStore::EnvFile => ".env",
-        }
-    );
-    match &plan.storage {
-        Storage::Volumes => println!("  Storage:         container volumes"),
-        Storage::HostDirs { db, files, user } => {
-            println!("  Database dir:    {}", db.display());
-            println!("  Files dir:       {}", files.display());
-            let new = if matches!(user, ServiceUser::Create { .. }) {
-                " (new)"
-            } else {
-                ""
-            };
-            println!("  Runs as:         {}{new}", user.name());
-        }
-    }
-    println!("  Database user:   {}", plan.db_user);
-    println!("  DB password:     {}", secret(&plan.db_password));
-    println!("  JWT secret:      {}", secret(&plan.jwt_secret));
-    println!("  Secrets key:     {}", secret(&plan.secrets_key));
-    println!("  Public URL:      {}", plan.public_url);
-    println!("  Published on:    {}:{}", plan.listen, plan.port);
-    println!(
-        "  Reverse proxy:   {}",
-        match &plan.proxy {
-            Proxy::None => "none".to_owned(),
-            Proxy::Nginx { server_name } => format!("nginx ({server_name})"),
-            Proxy::Other => "yes".to_owned(),
-        }
-    );
-    println!(
-        "  Sign-in:         {}",
-        match &plan.auth {
-            Auth::Passwords => "passwords".to_owned(),
-            Auth::Oidc(oidc) => format!("single sign-on ({})", oidc.issuer),
-            Auth::OidcAndPasswords(oidc) =>
-                format!("single sign-on ({}) and passwords", oidc.issuer),
-        }
-    );
-    println!();
-    confirm("Install Home Space with these settings?", true)
 }
 
 fn is_plain_name(name: &str, max_len: usize, extra: &[char]) -> bool {

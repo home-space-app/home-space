@@ -1,5 +1,6 @@
-# End-to-end tests (e2e/): the real server and web build against a throwaway Postgres, driven
-# by Playwright, and with an Android emulator through Appium.
+# End-to-end tests (e2e/): the real server and web build against a throwaway Postgres (and the
+# web tests once more against SQLite), driven by Playwright, and with an Android emulator through
+# Appium.
 #
 # - web: on pull requests and pushes to main.
 # - android: nightly and by hand from the Actions tab; an emulator run takes a while.
@@ -29,6 +30,12 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [postgres, sqlite]
+    env:
+      E2E_DATABASE: ${{ matrix.database }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -59,14 +66,14 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps chromium
-      # Testcontainers starts Postgres on the runner's Docker.
+      # Testcontainers starts Postgres on the runner's Docker; SQLite needs nothing.
       - name: Run the web tests
         working-directory: e2e
         run: npx playwright test --project=web
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: e2e-web-report
+          name: e2e-web-report-${{ matrix.database }}
           path: |
             e2e/playwright-report
             e2e/test-results

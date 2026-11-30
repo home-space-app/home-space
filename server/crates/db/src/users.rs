@@ -112,7 +112,8 @@ impl Db {
             concat!(
                 "SELECT ",
                 user_columns!(),
-                " FROM users WHERE tenant_id = $1 ORDER BY username"
+                " FROM users WHERE tenant_id = $1 ORDER BY ",
+                name_order!("username")
             )
         )
         .bind(tenant)
