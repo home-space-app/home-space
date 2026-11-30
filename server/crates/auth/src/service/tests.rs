@@ -1,6 +1,8 @@
+use db::testing::{
+    CountedTable, backdate_refresh_token_revocations, count_rows, end_login_blocks, login_failures,
+};
 use std::{net::IpAddr, sync::Arc};
 
-use sqlx::PgPool;
 use time::OffsetDateTime;
 use tokio::sync::Semaphore;
 
@@ -17,14 +19,14 @@ use crate::{
     },
 };
 
-fn service(pool: PgPool) -> AuthService {
+fn service(db: Db) -> AuthService {
     let config = AuthConfig {
         tenant: TenantId::DEFAULT,
         jwt_secret: b"test-secret".to_vec(),
         access_ttl: Duration::minutes(15),
         refresh_ttl: Duration::days(30),
     };
-    AuthService::new(Db::from_pool(pool), config).expect("service")
+    AuthService::new(db, config).expect("service")
 }
 
 #[test]
@@ -64,9 +66,9 @@ fn append_query_escapes_the_value() {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn login_succeeds_with_correct_password(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn login_succeeds_with_correct_password(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let pair = auth
         .login("alice", "password-1", None)
@@ -75,10 +77,9 @@ async fn login_succeeds_with_correct_password(pool: PgPool) {
     assert!(auth.verify_access(&pair.access_token).await.is_ok());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn login_from_a_device_registers_it_and_tags_the_session(pool: PgPool) {
-    let db = Db::from_pool(pool.clone());
-    let auth = service(pool);
+#[db::test]
+async fn login_from_a_device_registers_it_and_tags_the_session(db: Db) {
+    let auth = service(db.clone());
     let user = auth.create_user("alice", "password-1").await.expect("user");
     let device = DeviceInfo {
         id: Uuid::now_v7(),
@@ -108,9 +109,9 @@ async fn login_from_a_device_registers_it_and_tags_the_session(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_blank_device_name_is_refused(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn a_blank_device_name_is_refused(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let device = DeviceInfo {
         id: Uuid::now_v7(),
@@ -145,10 +146,9 @@ async fn grant_of(auth: &AuthService, pair: &TokenPair) -> Grant {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_session_without_a_device_registers_the_one_it_names(pool: PgPool) {
-    let db = Db::from_pool(pool.clone());
-    let auth = service(pool);
+#[db::test]
+async fn a_session_without_a_device_registers_the_one_it_names(db: Db) {
+    let auth = service(db.clone());
     let user = auth.create_user("alice", "password-1").await.expect("user");
     let pair = auth
         .login("alice", "password-1", None)
@@ -166,10 +166,9 @@ async fn a_session_without_a_device_registers_the_one_it_names(pool: PgPool) {
     assert_eq!(db.devices(user.id).await.expect("devices").len(), 1);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_session_with_a_device_keeps_it(pool: PgPool) {
-    let db = Db::from_pool(pool.clone());
-    let auth = service(pool);
+#[db::test]
+async fn a_session_with_a_device_keeps_it(db: Db) {
+    let auth = service(db.clone());
     let user = auth.create_user("alice", "password-1").await.expect("user");
     let device = laptop();
     let pair = auth
@@ -186,9 +185,9 @@ async fn a_session_with_a_device_keeps_it(pool: PgPool) {
     assert_eq!(db.devices(user.id).await.expect("devices").len(), 1);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_blank_device_is_not_registered_for_a_session(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn a_blank_device_is_not_registered_for_a_session(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let pair = auth
         .login("alice", "password-1", None)
@@ -207,17 +206,17 @@ async fn a_blank_device_is_not_registered_for_a_session(pool: PgPool) {
     assert_eq!(grant_of(&auth, &pair).await.device_id, None);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn login_fails_with_wrong_password(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn login_fails_with_wrong_password(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let result = auth.login("alice", "password-2", None).await;
     assert!(matches!(result, Err(AuthError::WrongLogin)));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn login_fails_for_unknown_user(pool: PgPool) {
-    let result = service(pool).login("nobody", "password-1", None).await;
+#[db::test]
+async fn login_fails_for_unknown_user(db: Db) {
+    let result = service(db).login("nobody", "password-1", None).await;
     assert!(matches!(result, Err(AuthError::WrongLogin)));
 }
 
@@ -237,11 +236,8 @@ async fn wrong(auth: &AuthService, username: &str) -> Result<TokenPair, AuthErro
     auth.login(username, "wrong-password", None).await
 }
 
-async fn wait_out(pool: &PgPool) {
-    sqlx::query("UPDATE login_attempts SET blocked_until = now() - interval '1 second'")
-        .execute(pool)
-        .await
-        .expect("wait out");
+async fn wait_out(db: &Db) {
+    end_login_blocks(db).await.expect("wait out");
 }
 
 fn retry_after(result: Result<TokenPair, AuthError>) -> u64 {
@@ -251,9 +247,9 @@ fn retry_after(result: Result<TokenPair, AuthError>) -> u64 {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn three_wrong_passwords_block_sign_in_even_with_the_right_one(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn three_wrong_passwords_block_sign_in_even_with_the_right_one(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     for _ in 0..3 {
         assert!(matches!(
@@ -265,15 +261,15 @@ async fn three_wrong_passwords_block_sign_in_even_with_the_right_one(pool: PgPoo
     assert!((29..=31).contains(&wait), "{wait}");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn each_further_wrong_password_doubles_the_wait(pool: PgPool) {
-    let auth = service(pool.clone());
+#[db::test]
+async fn each_further_wrong_password_doubles_the_wait(db: Db) {
+    let auth = service(db.clone());
     auth.create_user("alice", "password-1").await.expect("user");
     for _ in 0..3 {
         wrong(&auth, "alice").await.expect_err("wrong");
     }
     for expected in [60, 120, 240] {
-        wait_out(&pool).await;
+        wait_out(&db).await;
         assert!(matches!(
             wrong(&auth, "alice").await,
             Err(AuthError::WrongLogin)
@@ -283,14 +279,14 @@ async fn each_further_wrong_password_doubles_the_wait(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn the_right_password_resets_the_count(pool: PgPool) {
-    let auth = service(pool.clone());
+#[db::test]
+async fn the_right_password_resets_the_count(db: Db) {
+    let auth = service(db.clone());
     auth.create_user("alice", "password-1").await.expect("user");
     for _ in 0..3 {
         wrong(&auth, "alice").await.expect_err("wrong");
     }
-    wait_out(&pool).await;
+    wait_out(&db).await;
     auth.login("alice", "password-1", None)
         .await
         .expect("login");
@@ -303,9 +299,9 @@ async fn the_right_password_resets_the_count(pool: PgPool) {
     retry_after(wrong(&auth, "alice").await);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn unknown_users_are_blocked_like_real_ones_and_others_are_not(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn unknown_users_are_blocked_like_real_ones_and_others_are_not(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     for _ in 0..3 {
         wrong(&auth, "nobody").await.expect_err("wrong");
@@ -330,9 +326,9 @@ fn address(text: &str) -> Option<IpAddr> {
     Some(text.parse().expect("address"))
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn wrong_passwords_from_elsewhere_do_not_lock_the_owner_out(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn wrong_passwords_from_elsewhere_do_not_lock_the_owner_out(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let attacker = address("198.51.100.7");
     for _ in 0..3 {
@@ -356,43 +352,38 @@ async fn flood(auth: &AuthService, address: Option<IpAddr>) {
     }
 }
 
-async fn stored_attempts(pool: &PgPool) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM login_attempts")
-        .fetch_one(pool)
+async fn stored_attempts(db: &Db) -> i64 {
+    count_rows(db, CountedTable::LoginAttempts)
         .await
         .expect("count")
 }
 
-async fn address_failures(pool: &PgPool, address: &str) -> i32 {
-    sqlx::query_scalar("SELECT failures FROM login_attempts WHERE username = '' AND source = $1")
-        .bind(address)
-        .fetch_one(pool)
-        .await
-        .expect("failures")
+async fn address_failures(db: &Db, address: &str) -> i32 {
+    login_failures(db, "", address).await.expect("failures")
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_address_trying_a_new_username_each_time_has_to_wait(pool: PgPool) {
-    let auth = service(pool.clone());
+#[db::test]
+async fn an_address_trying_a_new_username_each_time_has_to_wait(db: Db) {
+    let auth = service(db.clone());
     auth.create_user("alice", "password-1").await.expect("user");
     let flooder = address("198.51.100.7");
     flood(&auth, flooder).await;
-    let stored = stored_attempts(&pool).await;
+    let stored = stored_attempts(&db).await;
     let wait = retry_after(
         auth.login_from("one-more", "wrong-password", None, flooder)
             .await,
     );
     assert!((29..=31).contains(&wait), "{wait}");
     retry_after(auth.login_from("alice", "password-1", None, flooder).await);
-    assert_eq!(stored_attempts(&pool).await, stored);
+    assert_eq!(stored_attempts(&db).await, stored);
     auth.login_from("alice", "password-1", None, address("192.0.2.1"))
         .await
         .expect("owner");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_known_device_can_sign_in_from_an_address_that_has_to_wait(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn a_known_device_can_sign_in_from_an_address_that_has_to_wait(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let shared = address("198.51.100.7");
     let phone = laptop();
@@ -406,9 +397,9 @@ async fn a_known_device_can_sign_in_from_an_address_that_has_to_wait(pool: PgPoo
         .expect("known device");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn only_wrong_passwords_count_against_an_address(pool: PgPool) {
-    let auth = service(pool.clone());
+#[db::test]
+async fn only_wrong_passwords_count_against_an_address(db: Db) {
+    let auth = service(db.clone());
     auth.create_user("alice", "password-1").await.expect("user");
     auth.create_user("bob", "password-2").await.expect("user");
     let home = address("192.0.2.1");
@@ -425,17 +416,17 @@ async fn only_wrong_passwords_count_against_an_address(pool: PgPool) {
             .await
             .expect("bob");
     }
-    assert_eq!(address_failures(&pool, "192.0.2.1").await, 3);
+    assert_eq!(address_failures(&db, "192.0.2.1").await, 3);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_sign_in_without_a_username_is_refused_and_not_counted(pool: PgPool) {
-    let auth = service(pool.clone());
+#[db::test]
+async fn a_sign_in_without_a_username_is_refused_and_not_counted(db: Db) {
+    let auth = service(db.clone());
     let result = auth
         .login_from("", "password-1", None, address("192.0.2.1"))
         .await;
     assert!(matches!(result, Err(AuthError::WrongLogin)));
-    assert_eq!(stored_attempts(&pool).await, 0);
+    assert_eq!(stored_attempts(&db).await, 0);
 }
 
 #[test]
@@ -466,9 +457,9 @@ async fn a_password_is_not_hashed_while_all_turns_are_taken() {
     let _free = turn(&slots, wait).await.expect("free again");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_known_device_can_sign_in_while_its_address_is_blocked(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn a_known_device_can_sign_in_while_its_address_is_blocked(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let shared = address("198.51.100.7");
     let phone = laptop();
@@ -491,9 +482,9 @@ async fn a_known_device_can_sign_in_while_its_address_is_blocked(pool: PgPool) {
         .expect("known device");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_known_device_is_throttled_on_its_own(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn a_known_device_is_throttled_on_its_own(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let home = address("192.0.2.1");
     let phone = laptop();
@@ -514,22 +505,21 @@ async fn a_known_device_is_throttled_on_its_own(pool: PgPool) {
         .expect("the address itself is not blocked");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_overlong_username_is_refused_without_being_remembered(pool: PgPool) {
-    let auth = service(pool.clone());
+#[db::test]
+async fn an_overlong_username_is_refused_without_being_remembered(db: Db) {
+    let auth = service(db.clone());
     let name = "x".repeat(MAX_USERNAME_LEN + 1);
     let result = auth.login(&name, "password-1", None).await;
     assert!(matches!(result, Err(AuthError::WrongLogin)));
-    let remembered: i64 = sqlx::query_scalar("SELECT count(*) FROM login_attempts")
-        .fetch_one(&pool)
+    let remembered = count_rows(&db, CountedTable::LoginAttempts)
         .await
         .expect("count");
     assert_eq!(remembered, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn guessing_the_current_password_does_not_block_sign_in(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn guessing_the_current_password_does_not_block_sign_in(db: Db) {
+    let auth = service(db);
     let user = auth.create_user("alice", "password-1").await.expect("user");
     let pair = auth
         .login("alice", "password-1", None)
@@ -551,9 +541,9 @@ async fn guessing_the_current_password_does_not_block_sign_in(pool: PgPool) {
         .expect("sign-in is not blocked");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_ticket_works_once(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn a_ticket_works_once(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let pair = auth
         .login("alice", "password-1", None)
@@ -583,9 +573,9 @@ async fn a_ticket_works_once(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_ticket_refused_for_its_scope_is_not_used_up(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn a_ticket_refused_for_its_scope_is_not_used_up(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let pair = auth
         .login("alice", "password-1", None)
@@ -608,9 +598,9 @@ async fn a_ticket_refused_for_its_scope_is_not_used_up(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_stream_ticket_opens_its_file_until_it_expires(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn a_stream_ticket_opens_its_file_until_it_expires(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let pair = auth
         .login("alice", "password-1", None)
@@ -633,9 +623,9 @@ async fn a_stream_ticket_opens_its_file_until_it_expires(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_stream_ticket_opens_nothing_else(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn a_stream_ticket_opens_nothing_else(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let pair = auth
         .login("alice", "password-1", None)
@@ -673,9 +663,9 @@ async fn a_stream_ticket_opens_nothing_else(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_shared_stream_ticket_opens_its_shared_file(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn a_shared_stream_ticket_opens_its_shared_file(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let pair = auth
         .login("alice", "password-1", None)
@@ -702,9 +692,9 @@ async fn a_shared_stream_ticket_opens_its_shared_file(pool: PgPool) {
     assert!(auth.verify_ticket(&ticket, &elsewhere).await.is_err());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_stream_ticket_ends_with_its_session(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn a_stream_ticket_ends_with_its_session(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let pair = auth
         .login("alice", "password-1", None)
@@ -728,9 +718,9 @@ async fn a_stream_ticket_ends_with_its_session(pool: PgPool) {
     assert!(auth.verify_ticket(&ticket, &download).await.is_err());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_download_ticket_still_works_once(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn a_download_ticket_still_works_once(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let pair = auth
         .login("alice", "password-1", None)
@@ -752,9 +742,9 @@ async fn a_download_ticket_still_works_once(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn used_tickets_are_forgotten_once_they_expire(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn used_tickets_are_forgotten_once_they_expire(db: Db) {
+    let auth = service(db);
     let now = OffsetDateTime::now_utc().unix_timestamp();
     let (expired, live) = (Uuid::now_v7(), Uuid::now_v7());
     assert!(auth.tickets.use_once(expired, now - 1));
@@ -764,17 +754,17 @@ async fn used_tickets_are_forgotten_once_they_expire(pool: PgPool) {
     assert_eq!(used.keys().collect::<Vec<_>>(), [&live]);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn duplicate_username_is_rejected(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn duplicate_username_is_rejected(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let result = auth.create_user("alice", "password-2").await;
     assert!(matches!(result, Err(AuthError::UsernameTaken)));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn refresh_rotates_the_token(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn refresh_rotates_the_token(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let first = auth
         .login("alice", "password-1", None)
@@ -784,9 +774,9 @@ async fn refresh_rotates_the_token(pool: PgPool) {
     assert_ne!(first.refresh_token, second.refresh_token);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn reusing_a_refresh_token_revokes_the_family(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn reusing_a_refresh_token_revokes_the_family(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let first = auth
         .login("alice", "password-1", None)
@@ -797,9 +787,9 @@ async fn reusing_a_refresh_token_revokes_the_family(pool: PgPool) {
     assert!(auth.refresh(&second.refresh_token).await.is_err());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_shared_token_sent_twice_at_once_keeps_the_session(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn a_shared_token_sent_twice_at_once_keeps_the_session(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let first = auth
         .login("alice", "password-1", None)
@@ -818,9 +808,9 @@ async fn a_shared_token_sent_twice_at_once_keeps_the_session(pool: PgPool) {
     assert!(auth.refresh_shared(&second.refresh_token).await.is_ok());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_shared_token_reused_later_ends_the_session(pool: PgPool) {
-    let auth = service(pool.clone());
+#[db::test]
+async fn a_shared_token_reused_later_ends_the_session(db: Db) {
+    let auth = service(db.clone());
     auth.create_user("alice", "password-1").await.expect("user");
     let first = auth
         .login("alice", "password-1", None)
@@ -830,17 +820,16 @@ async fn a_shared_token_reused_later_ends_the_session(pool: PgPool) {
         .refresh_shared(&first.refresh_token)
         .await
         .expect("refresh");
-    sqlx::query("UPDATE refresh_tokens SET revoked_at = revoked_at - interval '11 seconds'")
-        .execute(&pool)
+    backdate_refresh_token_revocations(&db, time::Duration::seconds(11))
         .await
         .expect("age the used token");
     assert!(auth.refresh_shared(&first.refresh_token).await.is_err());
     assert!(auth.refresh_shared(&second.refresh_token).await.is_err());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_token_that_is_not_shared_has_no_grace(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn a_token_that_is_not_shared_has_no_grace(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let first = auth
         .login("alice", "password-1", None)
@@ -854,9 +843,9 @@ async fn a_token_that_is_not_shared_has_no_grace(pool: PgPool) {
     assert!(auth.refresh_shared(&second.refresh_token).await.is_err());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn logout_revokes_the_session(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn logout_revokes_the_session(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let pair = auth
         .login("alice", "password-1", None)
@@ -866,9 +855,9 @@ async fn logout_revokes_the_session(pool: PgPool) {
     assert!(auth.refresh(&pair.refresh_token).await.is_err());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn unchecked_logins_do_not_block_the_username_or_address(pool: PgPool) {
-    let auth = service(pool.clone());
+#[db::test]
+async fn unchecked_logins_do_not_block_the_username_or_address(db: Db) {
+    let auth = service(db.clone());
     auth.create_user("alice", "password-1").await.expect("user");
     auth.hasher.slots.close();
     let home = address("192.0.2.1");
@@ -878,7 +867,7 @@ async fn unchecked_logins_do_not_block_the_username_or_address(pool: PgPool) {
             Err(AuthError::Busy { .. })
         ));
     }
-    assert_eq!(address_failures(&pool, "192.0.2.1").await, 0);
+    assert_eq!(address_failures(&db, "192.0.2.1").await, 0);
     let mut auth = auth;
     auth.hasher.slots = Arc::new(Semaphore::new(1));
     auth.login_from("alice", "password-1", None, home)
@@ -886,9 +875,9 @@ async fn unchecked_logins_do_not_block_the_username_or_address(pool: PgPool) {
         .expect("not blocked");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn unchecked_password_changes_do_not_block_the_session(pool: PgPool) {
-    let mut auth = service(pool);
+#[db::test]
+async fn unchecked_password_changes_do_not_block_the_session(db: Db) {
+    let mut auth = service(db);
     let user = auth.create_user("alice", "password-1").await.expect("user");
     let pair = auth
         .login("alice", "password-1", None)
@@ -908,9 +897,9 @@ async fn unchecked_password_changes_do_not_block_the_session(pool: PgPool) {
         .await
         .expect("not blocked");
 }
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn unchecked_and_blocked_attempts_preserve_real_failures(pool: PgPool) {
-    let mut auth = service(pool.clone());
+#[db::test]
+async fn unchecked_and_blocked_attempts_preserve_real_failures(db: Db) {
+    let mut auth = service(db.clone());
     auth.create_user("alice", "password-1").await.expect("user");
     for _ in 0..2 {
         assert!(matches!(
@@ -934,19 +923,13 @@ async fn unchecked_and_blocked_attempts_preserve_real_failures(pool: PgPool) {
             Err(AuthError::TooManyAttempts { .. })
         ));
     }
-    let failures: i32 = sqlx::query_scalar(
-        "SELECT failures FROM login_attempts WHERE username = 'alice' AND source = ''",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("count");
+    let failures = login_failures(&db, "alice", "").await.expect("count");
     assert_eq!(failures, 3);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn login_records_the_client_version(pool: PgPool) {
-    let db = Db::from_pool(pool.clone());
-    let auth = service(pool);
+#[db::test]
+async fn login_records_the_client_version(db: Db) {
+    let auth = service(db.clone());
     let user = auth.create_user("alice", "password-1").await.expect("user");
     let device = DeviceInfo {
         version: Some("0.13.0".to_owned()),
@@ -963,10 +946,9 @@ async fn login_records_the_client_version(pool: PgPool) {
     assert_eq!(devices[0].client_requires, ["device_remove"]);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_hello_from_an_updated_client_records_its_new_version(pool: PgPool) {
-    let db = Db::from_pool(pool.clone());
-    let auth = service(pool);
+#[db::test]
+async fn a_hello_from_an_updated_client_records_its_new_version(db: Db) {
+    let auth = service(db.clone());
     let user = auth.create_user("alice", "password-1").await.expect("user");
     let device = DeviceInfo {
         version: Some("0.13.0".to_owned()),
@@ -989,9 +971,9 @@ async fn a_hello_from_an_updated_client_records_its_new_version(pool: PgPool) {
     assert_eq!(devices[0].client_version.as_deref(), Some("0.14.0"));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_overlong_client_version_is_refused(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn an_overlong_client_version_is_refused(db: Db) {
+    let auth = service(db);
     auth.create_user("alice", "password-1").await.expect("user");
     let device = DeviceInfo {
         version: Some("1".repeat(65)),

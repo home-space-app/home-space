@@ -4,9 +4,10 @@ use axum::{
     body::Body,
     http::{Method, StatusCode},
 };
+use db::Db;
+use db::testing::{CountedTable, count_rows};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::{PASSWORD, Response, TestApp, UPLOAD_CHUNK, setup};
@@ -64,9 +65,9 @@ fn sha_hex(content: &[u8]) -> String {
         .collect()
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_chunked_upload_stores_the_same_file_as_a_single_post(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_chunked_upload_stores_the_same_file_as_a_single_post(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let content = b"hello chunked world";
     let single = app
@@ -95,9 +96,9 @@ async fn a_chunked_upload_stores_the_same_file_as_a_single_post(pool: PgPool) {
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_wrong_offset_returns_409_with_the_current_offset(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_wrong_offset_returns_409_with_the_current_offset(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let id = start(&app, &token, "a.bin", 8).await;
     patch(&app, &token, &id, "0", Body::from("abcd")).await;
@@ -109,9 +110,9 @@ async fn a_wrong_offset_returns_409_with_the_current_offset(pool: PgPool) {
     assert_eq!(conflict.json()["error"], "conflict");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn status_reports_the_offset_to_resume_from(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn status_reports_the_offset_to_resume_from(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let id = start(&app, &token, "a.txt", 7).await;
     patch(&app, &token, &id, "0", Body::from("abc")).await;
@@ -136,9 +137,9 @@ async fn status_reports_the_offset_to_resume_from(pool: PgPool) {
     assert_eq!(done.json()["node"]["size"], 7);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_interrupted_chunk_resumes_from_what_arrived(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn an_interrupted_chunk_resumes_from_what_arrived(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let id = start(&app, &token, "a.txt", 6).await;
     let broken = Body::from_stream(futures_util::stream::iter([
@@ -161,9 +162,9 @@ async fn an_interrupted_chunk_resumes_from_what_arrived(pool: PgPool) {
     assert_eq!(download.body, b"abcdef");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn oversized_uploads_and_chunks_return_413(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn oversized_uploads_and_chunks_return_413(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let huge = create(
         &app,
@@ -182,9 +183,9 @@ async fn oversized_uploads_and_chunks_return_413(pool: PgPool) {
     assert_eq!(past_end.status, StatusCode::PAYLOAD_TOO_LARGE);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_missing_offset_header_is_a_bad_request(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_missing_offset_header_is_a_bad_request(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let id = start(&app, &token, "a.bin", 4).await;
     let response = app
@@ -199,9 +200,9 @@ async fn a_missing_offset_header_is_a_bad_request(pool: PgPool) {
     assert_eq!(response.status, StatusCode::BAD_REQUEST);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn other_users_cannot_touch_an_upload(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn other_users_cannot_touch_an_upload(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let bob = app.user_token("bob").await;
     let id = start(&app, &alice, "a.bin", 4).await;
@@ -217,9 +218,9 @@ async fn other_users_cannot_touch_an_upload(pool: PgPool) {
     assert_eq!(app.get(&uri, &alice).await.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_replace_upload_creates_a_version(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_replace_upload_creates_a_version(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let file = app.upload(&token, "name=a.txt", "old").await;
     let file_id = file.json()["id"].as_str().expect("id").to_owned();
@@ -235,9 +236,9 @@ async fn a_replace_upload_creates_a_version(pool: PgPool) {
     assert_eq!(app.get(&uri, &token).await.body, b"new content");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_cancelled_upload_is_gone(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_cancelled_upload_is_gone(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let id = start(&app, &token, "a.bin", 8).await;
     let uri = format!("/api/v1/uploads/{id}");
@@ -299,9 +300,9 @@ async fn source_device(app: &TestApp, token: &str, node: &Value) -> Value {
     response.json()["source_device"].clone()
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn keep_both_gives_different_content_a_free_name(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn keep_both_gives_different_content_a_free_name(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let both = json!({ "keep_both": true });
 
@@ -325,9 +326,9 @@ async fn keep_both_gives_different_content_a_free_name(pool: PgPool) {
     assert_eq!(names.len(), 3, "{names:?}");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn keep_both_recognises_the_same_file_arriving_again(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn keep_both_recognises_the_same_file_arriving_again(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let both = json!({ "keep_both": true });
     upload_with(&app, &token, "a.txt", b"first", both.clone()).await;
@@ -341,9 +342,9 @@ async fn keep_both_recognises_the_same_file_arriving_again(pool: PgPool) {
     assert_eq!(retried.json()["node"]["version"], 1);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn version_of_makes_a_new_version_of_that_file(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn version_of_makes_a_new_version_of_that_file(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let first = upload_with(
         &app,
@@ -370,9 +371,9 @@ async fn version_of_makes_a_new_version_of_that_file(pool: PgPool) {
     assert_eq!(edit.json()["node"]["version"], 2);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn version_of_keeps_a_different_file_that_took_the_name(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn version_of_keeps_a_different_file_that_took_the_name(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let first = upload_with(
         &app,
@@ -421,9 +422,9 @@ async fn version_of_keeps_a_different_file_that_took_the_name(pool: PgPool) {
     assert_eq!(at("moved.txt")["version"], 1);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn version_of_makes_a_new_file_when_the_name_is_free(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn version_of_makes_a_new_file_when_the_name_is_free(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let first = upload_with(
         &app,
@@ -459,9 +460,9 @@ async fn version_of_makes_a_new_file_when_the_name_is_free(pool: PgPool) {
     assert_ne!(edit.json()["node"]["id"], id.as_str());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn two_phones_with_the_same_name_keep_their_own_files_through_edits(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn two_phones_with_the_same_name_keep_their_own_files_through_edits(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let both = json!({ "keep_both": true });
     let one = upload_with(&app, &token, "a.txt", b"one", both.clone()).await;
@@ -491,9 +492,9 @@ async fn two_phones_with_the_same_name_keep_their_own_files_through_edits(pool: 
     assert_eq!(edit_two.json()["node"]["version"], 2);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn without_keep_both_a_taken_name_still_becomes_a_version(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn without_keep_both_a_taken_name_still_becomes_a_version(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let first = upload_with(&app, &token, "a.txt", b"first", json!({})).await;
 
@@ -504,9 +505,9 @@ async fn without_keep_both_a_taken_name_still_becomes_a_version(pool: PgPool) {
     assert_eq!(second.json()["node"]["version"], 2);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_auto_upload_records_the_name_of_the_device(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn an_auto_upload_records_the_name_of_the_device(db: Db) {
+    let app = setup(db).await;
     let token = sign_in_from(&app, PHONE, "Phone").await;
 
     let done = upload_with(
@@ -553,9 +554,9 @@ async fn an_auto_upload_records_the_name_of_the_device(pool: PgPool) {
     assert_eq!(source_device(&app, &token, &node).await, "Tablet");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn only_an_auto_upload_from_a_device_records_a_source(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn only_an_auto_upload_from_a_device_records_a_source(db: Db) {
+    let app = setup(db).await;
     let on_phone = sign_in_from(&app, PHONE, "Phone").await;
     let manual = upload_with(&app, &on_phone, "manual.txt", b"data", json!({})).await;
     assert_eq!(
@@ -578,9 +579,9 @@ async fn only_an_auto_upload_from_a_device_records_a_source(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn the_properties_of_a_node_are_private_and_go_with_it(pool: PgPool) {
-    let app = setup(pool.clone()).await;
+#[db::test]
+async fn the_properties_of_a_node_are_private_and_go_with_it(db: Db) {
+    let app = setup(db.clone()).await;
     let token = sign_in_from(&app, PHONE, "Phone").await;
     let done = upload_with(
         &app,
@@ -618,8 +619,7 @@ async fn the_properties_of_a_node_are_private_and_go_with_it(pool: PgPool) {
         .await;
     assert!(purged.status.is_success(), "{}", purged.status);
 
-    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM node_properties")
-        .fetch_one(&pool)
+    let left = count_rows(&db, CountedTable::NodeProperties)
         .await
         .expect("count");
     assert_eq!(left, 0);

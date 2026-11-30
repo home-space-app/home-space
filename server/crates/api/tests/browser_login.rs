@@ -2,9 +2,9 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use db::Db;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
 use url::Url;
 
 use common::{Response, TestApp, setup, setup_two_tenants};
@@ -26,9 +26,9 @@ fn start_uri(redirect: &str, challenge: &str) -> String {
     format!("{}?{}", url.path(), url.query().expect("query"))
 }
 
-async fn web_app(pool: PgPool) -> (TestApp, tempfile::TempDir) {
+async fn web_app(db: Db) -> (TestApp, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let app = setup(pool).await.with_web(&dir);
+    let app = setup(db).await.with_web(&dir);
     (app, dir)
 }
 
@@ -107,9 +107,9 @@ fn problem_type(response: &Response) -> String {
         .to_owned()
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_app_signs_in_through_the_web_page(pool: PgPool) {
-    let (app, _web) = web_app(pool).await;
+#[db::test]
+async fn an_app_signs_in_through_the_web_page(db: Db) {
+    let (app, _web) = web_app(db).await;
     let web_token = app.user_token("alice").await;
     let flow = start(&app, LOOPBACK).await;
 
@@ -141,9 +141,9 @@ async fn an_app_signs_in_through_the_web_page(pool: PgPool) {
     assert_eq!(me.json()["username"], "alice");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_code_works_once_and_only_with_its_verifier(pool: PgPool) {
-    let (app, _web) = web_app(pool).await;
+#[db::test]
+async fn a_code_works_once_and_only_with_its_verifier(db: Db) {
+    let (app, _web) = web_app(db).await;
     let token = app.user_token("alice").await;
 
     let flow = start(&app, MOBILE).await;
@@ -164,9 +164,9 @@ async fn a_code_works_once_and_only_with_its_verifier(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_flow_is_answered_only_once(pool: PgPool) {
-    let (app, _web) = web_app(pool).await;
+#[db::test]
+async fn a_flow_is_answered_only_once(db: Db) {
+    let (app, _web) = web_app(db).await;
     let token = app.user_token("alice").await;
     let flow = start(&app, LOOPBACK).await;
 
@@ -191,9 +191,9 @@ async fn a_flow_is_answered_only_once(pool: PgPool) {
     assert_eq!(problem_type(&shown), "login-expired");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn answering_needs_a_signed_in_user(pool: PgPool) {
-    let (app, _web) = web_app(pool).await;
+#[db::test]
+async fn answering_needs_a_signed_in_user(db: Db) {
+    let (app, _web) = web_app(db).await;
     let flow = start(&app, LOOPBACK).await;
 
     let shown = get(&app, &format!("/api/v1/auth/browser/flows/{flow}"), None).await;
@@ -209,9 +209,9 @@ async fn answering_needs_a_signed_in_user(pool: PgPool) {
     assert_eq!(approved.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn only_app_redirects_and_s256_challenges_start(pool: PgPool) {
-    let (app, _web) = web_app(pool).await;
+#[db::test]
+async fn only_app_redirects_and_s256_challenges_start(db: Db) {
+    let (app, _web) = web_app(db).await;
     for redirect in [
         "https://evil.example.com/callback",
         "http://localhost:54321/callback",
@@ -228,9 +228,9 @@ async fn only_app_redirects_and_s256_challenges_start(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_redirect_is_taken_only_short_and_as_written(pool: PgPool) {
-    let (app, _web) = web_app(pool).await;
+#[db::test]
+async fn a_redirect_is_taken_only_short_and_as_written(db: Db) {
+    let (app, _web) = web_app(db).await;
     let padded = format!("http://127.0.0.1:{}54321/callback", "0".repeat(10_000));
     let tabs = format!("http://127.0.0.1:54321/{}callback", "\t".repeat(10_000));
     for redirect in [
@@ -248,9 +248,9 @@ async fn a_redirect_is_taken_only_short_and_as_written(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn one_address_may_start_only_so_many_sign_ins(pool: PgPool) {
-    let (app, _web) = web_app(pool).await;
+#[db::test]
+async fn one_address_may_start_only_so_many_sign_ins(db: Db) {
+    let (app, _web) = web_app(db).await;
     let start_from = |address: &'static str| {
         let app = &app;
         async move {
@@ -280,9 +280,9 @@ async fn one_address_may_start_only_so_many_sign_ins(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn without_the_web_client_apps_cannot_start(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn without_the_web_client_apps_cannot_start(db: Db) {
+    let app = setup(db).await;
     let response = get(&app, &start_uri(LOOPBACK, &challenge()), None).await;
     assert_eq!(response.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(problem_type(&response), "browser-login-unavailable");
@@ -291,9 +291,9 @@ async fn without_the_web_client_apps_cannot_start(pool: PgPool) {
     assert_eq!(providers["browser_login"], Value::Bool(false));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn providers_announce_browser_sign_in_with_the_web_client(pool: PgPool) {
-    let (app, _web) = web_app(pool).await;
+#[db::test]
+async fn providers_announce_browser_sign_in_with_the_web_client(db: Db) {
+    let (app, _web) = web_app(db).await;
     let providers = get(&app, "/api/v1/auth/providers", None).await.json();
     assert_eq!(providers["browser_login"], Value::Bool(true));
     assert_eq!(
@@ -302,9 +302,9 @@ async fn providers_announce_browser_sign_in_with_the_web_client(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_older_app_signs_in_on_the_web_page_through_its_provider_button(pool: PgPool) {
-    let (app, _web) = web_app(pool).await;
+#[db::test]
+async fn an_older_app_signs_in_on_the_web_page_through_its_provider_button(db: Db) {
+    let (app, _web) = web_app(db).await;
     let token = app.user_token("alice").await;
     let url = Url::parse_with_params(
         "http://server/api/v1/auth/oidc/start",
@@ -346,9 +346,9 @@ async fn an_older_app_signs_in_on_the_web_page_through_its_provider_button(pool:
     assert_eq!(me.json()["username"], "alice");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_disabled_user_cannot_let_an_app_in(pool: PgPool) {
-    let (app, _web) = web_app(pool).await;
+#[db::test]
+async fn a_disabled_user_cannot_let_an_app_in(db: Db) {
+    let (app, _web) = web_app(db).await;
     let token = app.user_token("alice").await;
     let flow = start(&app, LOOPBACK).await;
     app.db
@@ -360,9 +360,9 @@ async fn a_disabled_user_cannot_let_an_app_in(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_flow_belongs_to_the_tenant_it_was_started_on(pool: PgPool) {
-    let (a, b) = setup_two_tenants(pool).await;
+#[db::test]
+async fn a_flow_belongs_to_the_tenant_it_was_started_on(db: Db) {
+    let (a, b) = setup_two_tenants(db).await;
     let web = tempfile::tempdir().expect("tempdir");
     let (a, b) = (a.with_web(&web), b.with_web(&web));
     let flow = start(&a, LOOPBACK).await;

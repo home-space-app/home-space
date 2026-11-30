@@ -1,8 +1,8 @@
 mod common;
 
 use axum::{body::Body, http::Method};
+use db::Db;
 use serde_json::{Value, json};
-use sqlx::PgPool;
 
 use common::{TestApp, setup};
 
@@ -37,9 +37,9 @@ fn names(files: &Value) -> Vec<&str> {
         .collect()
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn groups_live_copies_with_their_locations(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn groups_live_copies_with_their_locations(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let photos = folder(&app, &alice, "Photos").await;
     app.upload(&alice, "name=a.txt", "same").await;
@@ -60,9 +60,9 @@ async fn groups_live_copies_with_their_locations(pool: PgPool) {
     assert_eq!(report["outdated"], json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn binned_copies_and_other_users_are_left_out(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn binned_copies_and_other_users_are_left_out(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let bob = app.user_token("bob").await;
     app.upload(&alice, "name=a.txt", "same").await;
@@ -89,9 +89,9 @@ async fn binned_copies_and_other_users_are_left_out(pool: PgPool) {
     assert_eq!(report(&app, &alice).await["groups"], json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_file_holding_an_old_version_of_another_is_outdated(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_file_holding_an_old_version_of_another_is_outdated(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let original = id_of(&app.upload(&alice, "name=report.txt", "draft").await);
     app.upload(&alice, "name=report-copy.txt", "draft").await;
@@ -114,9 +114,9 @@ async fn a_file_holding_an_old_version_of_another_is_outdated(pool: PgPool) {
     assert_eq!(outdated[0]["version"], 1);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn requires_sign_in(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn requires_sign_in(db: Db) {
+    let app = setup(db).await;
     let response = app
         .send(Method::GET, "/api/v1/duplicates", None, Body::empty(), None)
         .await;

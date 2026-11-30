@@ -4,14 +4,14 @@ use axum::{
     body::Body,
     http::{Method, StatusCode},
 };
+use db::Db;
 use serde_json::json;
-use sqlx::PgPool;
 
 use common::setup;
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn user_b_cannot_touch_user_a_nodes(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn user_b_cannot_touch_user_a_nodes(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let bob = app.user_token("bob").await;
 
@@ -77,9 +77,9 @@ async fn user_b_cannot_touch_user_a_nodes(pool: PgPool) {
     assert_eq!(statuses, vec![StatusCode::NOT_FOUND; attempts.len()]);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn user_b_cannot_move_own_node_into_user_a_folder(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn user_b_cannot_move_own_node_into_user_a_folder(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let bob = app.user_token("bob").await;
     let folder = app
@@ -104,9 +104,9 @@ async fn user_b_cannot_move_own_node_into_user_a_folder(pool: PgPool) {
     assert_eq!(response.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn user_a_data_is_intact_after_user_b_attempts(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn user_a_data_is_intact_after_user_b_attempts(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let bob = app.user_token("bob").await;
     let file = app.upload(&alice, "name=secret.txt", "secret").await;

@@ -4,8 +4,9 @@ use axum::{
     body::Body,
     http::{Method, StatusCode},
 };
+use db::Db;
+use db::testing::expire_transfers;
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::{Response, TestApp, setup};
@@ -167,9 +168,9 @@ fn transfers_dir(app: &TestApp) -> std::path::PathBuf {
     app.state.files.store().root().join("transfers")
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_new_device_is_only_visible_to_its_owner(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_new_device_is_only_visible_to_its_owner(db: Db) {
+    let app = setup(db).await;
     let u = users(&app).await;
 
     let own = targets(&app, &u.alice).await;
@@ -195,9 +196,9 @@ async fn a_new_device_is_only_visible_to_its_owner(pool: PgPool) {
     assert_eq!(response.status, StatusCode::FORBIDDEN);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn visibility_decides_who_can_send(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn visibility_decides_who_can_send(db: Db) {
+    let app = setup(db).await;
     let u = users(&app).await;
     let bob = app.user_id("bob").await;
     let item = json!([{ "path": "a.txt", "kind": "file", "size": 1 }]);
@@ -260,9 +261,9 @@ async fn visibility_decides_who_can_send(pool: PgPool) {
     assert_eq!(targets(&app, &u.alice).await[0].2, vec![u.alice_phone]);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_device_cannot_be_shown_to_its_owner_or_by_someone_else(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_device_cannot_be_shown_to_its_owner_or_by_someone_else(db: Db) {
+    let app = setup(db).await;
     let u = users(&app).await;
     let alice = app.user_id("alice").await;
 
@@ -278,9 +279,9 @@ async fn a_device_cannot_be_shown_to_its_owner_or_by_someone_else(pool: PgPool) 
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn the_user_picker_lists_everyone_else(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn the_user_picker_lists_everyone_else(db: Db) {
+    let app = setup(db).await;
     let u = users(&app).await;
 
     let listed = app.get("/api/v1/users", &u.alice).await.json();
@@ -294,9 +295,9 @@ async fn the_user_picker_lists_everyone_else(pool: PgPool) {
     assert_eq!(names, ["bob", "carol"]);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_file_from_the_tree_is_sent_as_it_was(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_file_from_the_tree_is_sent_as_it_was(db: Db) {
+    let app = setup(db).await;
     let u = users(&app).await;
     let mut events = app.state.hub.subscribe(app.user_id("alice").await);
     let node = upload_file(&app, &u.alice, "a.txt", "hello").await;
@@ -350,9 +351,9 @@ async fn outgoing(app: &TestApp, token: &str) -> Vec<Value> {
     response.json().as_array().expect("outgoing").clone()
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_transfer_between_own_devices_is_sent_on_one_and_received_on_the_other(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_transfer_between_own_devices_is_sent_on_one_and_received_on_the_other(db: Db) {
+    let app = setup(db).await;
     let u = users(&app).await;
     let node = upload_file(&app, &u.alice, "a.txt", "hello").await;
     let created = send(
@@ -377,9 +378,9 @@ async fn a_transfer_between_own_devices_is_sent_on_one_and_received_on_the_other
     assert_eq!(received_on_phone[0]["id"], id);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_folder_from_the_tree_brings_everything_in_it(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_folder_from_the_tree_brings_everything_in_it(db: Db) {
+    let app = setup(db).await;
     let u = users(&app).await;
     let folder = app
         .json(
@@ -416,9 +417,9 @@ async fn a_folder_from_the_tree_brings_everything_in_it(pool: PgPool) {
     assert_eq!(created["state"], "ready");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_transfer_downloads_as_one_zip(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_transfer_downloads_as_one_zip(db: Db) {
+    let app = setup(db).await;
     let u = users(&app).await;
     let folder = app
         .json(
@@ -484,9 +485,9 @@ async fn a_transfer_downloads_as_one_zip(pool: PgPool) {
     assert_eq!(app.get(&archive, &u.alice).await.status, StatusCode::GONE);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn uploaded_files_make_a_transfer_ready_and_can_be_saved(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn uploaded_files_make_a_transfer_ready_and_can_be_saved(db: Db) {
+    let app = setup(db).await;
     let u = users(&app).await;
     set_visibility(
         &app,
@@ -572,9 +573,9 @@ async fn uploaded_files_make_a_transfer_ready_and_can_be_saved(pool: PgPool) {
     assert_eq!(sent[0]["state"], "saved");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn saving_next_to_taken_names_numbers_them(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn saving_next_to_taken_names_numbers_them(db: Db) {
+    let app = setup(db).await;
     let u = users(&app).await;
     app.json(
         Method::POST,
@@ -616,9 +617,9 @@ async fn saving_next_to_taken_names_numbers_them(pool: PgPool) {
     assert!(names.contains(&"b (1).txt".to_owned()), "{names:?}");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn only_the_recipient_receives_and_only_the_sender_cancels(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn only_the_recipient_receives_and_only_the_sender_cancels(db: Db) {
+    let app = setup(db).await;
     let u = users(&app).await;
     set_visibility(
         &app,
@@ -679,9 +680,9 @@ async fn only_the_recipient_receives_and_only_the_sender_cancels(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_confirmed_download_removes_the_bytes(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_confirmed_download_removes_the_bytes(db: Db) {
+    let app = setup(db).await;
     let u = users(&app).await;
     let mut events = app.state.hub.subscribe(app.user_id("alice").await);
     let node = upload_file(&app, &u.alice, "a.txt", "hello").await;
@@ -721,9 +722,9 @@ async fn a_confirmed_download_removes_the_bytes(pool: PgPool) {
     assert!(changed);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn cancelling_ends_the_unfinished_uploads(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn cancelling_ends_the_unfinished_uploads(db: Db) {
+    let app = setup(db).await;
     let u = users(&app).await;
     let created = send(
         &app,
@@ -761,9 +762,9 @@ async fn cancelling_ends_the_unfinished_uploads(pool: PgPool) {
     assert_eq!(uploads.as_array().map(Vec::len), Some(0));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_upload_must_match_its_item(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn an_upload_must_match_its_item(db: Db) {
+    let app = setup(db).await;
     let u = users(&app).await;
     let created = send(
         &app,
@@ -797,9 +798,9 @@ async fn an_upload_must_match_its_item(pool: PgPool) {
     assert_eq!(by_someone_else.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_manifest_with_bad_paths_is_rejected(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_manifest_with_bad_paths_is_rejected(db: Db) {
+    let app = setup(db).await;
     let u = users(&app).await;
     let file = |path: &str| json!({ "path": path, "kind": "file", "size": 1 });
 
@@ -822,9 +823,9 @@ async fn a_manifest_with_bad_paths_is_rejected(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn expired_transfers_are_removed_with_their_bytes(pool: PgPool) {
-    let app = setup(pool.clone()).await;
+#[db::test]
+async fn expired_transfers_are_removed_with_their_bytes(db: Db) {
+    let app = setup(db.clone()).await;
     let u = users(&app).await;
     let node = upload_file(&app, &u.alice, "a.txt", "hello").await;
     let created = send(
@@ -837,10 +838,7 @@ async fn expired_transfers_are_removed_with_their_bytes(pool: PgPool) {
     .await
     .json();
     let id = created["id"].as_str().expect("id").to_owned();
-    sqlx::query("UPDATE transfers SET expires_at = now() - interval '1 minute'")
-        .execute(&pool)
-        .await
-        .expect("age");
+    expire_transfers(&db).await.expect("age");
     assert_eq!(
         app.get(&format!("{TRANSFERS}/{id}"), &u.alice).await.status,
         StatusCode::GONE
@@ -862,9 +860,9 @@ async fn expired_transfers_are_removed_with_their_bytes(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn nothing_is_sent_to_a_disabled_user_or_one_marked_for_deletion(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn nothing_is_sent_to_a_disabled_user_or_one_marked_for_deletion(db: Db) {
+    let app = setup(db).await;
     let u = users(&app).await;
     let (alice, bob) = (app.user_id("alice").await, app.user_id("bob").await);
     set_visibility(
@@ -914,9 +912,9 @@ async fn nothing_is_sent_to_a_disabled_user_or_one_marked_for_deletion(pool: PgP
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn saving_a_transfer_counts_against_the_recipients_quota(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn saving_a_transfer_counts_against_the_recipients_quota(db: Db) {
+    let app = setup(db).await;
     let u = users(&app).await;
     set_visibility(
         &app,

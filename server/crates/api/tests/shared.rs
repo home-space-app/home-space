@@ -4,8 +4,9 @@ use axum::{
     body::Body,
     http::{Method, StatusCode},
 };
+use db::Db;
+use db::testing::expire_share;
 use serde_json::{Value, json};
-use sqlx::PgPool;
 
 use common::{Response, TestApp, setup};
 
@@ -74,9 +75,9 @@ async fn copy(app: &TestApp, token: &str, share: &str, body: Value) -> Response 
     .await
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_user_sees_what_was_shared_with_them(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_user_sees_what_was_shared_with_them(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let bob = app.user_token("bob").await;
     let photos = folder(&app, &alice, "Photos", None).await;
@@ -94,9 +95,9 @@ async fn a_user_sees_what_was_shared_with_them(pool: PgPool) {
     assert!(shares[0]["shared_at"].is_string());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn others_do_not_see_a_share_that_is_not_for_them(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn others_do_not_see_a_share_that_is_not_for_them(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     app.user_token("bob").await;
     let carol = app.user_token("carol").await;
@@ -115,9 +116,9 @@ async fn others_do_not_see_a_share_that_is_not_for_them(pool: PgPool) {
     assert_eq!(content.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_shared_folder_is_browsed_and_its_files_downloaded(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_shared_folder_is_browsed_and_its_files_downloaded(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let bob = app.user_token("bob").await;
     let photos = folder(&app, &alice, "Photos", None).await;
@@ -138,9 +139,9 @@ async fn a_shared_folder_is_browsed_and_its_files_downloaded(pool: PgPool) {
     assert_eq!(content.body, b"sand");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn nothing_outside_the_share_is_reachable(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn nothing_outside_the_share_is_reachable(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let bob = app.user_token("bob").await;
     let photos = folder(&app, &alice, "Photos", None).await;
@@ -156,9 +157,9 @@ async fn nothing_outside_the_share_is_reachable(pool: PgPool) {
     assert_eq!(copied.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_ticket_downloads_a_shared_file_without_sign_in(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_ticket_downloads_a_shared_file_without_sign_in(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let bob = app.user_token("bob").await;
     let report = file(&app, &alice, "report.txt", None, "text").await;
@@ -187,9 +188,9 @@ async fn a_ticket_downloads_a_shared_file_without_sign_in(pool: PgPool) {
     assert_eq!(response.body, b"text");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn no_ticket_is_given_for_a_share_that_is_not_for_the_user(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn no_ticket_is_given_for_a_share_that_is_not_for_the_user(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     app.user_token("bob").await;
     let carol = app.user_token("carol").await;
@@ -208,9 +209,9 @@ async fn no_ticket_is_given_for_a_share_that_is_not_for_the_user(pool: PgPool) {
     assert_eq!(response.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_copy_of_a_shared_folder_lands_in_the_readers_files(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_copy_of_a_shared_folder_lands_in_the_readers_files(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let bob = app.user_token("bob").await;
     let photos = folder(&app, &alice, "Photos", None).await;
@@ -231,9 +232,9 @@ async fn a_copy_of_a_shared_folder_lands_in_the_readers_files(pool: PgPool) {
     assert_eq!(names(&inside.json()), ["Trip"]);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_copied_file_keeps_its_content_and_both_names(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_copied_file_keeps_its_content_and_both_names(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let bob = app.user_token("bob").await;
     file(&app, &bob, "report.txt", None, "mine").await;
@@ -260,16 +261,14 @@ async fn a_copied_file_keeps_its_content_and_both_names(pool: PgPool) {
     assert_eq!(original.body, b"hers");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_expired_share_is_gone(pool: PgPool) {
-    let app = setup(pool.clone()).await;
+#[db::test]
+async fn an_expired_share_is_gone(db: Db) {
+    let app = setup(db.clone()).await;
     let alice = app.user_token("alice").await;
     let bob = app.user_token("bob").await;
     let report = file(&app, &alice, "report.txt", None, "text").await;
     let id = share_with_bob(&app, &alice, &[&report]).await;
-    sqlx::query("UPDATE shares SET expires_at = now() - interval '1 minute' WHERE id = $1::uuid")
-        .bind(&id)
-        .execute(&pool)
+    expire_share(&db, id.parse().expect("share id"))
         .await
         .expect("expire");
 

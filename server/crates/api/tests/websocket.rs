@@ -1,11 +1,12 @@
 mod common;
 
+use db::Db;
+use db::testing::{accept_new_devices, refuse_new_devices};
 use std::{future::Future, net::SocketAddr, time::Duration};
 
 use axum::http::{Method, StatusCode};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::net::TcpListener;
 use tokio_tungstenite::{
@@ -117,9 +118,9 @@ async fn connect(addr: SocketAddr, token: &str) -> Socket {
     connect_async(request).await.expect("connect").0
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn owner_receives_node_created_and_others_do_not(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn owner_receives_node_created_and_others_do_not(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let bob = app.user_token("bob").await;
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -149,9 +150,9 @@ async fn owner_receives_node_created_and_others_do_not(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn websocket_requires_authentication(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn websocket_requires_authentication(db: Db) {
+    let app = setup(db).await;
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
     tokio::spawn(axum::serve(listener, app.router.clone()).into_future());
@@ -163,9 +164,9 @@ async fn websocket_requires_authentication(pool: PgPool) {
     assert!(connect_async(request).await.is_err());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_session_without_a_device_registers_the_one_its_hello_names(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_session_without_a_device_registers_the_one_its_hello_names(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let addr = serve(&app).await;
     let device = Uuid::now_v7();
@@ -178,31 +179,20 @@ async fn a_session_without_a_device_registers_the_one_its_hello_names(pool: PgPo
     assert_eq!(created.json()["edited_on"], json!(device));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_hello_whose_device_could_not_be_registered_is_retried_at_the_next_ping(pool: PgPool) {
-    let app = setup(pool.clone()).await;
+#[db::test]
+async fn a_hello_whose_device_could_not_be_registered_is_retried_at_the_next_ping(db: Db) {
+    let app = setup(db.clone()).await;
     let token = app.user_token("alice").await;
     let addr = serve(&app).await;
     let device = Uuid::now_v7();
-    sqlx::raw_sql(
-        "CREATE FUNCTION refuse_devices() RETURNS trigger LANGUAGE plpgsql AS \
-         $$ BEGIN RAISE EXCEPTION 'database unavailable'; END $$; \
-         CREATE TRIGGER refuse_devices BEFORE INSERT ON devices \
-         FOR EACH ROW EXECUTE FUNCTION refuse_devices();",
-    )
-    .execute(&pool)
-    .await
-    .expect("refuse devices");
+    refuse_new_devices(&db).await.expect("refuse devices");
 
     let mut socket = connect(addr, &token).await;
     hello(&mut socket, device).await;
     tokio::time::sleep(SHORT_WAIT).await;
     assert_eq!(online(&app, &token, device).await, None);
 
-    sqlx::raw_sql("DROP TRIGGER refuse_devices ON devices")
-        .execute(&pool)
-        .await
-        .expect("accept devices");
+    accept_new_devices(&db).await.expect("accept devices");
     let registered = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             tokio::select! {
@@ -218,9 +208,9 @@ async fn a_hello_whose_device_could_not_be_registered_is_retried_at_the_next_pin
     assert!(registered.await.is_ok(), "the device should come online");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn closing_the_socket_takes_the_device_offline(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn closing_the_socket_takes_the_device_offline(db: Db) {
+    let app = setup(db).await;
     let device = Uuid::now_v7();
     let token = sign_in_from(&app, "alice", device).await;
     let addr = serve(&app).await;
@@ -234,9 +224,9 @@ async fn closing_the_socket_takes_the_device_offline(pool: PgPool) {
     assert!(last_seen(&app, &token).await > seen_online);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_device_stays_online_until_its_last_socket_closes(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_device_stays_online_until_its_last_socket_closes(db: Db) {
+    let app = setup(db).await;
     let device = Uuid::now_v7();
     let token = sign_in_from(&app, "alice", device).await;
     let addr = serve(&app).await;
@@ -252,9 +242,9 @@ async fn a_device_stays_online_until_its_last_socket_closes(pool: PgPool) {
     assert!(eventually(|| async { online(&app, &token, device).await == Some(false) }).await);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_session_with_a_device_ignores_the_hello(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_session_with_a_device_ignores_the_hello(db: Db) {
+    let app = setup(db).await;
     let device = Uuid::now_v7();
     let token = sign_in_from(&app, "alice", device).await;
     let addr = serve(&app).await;
@@ -269,9 +259,9 @@ async fn a_session_with_a_device_ignores_the_hello(pool: PgPool) {
     assert_eq!(listed[0]["online"], json!(true));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn other_sockets_of_the_user_hear_a_device_come_online(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn other_sockets_of_the_user_hear_a_device_come_online(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let addr = serve(&app).await;
     let mut browser = connect(addr, &token).await;
@@ -315,9 +305,9 @@ async fn logout(app: &TestApp, refresh: &str) {
     assert_eq!(response.status, StatusCode::NO_CONTENT);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn logging_out_closes_the_sessions_socket_only(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn logging_out_closes_the_sessions_socket_only(db: Db) {
+    let app = setup(db).await;
     let (laptop, laptop_refresh) = sign_in_with_refresh(&app, "alice", Uuid::now_v7()).await;
     let phone = sign_in_from(&app, "alice", Uuid::now_v7()).await;
     let addr = serve(&app).await;
@@ -336,9 +326,9 @@ async fn logging_out_closes_the_sessions_socket_only(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn signing_out_a_device_closes_its_socket(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn signing_out_a_device_closes_its_socket(db: Db) {
+    let app = setup(db).await;
     let laptop_device = Uuid::now_v7();
     let laptop = sign_in_from(&app, "alice", laptop_device).await;
     let phone = sign_in_from(&app, "alice", Uuid::now_v7()).await;
@@ -360,9 +350,9 @@ async fn signing_out_a_device_closes_its_socket(pool: PgPool) {
     closes_for_ended_session(&mut laptop_ws).await;
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn reusing_a_refresh_token_closes_the_sessions_socket(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn reusing_a_refresh_token_closes_the_sessions_socket(db: Db) {
+    let app = setup(db).await;
     let (laptop, refresh) = sign_in_with_refresh(&app, "alice", Uuid::now_v7()).await;
     let phone = sign_in_from(&app, "alice", Uuid::now_v7()).await;
     let addr = serve(&app).await;
@@ -388,9 +378,9 @@ async fn reusing_a_refresh_token_closes_the_sessions_socket(pool: PgPool) {
     closes_for_ended_session(&mut laptop_ws).await;
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn changing_the_password_closes_every_socket_of_the_user(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn changing_the_password_closes_every_socket_of_the_user(db: Db) {
+    let app = setup(db).await;
     let device = Uuid::now_v7();
     let token = sign_in_from(&app, "alice", device).await;
     let addr = serve(&app).await;
@@ -410,9 +400,9 @@ async fn changing_the_password_closes_every_socket_of_the_user(pool: PgPool) {
     closes_for_ended_session(&mut socket).await;
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_socket_opened_with_a_ticket_closes_when_its_session_ends(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_socket_opened_with_a_ticket_closes_when_its_session_ends(db: Db) {
+    let app = setup(db).await;
     let (token, refresh) = sign_in_with_refresh(&app, "alice", Uuid::now_v7()).await;
     let phone = sign_in_from(&app, "alice", Uuid::now_v7()).await;
     let addr = serve(&app).await;
@@ -452,9 +442,9 @@ async fn try_connect(addr: SocketAddr, token: &str) -> Option<Socket> {
     connect_async(request).await.ok().map(|(socket, _)| socket)
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_user_can_open_only_so_many_sockets(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_user_can_open_only_so_many_sockets(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let bob = app.user_token("bob").await;
     let addr = serve(&app).await;
@@ -473,9 +463,9 @@ async fn a_user_can_open_only_so_many_sockets(pool: PgPool) {
     assert!(eventually(|| async { try_connect(addr, &alice).await.is_some() }).await);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_message_larger_than_a_hello_closes_the_socket(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_message_larger_than_a_hello_closes_the_socket(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let addr = serve(&app).await;
     let mut socket = connect(addr, &alice).await;

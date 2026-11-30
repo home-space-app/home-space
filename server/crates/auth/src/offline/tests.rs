@@ -1,4 +1,4 @@
-use sqlx::PgPool;
+use db::testing::add_tenant;
 use time::Duration;
 
 use super::*;
@@ -16,27 +16,21 @@ fn service(db: &Db) -> AuthService {
     AuthService::new(db.clone(), config).expect("service")
 }
 
-async fn other_tenant(pool: &PgPool) -> TenantId {
-    sqlx::query_scalar("INSERT INTO tenants (name) VALUES ('Other') RETURNING id")
-        .fetch_one(pool)
-        .await
-        .map(TenantId)
-        .expect("tenant")
+async fn other_tenant(db: &Db) -> TenantId {
+    add_tenant(db, "Other").await.expect("tenant")
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_created_user_signs_in_with_the_password(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_created_user_signs_in_with_the_password(db: Db) {
     create_user(&db, TenantId::DEFAULT, "alice", PASSWORD)
         .await
         .expect("user");
     assert!(service(&db).login("alice", PASSWORD, None).await.is_ok());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_user_is_created_in_the_given_tenant(pool: PgPool) {
-    let tenant = other_tenant(&pool).await;
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_user_is_created_in_the_given_tenant(db: Db) {
+    let tenant = other_tenant(&db).await;
     create_user(&db, tenant, "alice", PASSWORD)
         .await
         .expect("user");
@@ -52,9 +46,8 @@ async fn a_user_is_created_in_the_given_tenant(pool: PgPool) {
     assert!(default.is_none());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_taken_username_is_refused(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_taken_username_is_refused(db: Db) {
     create_user(&db, TenantId::DEFAULT, "alice", PASSWORD)
         .await
         .expect("user");
@@ -62,16 +55,14 @@ async fn a_taken_username_is_refused(pool: PgPool) {
     assert!(matches!(again, Err(AuthError::UsernameTaken)));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_short_password_is_refused(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_short_password_is_refused(db: Db) {
     let created = create_user(&db, TenantId::DEFAULT, "alice", "short").await;
     assert!(matches!(created, Err(AuthError::InvalidInput(_))));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_new_password_replaces_the_old_one(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_new_password_replaces_the_old_one(db: Db) {
     let user = create_user(&db, TenantId::DEFAULT, "alice", PASSWORD)
         .await
         .expect("user");

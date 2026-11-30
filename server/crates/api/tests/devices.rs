@@ -4,8 +4,8 @@ use axum::{
     body::Body,
     http::{Method, StatusCode},
 };
+use db::Db;
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::{TestApp, setup};
@@ -37,9 +37,9 @@ async fn delete(app: &TestApp, uri: &str, token: &str) -> StatusCode {
         .status
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn the_device_list_marks_the_current_one(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn the_device_list_marks_the_current_one(db: Db) {
+    let app = setup(db).await;
     let (laptop, phone) = (Uuid::now_v7(), Uuid::now_v7());
     app.sign_in_from("alice", laptop, "Laptop").await;
     let token = app.sign_in_from("alice", phone, "Phone").await;
@@ -55,9 +55,9 @@ async fn the_device_list_marks_the_current_one(pool: PgPool) {
     assert!(current.contains(&(Some("Laptop"), Some(false))));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn signing_out_a_device_ends_its_sessions_and_cancels_its_uploads(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn signing_out_a_device_ends_its_sessions_and_cancels_its_uploads(db: Db) {
+    let app = setup(db).await;
     let (laptop, phone) = (Uuid::now_v7(), Uuid::now_v7());
     let on_laptop = app.sign_in_from("alice", laptop, "Laptop").await;
     let on_phone = app.sign_in_from("alice", phone, "Phone").await;
@@ -93,9 +93,9 @@ async fn remove(app: &TestApp, id: Uuid, token: &str) -> StatusCode {
     delete(app, &format!("{DEVICES}/{id}"), token).await
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn removing_a_device_signs_it_out_and_takes_it_off_the_list(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn removing_a_device_signs_it_out_and_takes_it_off_the_list(db: Db) {
+    let app = setup(db).await;
     let (laptop, phone) = (Uuid::now_v7(), Uuid::now_v7());
     let on_laptop = app.sign_in_from("alice", laptop, "Laptop").await;
     let on_phone = app.sign_in_from("alice", phone, "Phone").await;
@@ -118,9 +118,9 @@ async fn removing_a_device_signs_it_out_and_takes_it_off_the_list(pool: PgPool) 
     assert_eq!(listed[0]["id"], json!(phone));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn another_users_device_cannot_be_removed(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn another_users_device_cannot_be_removed(db: Db) {
+    let app = setup(db).await;
     let laptop = Uuid::now_v7();
     let on_laptop = app.sign_in_from("alice", laptop, "Laptop").await;
     let bob = app.sign_in_from("bob", Uuid::now_v7(), "Bob's").await;
@@ -131,9 +131,9 @@ async fn another_users_device_cannot_be_removed(pool: PgPool) {
     assert_eq!(devices(&app, &on_laptop).await.len(), 1);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_device_can_be_renamed_but_not_to_a_blank_name(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_device_can_be_renamed_but_not_to_a_blank_name(db: Db) {
+    let app = setup(db).await;
     let laptop = Uuid::now_v7();
     let token = app.sign_in_from("alice", laptop, "Laptop").await;
     let uri = format!("{DEVICES}/{laptop}");
@@ -150,9 +150,9 @@ async fn a_device_can_be_renamed_but_not_to_a_blank_name(pool: PgPool) {
     assert_eq!(devices(&app, &token).await[0]["name"], "Work");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn another_users_device_is_not_found(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn another_users_device_is_not_found(db: Db) {
+    let app = setup(db).await;
     let laptop = Uuid::now_v7();
     app.sign_in_from("alice", laptop, "Laptop").await;
     let bob = app.sign_in_from("bob", Uuid::now_v7(), "Bob's").await;
@@ -162,9 +162,9 @@ async fn another_users_device_is_not_found(pool: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_device_lists_only_its_own_uploads_when_asked(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_device_lists_only_its_own_uploads_when_asked(db: Db) {
+    let app = setup(db).await;
     let on_laptop = app.sign_in_from("alice", Uuid::now_v7(), "Laptop").await;
     let on_phone = app.sign_in_from("alice", Uuid::now_v7(), "Phone").await;
     let from_laptop = start_upload(&app, &on_laptop).await;
@@ -182,9 +182,9 @@ async fn a_device_lists_only_its_own_uploads_when_asked(pool: PgPool) {
     assert_eq!(own[0]["id"], from_laptop);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_client_that_names_no_device_still_signs_in(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_client_that_names_no_device_still_signs_in(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
 
     assert!(devices(&app, &token).await.is_empty());
@@ -192,9 +192,9 @@ async fn a_client_that_names_no_device_still_signs_in(pool: PgPool) {
     assert_eq!(own.json(), json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn the_change_feed_names_the_device_a_change_came_from(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn the_change_feed_names_the_device_a_change_came_from(db: Db) {
+    let app = setup(db).await;
     let laptop = Uuid::now_v7();
     let token = app.sign_in_from("alice", laptop, "Laptop").await;
     let start = app.get("/api/v1/changes", &token).await.json()["cursor"].clone();
@@ -218,9 +218,9 @@ async fn the_change_feed_names_the_device_a_change_came_from(pool: PgPool) {
     assert_eq!(change["device_id"], json!(laptop));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_node_names_the_device_it_was_made_on(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_node_names_the_device_it_was_made_on(db: Db) {
+    let app = setup(db).await;
     let laptop = Uuid::now_v7();
     let token = app.sign_in_from("alice", laptop, "Laptop").await;
     let created = app

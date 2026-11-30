@@ -11,7 +11,6 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use tower::ServiceExt;
 
 use api::AppState;
@@ -61,15 +60,11 @@ impl Response {
     }
 }
 
-pub async fn setup(pool: PgPool) -> TestApp {
-    setup_with(pool, |auth| auth).await
+pub async fn setup(db: Db) -> TestApp {
+    setup_with(db, |auth| auth).await
 }
 
-pub async fn setup_with(
-    pool: PgPool,
-    configure: impl FnOnce(AuthService) -> AuthService,
-) -> TestApp {
-    let db = Db::from_pool(pool);
+pub async fn setup_with(db: Db, configure: impl FnOnce(AuthService) -> AuthService) -> TestApp {
     let auth = configure(
         AuthService::new(db.clone(), auth_config(TenantId::DEFAULT))
             .expect("auth")
@@ -81,8 +76,7 @@ pub async fn setup_with(
     .await
 }
 
-pub async fn setup_at(pool: PgPool, public_url: &str) -> TestApp {
-    let db = Db::from_pool(pool);
+pub async fn setup_at(db: Db, public_url: &str) -> TestApp {
     let auth = AuthService::new(db.clone(), auth_config(TenantId::DEFAULT))
         .expect("auth")
         .with_secrets_key(Some(secrets_key()));
@@ -100,10 +94,9 @@ pub async fn setup_at(pool: PgPool, public_url: &str) -> TestApp {
     .await
 }
 
-pub async fn setup_two_tenants(pool: PgPool) -> (TestApp, TestApp) {
-    let other = add_tenant(&pool, "Other").await;
-    let closed = add_tenant(&pool, "Closed").await;
-    let db = Db::from_pool(pool);
+pub async fn setup_two_tenants(db: Db) -> (TestApp, TestApp) {
+    let other = add_tenant(&db, "Other").await;
+    let closed = add_tenant(&db, "Closed").await;
     let a = AuthService::new(db.clone(), auth_config(TenantId::DEFAULT))
         .expect("auth")
         .with_secrets_key(Some(secrets_key()));
@@ -134,12 +127,8 @@ pub async fn setup_two_tenants(pool: PgPool) -> (TestApp, TestApp) {
     (app_a, app_b)
 }
 
-async fn add_tenant(pool: &PgPool, name: &str) -> TenantId {
-    sqlx::query_scalar("INSERT INTO tenants (name) VALUES ($1) RETURNING id")
-        .bind(name)
-        .fetch_one(pool)
-        .await
-        .expect("tenant")
+async fn add_tenant(db: &Db, name: &str) -> TenantId {
+    db::testing::add_tenant(db, name).await.expect("tenant")
 }
 
 fn domain(domain: &str, tenant_id: TenantId) -> TenantDomain {

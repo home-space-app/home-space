@@ -1,8 +1,8 @@
 mod common;
 
 use axum::{body::Body, http::Method, http::StatusCode};
+use db::Db;
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::{PASSWORD, TestApp, setup};
@@ -83,9 +83,9 @@ async fn logout(app: &TestApp, token: &str) {
     assert!(response.status.is_success());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_extension_session_refreshes_on_its_own(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn an_extension_session_refreshes_on_its_own(db: Db) {
+    let app = setup(db).await;
     let phone = sign_in(&app, Some(Uuid::now_v7())).await;
     let share = extension(&app, &phone.access, "share")
         .await
@@ -98,9 +98,9 @@ async fn an_extension_session_refreshes_on_its_own(pool: PgPool) {
     assert_eq!(status_of(&app, &next.access).await, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_device_holds_one_session_per_label(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_device_holds_one_session_per_label(db: Db) {
+    let app = setup(db).await;
     let phone = sign_in(&app, Some(Uuid::now_v7())).await;
     let first = extension(&app, &phone.access, "files")
         .await
@@ -122,9 +122,9 @@ async fn a_device_holds_one_session_per_label(pool: PgPool) {
     assert_eq!(status_of(&app, &share.access).await, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn only_the_apps_own_session_on_a_named_device_may_start_one(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn only_the_apps_own_session_on_a_named_device_may_start_one(db: Db) {
+    let app = setup(db).await;
     let unnamed = sign_in(&app, None).await;
     assert_eq!(
         extension(&app, &unnamed.access, "share").await.err(),
@@ -144,9 +144,9 @@ async fn only_the_apps_own_session_on_a_named_device_may_start_one(pool: PgPool)
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn signing_the_app_out_ends_its_extensions_on_that_device_only(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn signing_the_app_out_ends_its_extensions_on_that_device_only(db: Db) {
+    let app = setup(db).await;
     let phone = sign_in(&app, Some(Uuid::now_v7())).await;
     let tablet = sign_in(&app, Some(Uuid::now_v7())).await;
     let phone_share = extension(&app, &phone.access, "share")
@@ -166,9 +166,9 @@ async fn signing_the_app_out_ends_its_extensions_on_that_device_only(pool: PgPoo
     assert_eq!(status_of(&app, &tablet_share.access).await, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_extension_signing_out_leaves_the_app_signed_in(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn an_extension_signing_out_leaves_the_app_signed_in(db: Db) {
+    let app = setup(db).await;
     let phone = sign_in(&app, Some(Uuid::now_v7())).await;
     let share = extension(&app, &phone.access, "share")
         .await
@@ -187,9 +187,9 @@ async fn an_extension_signing_out_leaves_the_app_signed_in(pool: PgPool) {
     assert_eq!(status_of(&app, &files.access).await, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn signing_the_device_out_ends_its_extensions(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn signing_the_device_out_ends_its_extensions(db: Db) {
+    let app = setup(db).await;
     let device = Uuid::now_v7();
     let phone = sign_in(&app, Some(device)).await;
     let laptop = sign_in(&app, Some(Uuid::now_v7())).await;
@@ -216,9 +216,9 @@ async fn signing_the_device_out_ends_its_extensions(pool: PgPool) {
     assert_eq!(status_of(&app, &laptop.access).await, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_password_change_keeps_the_extensions_of_the_device_that_changed_it(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_password_change_keeps_the_extensions_of_the_device_that_changed_it(db: Db) {
+    let app = setup(db).await;
     let phone = sign_in(&app, Some(Uuid::now_v7())).await;
     let laptop = sign_in(&app, Some(Uuid::now_v7())).await;
     let phone_share = extension(&app, &phone.access, "share")
@@ -250,9 +250,9 @@ async fn a_password_change_keeps_the_extensions_of_the_device_that_changed_it(po
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_password_change_ends_extensions_of_another_session_naming_the_same_device(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_password_change_ends_extensions_of_another_session_naming_the_same_device(db: Db) {
+    let app = setup(db).await;
     let device = Uuid::now_v7();
     let phone = sign_in(&app, Some(device)).await;
     let phone_share = extension(&app, &phone.access, "share")
@@ -288,9 +288,9 @@ async fn a_password_change_ends_extensions_of_another_session_naming_the_same_de
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_extension_changing_the_password_stays_signed_in_with_its_app(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn an_extension_changing_the_password_stays_signed_in_with_its_app(db: Db) {
+    let app = setup(db).await;
     let phone = sign_in(&app, Some(Uuid::now_v7())).await;
     let laptop = sign_in(&app, Some(Uuid::now_v7())).await;
     let share = extension(&app, &phone.access, "share")

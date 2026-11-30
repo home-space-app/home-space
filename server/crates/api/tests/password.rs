@@ -1,8 +1,8 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
+use db::Db;
 use serde_json::{Value, json};
-use sqlx::PgPool;
 
 use common::{PASSWORD, TestApp, setup};
 
@@ -36,9 +36,9 @@ fn access(response: &common::Response) -> String {
     body["access_token"].as_str().expect("token").to_owned()
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn changing_keeps_this_session_and_ends_the_others(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn changing_keeps_this_session_and_ends_the_others(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let other = access(&login(&app, "alice", PASSWORD).await);
 
@@ -57,9 +57,9 @@ async fn changing_keeps_this_session_and_ends_the_others(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_wrong_current_password_changes_nothing(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_wrong_current_password_changes_nothing(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
 
     let response = change(&app, &token, "not-the-password", NEW_PASSWORD).await;
@@ -71,9 +71,9 @@ async fn a_wrong_current_password_changes_nothing(pool: PgPool) {
     assert_eq!(login(&app, "alice", PASSWORD).await.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_short_new_password_is_refused(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_short_new_password_is_refused(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
 
     let response = change(&app, &token, PASSWORD, "short").await;
@@ -81,9 +81,9 @@ async fn a_short_new_password_is_refused(pool: PgPool) {
     assert_eq!(login(&app, "alice", PASSWORD).await.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn guessing_the_current_password_is_throttled(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn guessing_the_current_password_is_throttled(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
 
     let mut statuses = Vec::new();
@@ -98,9 +98,9 @@ async fn guessing_the_current_password_is_throttled(pool: PgPool) {
     assert_eq!(login(&app, "alice", PASSWORD).await.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn changing_needs_a_session(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn changing_needs_a_session(db: Db) {
+    let app = setup(db).await;
     let response = app
         .json(
             Method::POST,
@@ -124,9 +124,9 @@ async fn reauthenticate(app: &TestApp, token: Option<&str>, password: &str) -> c
     .await
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn confirming_takes_the_current_password_and_keeps_the_session(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn confirming_takes_the_current_password_and_keeps_the_session(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
 
     let wrong = reauthenticate(&app, Some(&token), "not-the-password").await;

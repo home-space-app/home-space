@@ -1,4 +1,3 @@
-use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -75,9 +74,8 @@ async fn tree(db: &Db) -> Tree {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn aborting_a_move_lists_nested_conflicts_and_changes_nothing(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn aborting_a_move_lists_nested_conflicts_and_changes_nothing(db: Db) {
     let tree = tree(&db).await;
 
     let batch = move_nodes(
@@ -108,9 +106,8 @@ async fn aborting_a_move_lists_nested_conflicts_and_changes_nothing(pool: PgPool
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn moving_without_conflicts_merges_folders_even_when_aborting(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn moving_without_conflicts_merges_folders_even_when_aborting(db: Db) {
     let tree = tree(&db).await;
     db.delete_node(tree.alice, tree.clashing.id)
         .await
@@ -138,9 +135,8 @@ async fn moving_without_conflicts_merges_folders_even_when_aborting(pool: PgPool
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn skipping_a_move_bins_clashing_files_and_removes_emptied_folders(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn skipping_a_move_bins_clashing_files_and_removes_emptied_folders(db: Db) {
     let tree = tree(&db).await;
 
     let batch = move_nodes(
@@ -192,9 +188,8 @@ async fn skipping_a_move_bins_clashing_files_and_removes_emptied_folders(pool: P
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn overriding_a_move_merges_clashing_files_without_binning(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn overriding_a_move_merges_clashing_files_without_binning(db: Db) {
     let tree = tree(&db).await;
 
     let batch = move_nodes(
@@ -214,9 +209,8 @@ async fn overriding_a_move_merges_clashing_files_without_binning(pool: PgPool) {
     assert!(db.get_node(tree.alice, tree.clashing.id).await.is_err());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn selected_files_with_the_same_name_clash_with_each_other(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn selected_files_with_the_same_name_clash_with_each_other(db: Db) {
     let alice = db
         .create_user(TenantId::DEFAULT, "alice", "x")
         .await
@@ -259,9 +253,8 @@ async fn selected_files_with_the_same_name_clash_with_each_other(pool: PgPool) {
     assert_eq!(listing.len(), 1);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn nodes_inside_a_selected_folder_move_along_with_it(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn nodes_inside_a_selected_folder_move_along_with_it(db: Db) {
     let alice = db
         .create_user(TenantId::DEFAULT, "alice", "x")
         .await
@@ -287,9 +280,8 @@ async fn nodes_inside_a_selected_folder_move_along_with_it(pool: PgPool) {
     assert_eq!(inner.parent_id, Some(dir.id));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn moving_checks_cycles_ownership_and_the_target(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn moving_checks_cycles_ownership_and_the_target(db: Db) {
     let alice = db
         .create_user(TenantId::DEFAULT, "alice", "x")
         .await
@@ -341,9 +333,8 @@ fn content(byte: u8) -> NewContent {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_file_names_the_device_that_wrote_it_and_a_rename_keeps_it(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_file_names_the_device_that_wrote_it_and_a_rename_keeps_it(db: Db) {
     let alice = db
         .create_user(TenantId::DEFAULT, "alice", "x")
         .await
@@ -364,9 +355,8 @@ async fn a_file_names_the_device_that_wrote_it_and_a_rename_keeps_it(pool: PgPoo
     assert_eq!(renamed.node.edited_on, Some(laptop));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn new_content_names_its_device_and_the_version_keeps_the_previous_one(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn new_content_names_its_device_and_the_version_keeps_the_previous_one(db: Db) {
     let alice = db
         .create_user(TenantId::DEFAULT, "alice", "x")
         .await
@@ -385,9 +375,8 @@ async fn new_content_names_its_device_and_the_version_keeps_the_previous_one(poo
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn older_content_is_kept_as_a_version_of_the_device_that_sent_it(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn older_content_is_kept_as_a_version_of_the_device_that_sent_it(db: Db) {
     let alice = db
         .create_user(TenantId::DEFAULT, "alice", "x")
         .await
@@ -498,9 +487,8 @@ async fn moves_across_the_edge_are_refused(db: &Db, alice: UserId, docs: Node) {
     assert_eq!(listed.iter().map(|n| n.id).collect::<Vec<_>>(), [sub.id]);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn nothing_moves_across_the_edge_of_a_password_folder(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn nothing_moves_across_the_edge_of_a_password_folder(db: Db) {
     let alice = db
         .create_user(TenantId::DEFAULT, "alice", "x")
         .await
@@ -511,9 +499,8 @@ async fn nothing_moves_across_the_edge_of_a_password_folder(pool: PgPool) {
     moves_across_the_edge_are_refused(&db, alice, docs).await;
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn nothing_moves_across_the_edge_of_a_security_key_folder(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn nothing_moves_across_the_edge_of_a_security_key_folder(db: Db) {
     let alice = db
         .create_user(TenantId::DEFAULT, "alice", "x")
         .await
