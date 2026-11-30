@@ -22,12 +22,6 @@ use crate::{
 
 const LOCKED_MEANWHILE: &str = "The folder locked meanwhile; unlock it again.";
 
-/// Picks a destination folder and moves `nodes` there; `refresh` reloads the listing behind
-/// the dialog once the move is done.
-///
-/// Inside a protected folder (`within`: the folder and the path to the open folder, names
-/// opened) the destination is one of its folders, starting at the open one, and each name is
-/// sealed again for its new folder, as a sealed name is bound to it.
 #[component]
 pub fn MoveDialog(
     nodes: Vec<Node>,
@@ -39,7 +33,6 @@ pub fn MoveDialog(
 ) -> impl IntoView {
     let vault = use_vault();
     let root = within.as_ref().map(|(folder, _)| folder.node_id);
-    // The trail never goes above the protected folder.
     let (floor, start) = within.map_or((0, Vec::new()), |(folder, path)| {
         let floor = path
             .iter()
@@ -84,7 +77,6 @@ pub fn MoveDialog(
         },
     );
 
-    // The title and clashes of a move that was held back, until the user chooses.
     let conflicts = RwSignal::new(None::<(String, Vec<Conflict>)>);
     let sealed_moves = nodes.clone();
     let send = Callback::new(move |mode: OnConflict| {
@@ -131,7 +123,6 @@ pub fn MoveDialog(
             send.run(mode);
         }
     });
-    // Moving into the folder the nodes are in changes nothing.
     let in_place = Memo::new(move |_| already_in(&origin, target.get()));
     let confirm = move |_| {
         if !in_place.get_untracked() {
@@ -225,8 +216,6 @@ pub fn MoveDialog(
     }
 }
 
-/// Moves `nodes`, of the protected folder `root` with their names opened, into its folder
-/// `destination`, each under its name sealed for that folder, one by one.
 async fn move_sealed(
     vault: Vault,
     root: NodeId,

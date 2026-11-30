@@ -1,30 +1,20 @@
-//! The latest Home Space release, for the "New version available" toast.
-
 use serde::Deserialize;
 
-/// A published release.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
-    /// The version, without the tag's leading `v`, e.g. `0.14.0`.
     pub version: String,
-    /// The release page, where the apps are attached.
     pub url: String,
 }
 
-/// The fields of GitHub's release JSON this reads.
 #[derive(Deserialize)]
 struct GithubRelease {
     tag_name: String,
     html_url: String,
 }
 
-/// How long the check may take before it is given up.
 #[cfg(not(target_arch = "wasm32"))]
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Reads the latest release from `url` (`client_core::update::RELEASES_API_URL`, or a stub in
-/// tests). Any failure, such as no network or GitHub's rate limit, is `None`: the toast is
-/// simply not shown, and the next start tries again.
 pub async fn latest_release(url: &str) -> Option<Release> {
     fetch(url).await.ok()
 }

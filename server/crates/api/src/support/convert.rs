@@ -1,7 +1,3 @@
-//! Turning what the database and services return into what the API sends (D4 in
-//! docs/todo/server-refactoring.md). Numbers the database keeps signed are clamped here, and
-//! nowhere else.
-
 use files::MoveBatch;
 use protocol::{
     Account, AuthMethod, Conflict, MoveResponse, Node, PublicShare, ReceivedShare, Share,
@@ -21,7 +17,6 @@ pub(crate) fn shared_node(node: db::Node) -> SharedNode {
     }
 }
 
-/// Converts the outcome of a move or restore to its wire form.
 pub(crate) fn move_response(batch: MoveBatch) -> MoveResponse {
     MoveResponse {
         moved: batch.moved.into_iter().map(Node::from).collect(),
@@ -39,7 +34,6 @@ pub(crate) fn move_response(batch: MoveBatch) -> MoveResponse {
     }
 }
 
-/// Converts the database's sums, which are never negative.
 pub(crate) fn usage(usage: db::StorageUsage) -> StorageUsage {
     StorageUsage {
         files: usage.files.max(0).unsigned_abs(),
@@ -115,7 +109,6 @@ fn to_u64(value: i64) -> u64 {
     u64::try_from(value).unwrap_or_default()
 }
 
-/// The owner's view of a share, with its live items and recipients.
 pub(crate) fn owner_share(details: ShareDetails) -> Share {
     let ShareDetails {
         share,
@@ -134,7 +127,6 @@ pub(crate) fn owner_share(details: ShareDetails) -> Share {
     }
 }
 
-/// A link as its visitors see it.
 pub(crate) fn public_share(view: LinkView) -> PublicShare {
     PublicShare {
         needs_password: view.items.is_none(),
@@ -147,7 +139,6 @@ pub(crate) fn public_share(view: LinkView) -> PublicShare {
     }
 }
 
-/// A share made for the caller, with its live items.
 pub(crate) fn received_share(details: ReceivedDetails) -> ReceivedShare {
     let share = details.share;
     ReceivedShare {

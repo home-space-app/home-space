@@ -1,6 +1,3 @@
-//! Loading the tenants to serve: their rows from the database, their settings and secrets
-//! from outside it.
-
 use std::{collections::HashMap, future::Future, path::PathBuf};
 
 use anyhow::{Context, Result};
@@ -17,10 +14,7 @@ use crate::config::{
     TenantSettings,
 };
 
-/// Where per-tenant settings and secrets come from: environment variables now, a vault later.
 pub trait TenantSecrets: Send + Sync {
-    /// The value of the setting known to tenant 1 as the variable `name`, for `tenant`;
-    /// `None` when it is unset or empty.
     fn get(
         &self,
         tenant: TenantId,
@@ -28,13 +22,9 @@ pub trait TenantSecrets: Send + Sync {
     ) -> impl Future<Output = Result<Option<String>>> + Send;
 }
 
-/// Per-tenant settings from environment variables: `HOMESPACE_JWT_SECRET_2`,
-/// `HOMESPACE_JWT_SECRET_2_FILE`, … Tenant 1 has the unsuffixed names. No other tenant falls
-/// back to them, so a tenant without its own secret never signs with tenant 1's.
 pub struct EnvSecrets;
 
 impl EnvSecrets {
-    /// The variable that holds `name` for `tenant`.
     pub fn var_name(tenant: TenantId, name: &str) -> String {
         if tenant == TenantId::DEFAULT {
             name.to_owned()
@@ -57,7 +47,6 @@ impl TenantSecrets for EnvSecrets {
     }
 }
 
-/// The settings of `tenant` as `secrets` has them.
 pub async fn tenant_settings(
     secrets: &impl TenantSecrets,
     tenant: TenantId,
@@ -98,14 +87,6 @@ pub async fn tenant_settings(
     })
 }
 
-/// Loads the tenants to serve. `base` is tenant 1's auth service, built from the server's
-/// own settings; the other tenants' services share its process-wide state.
-///
-/// In single mode the database must hold tenant 1 alone, and it must be active; anything
-/// wrong with it stops the server, as before tenants. In host mode a tenant whose settings
-/// are missing or invalid, or whose identity provider can't be reached, is left out and
-/// logged, so that one tenant's mistake does not take the others down. Two tenants with the
-/// same signing secret stop the server: a token of one would verify on the other.
 pub async fn load(
     db: &Db,
     config: &Config,
@@ -157,7 +138,6 @@ async fn load_single(
     )))
 }
 
-/// Tenant 1, when it is the only tenant and active, as single mode needs.
 fn single_tenant(tenants: &[Tenant]) -> Result<&Tenant> {
     match tenants {
         [tenant] if tenant.id == TenantId::DEFAULT => {
@@ -191,8 +171,6 @@ async fn load_hosts(
     Ok(Tenants::new(TenantMode::Host, ready, domains))
 }
 
-/// The active tenants whose settings are complete and valid, with those settings. A tenant
-/// left out is logged, so that one tenant's mistake does not take the others down.
 async fn validate_tenants<'a>(
     db: &Db,
     config: &Config,
@@ -218,9 +196,6 @@ async fn validate_tenants<'a>(
     configured
 }
 
-/// The settings of `tenant`: tenant 1's from the server configuration, any other's from its
-/// stored settings and secrets. Without a public URL, it is reached at its primary domain.
-/// Its secrets key must be the one its secrets are sealed with.
 async fn validate_tenant(
     db: &Db,
     config: &Config,
@@ -247,8 +222,6 @@ async fn validate_tenant(
     Ok(tenant_config)
 }
 
-/// Refuses a secrets key that is not the one `tenant`'s authenticator apps and password
-/// folders are sealed with, such as a key changed by hand: they would not open.
 async fn check_secrets_key(db: &Db, tenant: TenantId, key: Option<&SecretBox>) -> Result<()> {
     let var = EnvSecrets::var_name(tenant, "HOMESPACE_SECRETS_KEY");
     match secrets_key::check(db, tenant, key).await {
@@ -271,8 +244,6 @@ async fn check_secrets_key(db: &Db, tenant: TenantId, key: Option<&SecretBox>) -
     }
 }
 
-/// The tenants ready to serve: each `configured` one whose identity provider, if it has one,
-/// was discovered.
 fn contexts(
     config: &Config,
     base: &AuthService,
@@ -300,8 +271,6 @@ fn contexts(
     ready
 }
 
-/// The auth service of a tenant, with its own keys and its identity provider when it has
-/// one; `None`, logged, when the provider could not be discovered.
 fn tenant_auth(
     config: &Config,
     base: &AuthService,
@@ -334,7 +303,6 @@ fn tenant_auth(
     }
 }
 
-/// Discovers the identity provider of every tenant that has one, all at once.
 async fn discover_all(
     configured: &[(&Tenant, TenantConfig)],
 ) -> HashMap<TenantId, Result<OidcService>> {
@@ -358,7 +326,6 @@ async fn discover(config: OidcConfig) -> Result<OidcService> {
     Ok(OidcService::discover(config).await?)
 }
 
-/// Refuses two tenants that share a signing secret.
 fn ensure_distinct_secrets(configured: &[(&Tenant, TenantConfig)]) -> Result<()> {
     let mut seen = HashMap::new();
     for (tenant, tenant_config) in configured {
@@ -372,7 +339,6 @@ fn ensure_distinct_secrets(configured: &[(&Tenant, TenantConfig)]) -> Result<()>
     Ok(())
 }
 
-/// The domains of `tenant`, the primary one first.
 fn domains_of(domains: &[TenantDomain], tenant: TenantId) -> Vec<String> {
     let mut of_tenant = domains
         .iter()
@@ -385,8 +351,6 @@ fn domains_of(domains: &[TenantDomain], tenant: TenantId) -> Vec<String> {
         .collect()
 }
 
-/// The public URL a tenant gets from its primary domain: https, except plain http to this
-/// machine for local development.
 fn public_url(domain: &str) -> String {
     let host = protocol::encoding::authority_host(domain);
     let scheme = if matches!(host, "localhost" | "127.0.0.1" | "::1") {
@@ -406,7 +370,6 @@ mod tests {
     const SECRET_1: &str = "kq3ZcV0m8Tn1yWfLr7uGxP2aHs9EoJd4BbNiC6tM5QzK";
     const SECRET_2: &str = "Xw7pR2nLq9TzVb4KsYc1MdHg6JfAe3Uo8NiZ5tQrWmEx";
 
-    /// Settings kept in a map by the variable name `EnvSecrets` would read.
     struct MapSecrets(HashMap<String, String>);
 
     impl TenantSecrets for MapSecrets {

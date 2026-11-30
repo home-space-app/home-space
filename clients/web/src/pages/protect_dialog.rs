@@ -1,6 +1,3 @@
-//! Protecting a folder with a password, changing or recovering its password, and the folder's
-//! recovery key, shown once.
-
 use gloo_timers::future::TimeoutFuture;
 use leptos::{prelude::*, task::spawn_local};
 
@@ -19,15 +16,11 @@ use crate::{
     session,
 };
 
-/// How long the page waits before deriving a key, so it can show that it is working first:
-/// the derivation holds the page for about a second.
 const PAINT_MS: u32 = 30;
 const WEB_CAVEAT: &str = "The browser runs code from your server. Someone who controls the server could change it to read the password; the desktop and mobile apps do not have this risk.";
 const SECURITY_KEY_ON_WEB: &str =
     "This folder is protected with an encryption key. Open it in the desktop app.";
 
-/// Asks for a new folder password, protects `node` with it and shows its recovery key.
-/// `on_protected` gets the protection as soon as the server has it.
 #[component]
 pub fn ProtectDialog(
     node: Node,
@@ -147,15 +140,12 @@ async fn protect(
     Ok(Some((protected, key)))
 }
 
-/// What the folder password dialog is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PasswordAction {
     Unlock,
     Change,
 }
 
-/// Unlocks a password folder, or changes its password; either way the user can use the
-/// recovery key instead, and then chooses a new password.
 #[component]
 pub fn FolderPasswordDialog(
     folder: ProtectedFolder,
@@ -310,9 +300,6 @@ pub fn FolderPasswordDialog(
     }
 }
 
-/// Wraps the folder's secret for `new_password` and keeps the folder unlocked: `Some` once
-/// stored, with the new recovery key when the old one was used; `None` when the user did not
-/// confirm it is them.
 async fn set_password(
     vault: Vault,
     reconfirm: Reconfirm,
@@ -358,7 +345,6 @@ fn PasswordField(
     }
 }
 
-/// A folder's recovery key, shown once, with ways to keep it.
 #[component]
 fn RecoveryKey(name: String, key: String, on_done: Callback<()>) -> impl IntoView {
     let copied = RwSignal::new(false);

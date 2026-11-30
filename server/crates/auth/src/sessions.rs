@@ -1,5 +1,3 @@
-//! Sessions: starting them, handing out the next refresh token, and ending them.
-
 use time::{Duration, OffsetDateTime};
 use tokio::sync::broadcast;
 use uuid::Uuid;
@@ -12,45 +10,27 @@ use crate::{
     token::{Keys, decode_access, encode_access, hash_refresh_token, new_refresh_token},
 };
 
-/// How long after a refresh token kept in a cookie was used it may be presented once more
-/// without ending the session: long enough for two tabs that refreshed at the same moment.
 const SHARED_REFRESH_GRACE: Duration = Duration::seconds(10);
-/// Room for session-end notices a slow websocket has not read yet; one that falls further
-/// behind re-checks its session anyway.
 const ENDED_CAPACITY: usize = 64;
 const MAX_PLATFORM_CHARS: usize = 32;
-/// Longest client version kept, such as `1.0.0-rc.1`.
 const MAX_VERSION_CHARS: usize = 64;
-/// Most required features a client may name, and the longest name kept.
 const MAX_REQUIRES: usize = 64;
 const MAX_FEATURE_CHARS: usize = 64;
 
-/// The RFC 8176 `amr` name a session records for a password sign-in.
 pub(crate) const PASSWORD_METHOD: &str = "pwd";
-/// What a session records for single sign-on: the provider proved the user, in its own way.
 pub(crate) const OIDC_METHOD: &str = "oidc";
 
-/// What a session records after a code from an authenticator app (RFC 8176 `otp`).
 pub(crate) const OTP_METHOD: &str = "otp";
-/// What a session records after a recovery code; RFC 8176 has no name for one.
 pub(crate) const RECOVERY_METHOD: &str = "recovery";
-/// What a session records after a security key or a passkey that stays on its device
-/// (RFC 8176 `hwk`, proof of possession of a hardware key).
 pub(crate) const HWK_METHOD: &str = "hwk";
-/// What a session records after a passkey that syncs between devices (RFC 8176 `swk`, a
-/// software key).
 pub(crate) const SWK_METHOD: &str = "swk";
-/// What a session records when the authenticator checked a PIN or biometrics (RFC 8176 `user`).
 pub(crate) const USER_METHOD: &str = "user";
-/// The methods that are a second factor: a sign-in with any of them proved one.
 const SECOND_FACTOR_METHODS: [&str; 4] = [OTP_METHOD, RECOVERY_METHOD, HWK_METHOD, SWK_METHOD];
 
-/// A sign-in with `method` that happens now.
 pub(crate) fn signed_in_now(method: &str) -> Authentication {
     signed_in_now_with(&[method])
 }
 
-/// A sign-in with all of `methods` that happens now.
 pub(crate) fn signed_in_now_with(methods: &[&str]) -> Authentication {
     let now = OffsetDateTime::now_utc();
     let second_factor = methods
@@ -63,7 +43,6 @@ pub(crate) fn signed_in_now_with(methods: &[&str]) -> Authentication {
     }
 }
 
-/// The sessions of one tenant's users.
 #[derive(Clone, Debug)]
 pub(crate) struct Sessions {
     db: Db,
@@ -71,7 +50,6 @@ pub(crate) struct Sessions {
     keys: Keys,
     access_ttl: Duration,
     refresh_ttl: Duration,
-    /// Users some of whose sessions just ended, so open websockets re-check theirs.
     ended: broadcast::Sender<UserId>,
 }
 
@@ -92,8 +70,6 @@ impl Sessions {
         }
     }
 
-    /// The sessions of another tenant, which hear of the same ended sessions: user ids are
-    /// unique over all tenants.
     pub(crate) fn for_tenant(
         &self,
         keys: Keys,
@@ -114,9 +90,6 @@ impl Sessions {
         self.refresh_ttl
     }
 
-    /// Starts a session, which exists only from here: after a verified password or provider
-    /// login. Tokens cannot create one. A named device is registered to the user first.
-    /// `authentication` says how the user signed in.
     pub(crate) async fn start(
         &self,
         user_id: UserId,
@@ -143,10 +116,6 @@ impl Sessions {
         self.pair(user_id, session_id, refresh_token)
     }
 
-    /// Exchanges a refresh token for a new pair, revoking the old one. Presenting a token
-    /// that was already used ends the whole session, except, for a token `shared` by a
-    /// browser's tabs, within [`SHARED_REFRESH_GRACE`] of its use: that answers an access
-    /// token for the session and no refresh token, since the cookie already holds the next.
     pub(crate) async fn refresh(
         &self,
         refresh_token: &str,
@@ -170,7 +139,6 @@ impl Sessions {
             self.continue_session(stored.user_id, stored.family_id)
                 .await
         } else if shared {
-            // Another tab revoked it between the two statements above.
             self.rejoin(stored.user_id, stored.family_id).await
         } else {
             self.end(stored.user_id, stored.family_id).await?;
@@ -178,13 +146,11 @@ impl Sessions {
         }
     }
 
-    /// An access token for a session that still lives, without a new refresh token.
     async fn rejoin(&self, user_id: UserId, session_id: Uuid) -> Result<TokenPair, AuthError> {
         self.require(session_id, user_id).await?;
         self.pair(user_id, session_id, String::new())
     }
 
-    /// Hands the next refresh token to a session; fails if the session has ended.
     async fn continue_session(
         &self,
         user_id: UserId,
@@ -207,9 +173,6 @@ impl Sessions {
         }
     }
 
-    /// Starts a session labelled `label` for an extension of the app on the device of the
-    /// app's own session `parent`, ending any earlier one with that label `parent` started.
-    /// The pair's refresh token belongs to the extension; the app's own session carries on.
     pub(crate) async fn start_for_extension(
         &self,
         user_id: UserId,
@@ -238,13 +201,10 @@ impl Sessions {
                 "only an app session that names its device can start another",
             ));
         }
-        // The earlier session with this label may have had a websocket open.
         self.ended(user_id);
         self.pair(user_id, session_id, refresh_token)
     }
 
-    /// Ends the session of `refresh_token`, and with the app's own session the sessions of
-    /// extensions it started; unknown tokens are ignored.
     pub(crate) async fn logout(&self, refresh_token: &str) -> Result<(), AuthError> {
         if let Some(stored) = self
             .db
@@ -262,19 +222,14 @@ impl Sessions {
         Ok(())
     }
 
-    /// Tells open websockets that sessions of `user_id` ended, so each checks whether its own
-    /// still lives.
     pub(crate) fn ended(&self, user_id: UserId) {
-        // An error only means no websocket is open right now.
         let _ = self.ended.send(user_id);
     }
 
-    /// Notices from [`ended`](Self::ended), for every user.
     pub(crate) fn ended_sessions(&self) -> broadcast::Receiver<UserId> {
         self.ended.subscribe()
     }
 
-    /// Whether `grant`'s session still lives.
     pub(crate) async fn is_live(&self, grant: &Grant) -> Result<bool, AuthError> {
         Ok(self
             .db
@@ -283,7 +238,6 @@ impl Sessions {
             .is_some())
     }
 
-    /// Validates an access token: a good signature is not enough, its session must still exist.
     pub(crate) async fn verify_access(&self, token: &str) -> Result<Access, AuthError> {
         let claims = decode_access(&self.keys, token)?;
         let session = self.require(claims.sid, claims.sub).await?;
@@ -293,7 +247,6 @@ impl Sessions {
         })
     }
 
-    /// The live session `session_id` of `user_id`.
     pub(crate) async fn require(
         &self,
         session_id: Uuid,
@@ -305,7 +258,6 @@ impl Sessions {
             .ok_or(AuthError::InvalidCredentials)
     }
 
-    /// How the user of the live session `session_id` of `user_id` signed in.
     pub(crate) async fn authentication(
         &self,
         session_id: Uuid,
@@ -317,8 +269,6 @@ impl Sessions {
             .ok_or(AuthError::InvalidCredentials)
     }
 
-    /// Notes that the user of the live session `session_id` just proved again who they are,
-    /// `with` what.
     pub(crate) async fn confirm(
         &self,
         session_id: Uuid,
@@ -332,16 +282,12 @@ impl Sessions {
         }
     }
 
-    /// Ends every session of `user_id` but `keep` and the sessions that stay with it (see
-    /// [`Db::end_other_sessions`]), and tells open websockets.
     pub(crate) async fn end_others(&self, user_id: UserId, keep: Uuid) -> Result<(), AuthError> {
         self.db.end_other_sessions(user_id, keep).await?;
         self.ended(user_id);
         Ok(())
     }
 
-    /// The device of `grant`'s session. A session that names none takes `device`, which is
-    /// registered to the user first; one that already names a device keeps it.
     pub(crate) async fn device(
         &self,
         grant: &Grant,
@@ -362,7 +308,6 @@ impl Sessions {
         Ok(device.id)
     }
 
-    /// Refuses a user who is disabled or marked for deletion, or who is not of this tenant.
     pub(crate) async fn require_may_sign_in(&self, user_id: UserId) -> Result<(), AuthError> {
         let user = self
             .db
@@ -395,9 +340,6 @@ impl Sessions {
     }
 }
 
-/// `device` checked against what the server stores: a name of 1-100 characters, kept without
-/// surrounding blanks, a platform of 1-32, a version of at most 64 and at most 64 required
-/// features of at most 64 each.
 fn new_device(device: &DeviceInfo) -> Result<NewDevice<'_>, AuthError> {
     let name = device_name(&device.name).ok_or(AuthError::InvalidInput(
         "device name must be 1-100 characters",

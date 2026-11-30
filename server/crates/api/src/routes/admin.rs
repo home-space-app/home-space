@@ -1,6 +1,3 @@
-//! Administration: the server's status and the accounts of the tenant. Administrators get no
-//! access to other users' files.
-
 use axum::{
     Json, Router,
     extract::State,
@@ -43,7 +40,6 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/users/{id}/deletion", delete(cancel_deletion))
 }
 
-/// Every account, by username.
 async fn list_accounts(tenant: Tenant, _admin: AdminUser) -> Result<Json<Vec<Account>>, ApiError> {
     let accounts = tenant.accounts.accounts().await?;
     Ok(Json(accounts.into_iter().map(account).collect()))
@@ -57,7 +53,6 @@ async fn get_account(
     Ok(Json(account(tenant.accounts.account(id).await?)))
 }
 
-/// Creates an account that signs in with a password.
 async fn create_account(
     tenant: Tenant,
     _admin: AdminUser,
@@ -67,7 +62,6 @@ async fn create_account(
     Ok((StatusCode::CREATED, Json(account(created))))
 }
 
-/// Changes the role, state or quota of an account. Disabling it ends all its sessions.
 async fn update_account(
     tenant: Tenant,
     admin: AdminUser,
@@ -78,9 +72,6 @@ async fn update_account(
     Ok(Json(account(updated)))
 }
 
-/// Sets a new password for an account, ending all its sessions. An account linked to the
-/// identity provider becomes a local one: the provider signs that person in as a new user from
-/// then on. The administrator must have signed in or confirmed it is them recently.
 async fn set_password(
     tenant: Tenant,
     admin: AdminUser,
@@ -96,8 +87,6 @@ async fn set_password(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Removes an account's second factors and ends its sessions, so it signs in with the
-/// password alone. The administrator must have signed in or confirmed it is them recently.
 async fn reset_second_factors(
     tenant: Tenant,
     admin: AdminUser,
@@ -112,7 +101,6 @@ async fn reset_second_factors(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The devices of an account, the most recently seen first.
 async fn account_devices(
     tenant: Tenant,
     _admin: AdminUser,
@@ -133,8 +121,6 @@ async fn account_devices(
     ))
 }
 
-/// Marks an account for deletion after the configured delay and ends its sessions; a
-/// background job then deletes it with all its files. Until then it can be cancelled.
 async fn delete_account(
     tenant: Tenant,
     admin: AdminUser,
@@ -144,7 +130,6 @@ async fn delete_account(
     Ok(Json(account(marked)))
 }
 
-/// Takes back a pending deletion; the user may sign in again unless disabled.
 async fn cancel_deletion(
     tenant: Tenant,
     _admin: AdminUser,

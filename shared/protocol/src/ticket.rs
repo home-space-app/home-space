@@ -4,56 +4,26 @@ use uuid::Uuid;
 
 use crate::NodeId;
 
-/// What a short-lived ticket may be used for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "scope", rename_all = "snake_case")]
 pub enum TicketRequest {
     Events,
-    Download {
-        node_id: NodeId,
-    },
-    DownloadVersion {
-        node_id: NodeId,
-        version: i32,
-    },
-    /// A file of a transfer sent to the user.
-    TransferItem {
-        transfer_id: Uuid,
-        item_id: Uuid,
-    },
-    /// Every file of a transfer sent to the user, as one zip.
-    TransferArchive {
-        transfer_id: Uuid,
-    },
-    /// A file reached through a share made for the user.
-    SharedFile {
-        share_id: Uuid,
-        node_id: NodeId,
-    },
-    /// A share made for the user, or a folder inside it, as one zip.
-    SharedArchive {
-        share_id: Uuid,
-    },
-    /// A file played as it downloads, such as a video: the ticket opens the file's download URL
-    /// for every range request the player makes until it expires, not just once.
-    Stream {
-        node_id: NodeId,
-    },
-    /// A file reached through a share made for the user, played as it downloads.
-    SharedStream {
-        share_id: Uuid,
-        node_id: NodeId,
-    },
+    Download { node_id: NodeId },
+    DownloadVersion { node_id: NodeId, version: i32 },
+    TransferItem { transfer_id: Uuid, item_id: Uuid },
+    TransferArchive { transfer_id: Uuid },
+    SharedFile { share_id: Uuid, node_id: NodeId },
+    SharedArchive { share_id: Uuid },
+    Stream { node_id: NodeId },
+    SharedStream { share_id: Uuid, node_id: NodeId },
 }
 
-/// A short-lived ticket passed in the query string where headers are unavailable.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketResponse {
     pub ticket: String,
     pub expires_in: i64,
 }
 
-/// Query carrying a short-lived ticket, for requests that cannot send headers.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketQuery {
     pub ticket: Option<String>,

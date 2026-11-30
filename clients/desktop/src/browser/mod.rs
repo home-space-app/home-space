@@ -83,7 +83,6 @@ use crate::{
 };
 
 const DEFAULT_WINDOW: Size = Size::new(1280.0, 800.0);
-/// How often the Transfers page says the times left again.
 const CLOCK_TICK: std::time::Duration = std::time::Duration::from_secs(60);
 const LOCKED: &str = "This folder is locked. Unlock it first.";
 const FROZEN: &str =
@@ -91,20 +90,14 @@ const FROZEN: &str =
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    /// Opens a folder from the breadcrumbs, which may be any folder; going back returns to the
-    /// folder it was left from.
     Jump(Option<NodeId>),
-    /// Shows the files again from another page or, already there, goes to Home.
     OpenFiles,
     OpenLostAndFound,
-    /// The contents of Lost & Found, which decide whether the sidebar offers it.
     LostAndFoundLoaded(Result<Vec<Node>, ApiError>),
     Refresh,
     Loaded(Option<NodeId>, Result<Listing, ApiError>),
     Click(NodeId),
-    /// A click on the icon or name of a folder's row.
     OpenFolderLink(NodeId),
-    /// Where the rows of the listing are scrolled.
     GridScrolled(Viewport),
     Toggle(NodeId),
     ToggleAll,
@@ -112,18 +105,14 @@ pub enum Message {
     SortBy(SortKey),
     ContextMenu(NodeId, Placement),
     CrumbsMenu(Placement),
-    /// Opens the actions on the selection from the count in the selection bar.
     SelectionMenu(Placement),
     AccountMenu(Placement),
     CloseMenu,
     Act(Action),
     NewFolder,
     Upload,
-    /// Asks for folders to upload with everything in them.
     UploadFolder,
-    /// Opens the menu of Upload, choosing between files and folders.
     UploadMenu(Placement),
-    /// Opens the dialog sending files of this computer to a device.
     SendLocal,
     Send(send::Message),
     Share(share::Message),
@@ -139,14 +128,11 @@ pub enum Message {
     OpenSyncSettings,
     OpenDevices,
     Devices(devices::Message),
-    /// Opens the settings, on the Account tab.
     OpenSettings,
     Settings(settings::Message),
-    /// The signed-in user, read again after the settings changed it.
     MeLoaded(Result<Me, ApiError>),
     OpenTransfers,
     Transfers(transfer_list::Message),
-    /// The version chip, banner and "New version available" toast.
     Version(version::Message),
     Transfer(transfers::Message),
     Shortcut(Shortcut),
@@ -162,39 +148,26 @@ pub enum Message {
     Sync(syncing::Message),
     OpenInWeb(Option<NodeId>),
     Viewer(viewer::Message),
-    /// The protected folders the server lists.
     ProtectedLoaded(Result<protected::Listed, ApiError>),
-    /// Opens the dialog protecting this folder with a password.
     ProtectFolder(Node),
-    /// Opens the dialog protecting this folder with a security key.
     ProtectWithKey(Node),
-    /// Looks whether the security keys that unlocked folders are still plugged in.
     CheckKeys,
-    /// Where security keys are plugged in now.
     KeysPlugged(Vec<String>),
-    /// Asks for the password of this protected folder.
     UnlockFolder(NodeId),
     LockFolder(NodeId),
     LockAll,
     ChangeFolderPassword(NodeId),
     UnprotectFolder(NodeId),
-    /// Goes on with protecting or unprotecting this folder where it stopped.
     FinishConversion(NodeId),
     Converting(NodeId, convert::Progress),
-    /// Locks the folders past their time without activity.
     LockIdle,
     Protect(protect::Message),
-    /// What the server answered removing the last encryption key, once the folders it opened
-    /// are no longer protected.
     LastKeyRemoved(Result<(), ApiError>),
-    /// Opens what a `home-space://` link names, such as a folder handed over by the browser.
     OpenLink(AppLink),
-    /// Pauses the sync, or resumes it with `false`, from the tray.
     PauseSync(bool),
 }
 
 impl Message {
-    /// Whether the message changes how the tray icon is drawn, which the app draws it with.
     pub fn changes_tray_icon(&self) -> bool {
         matches!(self, Self::Settings(message) if message.changes_tray_icon())
     }
@@ -202,52 +175,35 @@ impl Message {
 
 pub enum Update {
     Task(Task<Message>),
-    /// Signed out of `server`, which the login screen offers again.
-    SignedOut {
-        server: String,
-    },
+    SignedOut { server: String },
 }
 
-/// A popup menu and what it hangs from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Menu {
     Actions(Placement),
     Crumbs(Placement),
     Account(Placement),
-    /// Upload files or a folder.
     Upload(Placement),
     Device(Uuid, Placement),
-    /// The people picker of the device visibility dialog.
     Users(Placement),
-    /// The people picker of the share dialog.
     SharePeople(Placement),
 }
 
 impl Menu {
-    /// Whether it opens from a dialog, so it goes over that dialog rather than under it.
     fn over_dialog(self) -> bool {
         matches!(self, Self::Users(_) | Self::SharePeople(_))
     }
 }
 
-/// What the browser shows below the header, other than search results.
 enum Page {
     Folder,
-    /// The recycle bin.
     Trash(Box<trash::State>),
-    /// What other users shared with the user.
     Shared(Box<shared::State>),
-    /// What the sync has left to do.
     SyncQueue,
-    /// What syncs where.
     SyncSettings,
-    /// The user's devices.
     Devices(Box<devices::State>),
-    /// The settings: the account, its sign-in and its encryption keys.
     Settings(Box<settings::State>),
-    /// What was sent to this device and what the user sent.
     Transfers,
-    /// A file in a built-in viewer.
     Viewer(Box<viewer::State>),
 }
 
@@ -256,15 +212,12 @@ pub struct State {
     had_session: bool,
     me: Me,
     folder: Folder,
-    /// The folder a breadcrumb jump left, which going back returns to.
     previous: Option<Option<NodeId>>,
     modifiers: Modifiers,
     window: Size,
     menu: Option<Menu>,
     dialog: Option<Dialog>,
-    /// The dialog sending files to a device, while it is open.
     send: Option<send::SendDialog>,
-    /// The dialog sharing files through a link, while it is open.
     share: Option<share::ShareDialog>,
     details: Option<details::State>,
     page: Page,
@@ -273,32 +226,19 @@ pub struct State {
     search: Search,
     syncing: Syncing,
     lost_and_found: LostAndFound,
-    /// The Transfers page, kept while elsewhere so downloads go on and the sidebar counts.
     transfer_list: TransferList,
-    /// Where the user went from unsaved edits in the viewer, while asked whether to drop them.
     leave_to: Option<Box<Message>>,
     versions: version::Versions,
-    /// The protected folders and the keys of the unlocked ones.
     protected: Protected,
-    /// The dialog protecting, unlocking or unprotecting a folder, while it is open.
     protect: Option<protect::Dialog>,
-    /// A folder whose content is being encrypted or decrypted, or whose conversion stopped.
     converting: Option<Conversion>,
-    /// Plain files of a newly protected folder found in the recycle bin, to offer deleting once
-    /// the dialog showing its recovery key closes.
     binned: Option<(String, Vec<TrashItem>)>,
-    /// A folder opened from a link, which asks to be unlocked once it is listed locked.
     unlock_when_listed: Option<NodeId>,
-    /// Whether the server's list of protected folders came, so a listing says for sure whether
-    /// it is protected.
     protected_listed: bool,
-    /// Folders unprotected one after another before their last encryption key goes.
     unprotecting_all: Option<UnprotectingAll>,
-    /// What to notify while the window is closed, until the app takes it.
     notices: Vec<Notice>,
 }
 
-/// Folders left to unprotect before their last encryption keys go.
 struct UnprotectingAll {
     queue: std::collections::VecDeque<NodeId>,
     remove: Vec<Uuid>,
@@ -338,7 +278,6 @@ impl State {
             unprotecting_all: None,
             notices: Vec::new(),
         };
-        // The window may have been resized before the browser opened.
         let size = window::latest()
             .and_then(window::size)
             .map(Message::Resized);
@@ -375,18 +314,14 @@ impl State {
         }
     }
 
-    /// What the tray icon shows about the sync.
     pub fn tray_look(&self) -> tray::Look {
         self.syncing.tray_look()
     }
 
-    /// Takes what happened that the user would be notified of while the window is closed.
     pub fn take_notices(&mut self) -> Vec<Notice> {
         std::mem::take(&mut self.notices)
     }
 
-    /// The window closed while the app goes on in the tray: the protected folders lock and
-    /// their decrypted copies go, as when the app quits.
     pub fn window_closed(&mut self) {
         self.menu = None;
         self.forget_protected();
@@ -428,7 +363,6 @@ impl State {
                 task
             }
             Message::OpenFiles => {
-                // Lost & Found has its own place, so the files never return to it.
                 if (matches!(self.page, Page::Folder) && !self.search.is_active())
                     || self.within_lost_and_found()
                 {
@@ -439,7 +373,6 @@ impl State {
             }
             Message::OpenLostAndFound => self.handle(Message::Jump(Some(self.lost_and_found.id()))),
             Message::LostAndFoundLoaded(result) => {
-                // On failure the place stays as it was until the next refresh or resync.
                 if let Ok(children) = result {
                     self.lost_and_found.loaded(&children);
                 }
@@ -451,7 +384,6 @@ impl State {
             Message::Loaded(folder, result) => {
                 let result = result.map(|listing| self.open_listing(folder, listing));
                 self.folder.loaded(folder, result);
-                // Only the protected folder itself shows that it is locked.
                 match &self.folder.protection {
                     Protection::Locked(locked)
                         if folder == self.folder.id && folder != Some(locked.node_id) =>
@@ -475,7 +407,6 @@ impl State {
                         if self.protected_listed {
                             self.unlock_when_listed = None;
                         }
-                        // A link or a search can lead inside the folder being converted.
                         self.leave_converting()
                     }
                     _ => Task::none(),
@@ -622,7 +553,6 @@ impl State {
                 self.devices_update(message)
             }
             Message::OpenTransfers => self.open_transfers(),
-            // Saving from the toast happens on the Transfers page, where the dialog opens.
             Message::Transfers(transfer_list::Message::Save(id))
                 if !matches!(self.page, Page::Transfers) =>
             {
@@ -699,7 +629,6 @@ impl State {
                 } else {
                     Task::none()
                 };
-                // Names in a protected folder are sealed in the event: the listing is opened again.
                 let listing = if self.folder.protection.folder().is_some() {
                     if self.touches_listing(&event) {
                         self.folder.load(&self.client)
@@ -713,7 +642,6 @@ impl State {
                 };
                 let protected = match &event {
                     protocol::Event::Resync => self.load_protected(),
-                    // Stops following a folder protected elsewhere before its names are sealed.
                     protocol::Event::ProtectionChanged { node_id, state } => {
                         if state.is_some() {
                             self.keep_folder_out_of_sync(*node_id);
@@ -742,7 +670,6 @@ impl State {
                     ));
                 }
                 let transfers = match event {
-                    // One for this computer is announced, unless the Transfers page shows it.
                     protocol::Event::TransferReceived { transfer }
                         if Some(transfer.recipient_device) == self.client.device_id()
                             && !matches!(self.page, Page::Transfers) =>
@@ -821,7 +748,6 @@ impl State {
                     gone.into_iter().map(|id| self.locked(id)).collect();
                 Task::batch(locked.into_iter().chain([self.folder.load(&self.client)]))
             }
-            // Until the list comes, folders show as they are stored.
             Message::ProtectedLoaded(Err(_)) => {
                 self.protected_listed = true;
                 Task::none()
@@ -934,7 +860,6 @@ impl State {
         }
     }
 
-    /// Lists the protected folders.
     fn load_protected(&self) -> Task<Message> {
         Task::perform(
             protected::fetch(self.client.clone()),
@@ -942,16 +867,12 @@ impl State {
         )
     }
 
-    /// Keeps the sync out of the protected folders: one that a synced folder holds, or that is
-    /// synced itself, is set to not sync, which stops following it and leaves its local copy
-    /// as it is. Its names and files on the server are sealed, and mean nothing on disk.
     fn keep_out_of_sync(&self) {
         for id in self.protected.ids() {
             self.keep_folder_out_of_sync(id);
         }
     }
 
-    /// Sets the protected folder `id` to not sync, when the sync reaches it.
     fn keep_folder_out_of_sync(&self, id: NodeId) {
         if self.synced_here(id) {
             self.syncing.send(sync::Command::Map(sync::Mapping {
@@ -961,16 +882,11 @@ impl State {
         }
     }
 
-    /// Whether the sync follows the folder `id` on this computer, on its own or through a
-    /// folder above it, and was not set to leave it out.
     fn synced_here(&self, id: NodeId) -> bool {
         let status = self.syncing.status();
         status.location(Some(id)).is_some() && status.badge(Some(id)) != Some(sync::Badge::Disabled)
     }
 
-    /// Whether the folder `id` is synced on its own, to a local folder the user chose: it is
-    /// not offered for protection, which would end that sync. One synced through a folder
-    /// above it is left out of the sync when protecting starts.
     fn syncs_on_its_own(&self, id: NodeId) -> bool {
         self.syncing
             .status()
@@ -978,7 +894,6 @@ impl State {
             .is_some_and(|mapping| mapping.local.is_some())
     }
 
-    /// The folder whose content is being converted right now, which does not open meanwhile.
     fn converting_folder(&self) -> Option<NodeId> {
         self.converting
             .as_ref()
@@ -986,8 +901,6 @@ impl State {
             .map(|conversion| conversion.folder)
     }
 
-    /// Leaves the folder being converted when the folder shown is it or inside it, for the
-    /// folder above it.
     fn leave_converting(&mut self) -> Task<Message> {
         let Some(id) = self.converting_folder() else {
             return Task::none();
@@ -1001,7 +914,6 @@ impl State {
         }
     }
 
-    /// Starts the conversion that waited for the sync to leave its folder, once it has.
     fn resume_conversion(&mut self) -> Task<Message> {
         let waited = self
             .converting
@@ -1015,15 +927,11 @@ impl State {
         self.start_conversion(id, direction)
     }
 
-    /// Locks every folder and deletes the decrypted copies, as signing out does.
     fn forget_protected(&mut self) {
         self.protected.lock_all();
         protected::files::sweep();
     }
 
-    /// The listing of `folder`, with the names opened when it is in an unlocked protected
-    /// folder, and nothing of it listed when that is locked. Notes which it is when it is the
-    /// folder shown.
     fn open_listing(&mut self, folder: Option<NodeId>, listing: Listing) -> Listing {
         if folder != self.folder.id {
             return listing;
@@ -1050,8 +958,6 @@ impl State {
         }
     }
 
-    /// What work in the folder shown needs when it is in an unlocked protected folder; counts
-    /// as activity in it.
     fn current_inside(&mut self) -> Option<Inside> {
         let root = match &self.folder.protection {
             Protection::Unlocked(folder) => folder.node_id,
@@ -1060,8 +966,6 @@ impl State {
         self.protected.inside(root)
     }
 
-    /// Whether files and folders may be added to the folder shown, and the keys that seal them
-    /// when it is in a protected folder.
     fn adding_inside(&mut self) -> Result<Option<Inside>, &'static str> {
         match &self.folder.protection {
             Protection::None => Ok(None),
@@ -1071,9 +975,6 @@ impl State {
         }
     }
 
-    /// The keys an upload into `parent` needs. One planned for another folder than the one
-    /// shown goes as it is, unless that is a protected folder: the server refuses plain files
-    /// inside one anyway.
     fn upload_inside(&mut self, parent: Option<NodeId>) -> Result<Option<Inside>, &'static str> {
         if parent == self.folder.id {
             return self.adding_inside();
@@ -1084,7 +985,6 @@ impl State {
         }
     }
 
-    /// What protected folders keep the selection from.
     fn limits(&self, selected: &[&Node]) -> Limits {
         Limits {
             protected: self.folder.protection.folder().is_some()
@@ -1095,7 +995,6 @@ impl State {
         }
     }
 
-    /// Whether `event` changes what the folder shown lists.
     fn touches_listing(&self, event: &protocol::Event) -> bool {
         let listed = |id: NodeId| self.folder.node(id).is_some();
         match event {
@@ -1111,7 +1010,6 @@ impl State {
         }
     }
 
-    /// Opens a dialog about the protected folder `id`, which `open` makes from it and its name.
     fn open_protect(
         &mut self,
         id: NodeId,
@@ -1134,8 +1032,6 @@ impl State {
         task.map(Message::Protect)
     }
 
-    /// Takes in that the protected folder `id` locked: what showed it goes back to the folder,
-    /// which shows that it is locked.
     fn locked(&mut self, id: NodeId) -> Task<Message> {
         if self.dialog.as_ref().and_then(Dialog::protected_root) == Some(id) {
             self.dialog = None;
@@ -1148,14 +1044,12 @@ impl State {
         if viewing || matches!(self.page, Page::Folder) {
             self.open_folder(Some(id))
         } else {
-            // Elsewhere, such as in the recycle bin: the folder is listed again on the way back.
             self.folder.listing.nodes.clear();
             self.folder.selection.clear();
             Task::none()
         }
     }
 
-    /// Starts converting the content of the unlocked protected folder `id`.
     fn start_conversion(&mut self, id: NodeId, direction: convert::Direction) -> Task<Message> {
         if self
             .converting
@@ -1173,7 +1067,6 @@ impl State {
         self.converting = Some(Conversion::new(id, direction, name, leaving_sync));
         let leave = self.leave_converting();
         if leaving_sync {
-            // The sync reports when it has let go; that status starts the conversion.
             self.keep_folder_out_of_sync(id);
             return leave;
         }
@@ -1196,15 +1089,12 @@ impl State {
                     Some(folder) => self.protected.remember(folder),
                     None => self.protected.forget(id),
                 }
-                // A newly protected folder ends locked, as it will be from now on: its keys
-                // were only kept open for the encrypting.
                 let locked = if protected {
                     self.protected.lock(id);
                     self.locked(id)
                 } else {
                     Task::none()
                 };
-                // Unprotecting every folder before their last key goes: the next one.
                 let next = if protected {
                     Task::none()
                 } else {
@@ -1228,7 +1118,6 @@ impl State {
             }
             convert::Progress::Done(Err(stopped)) => {
                 conversion.stop(&stopped);
-                // The keys stay: removing them again goes on where this stopped.
                 self.unprotecting_all = None;
                 if let Stopped::Api(ApiError::ReauthenticationRequired { message, methods }) =
                     stopped
@@ -1247,8 +1136,6 @@ impl State {
         }
     }
 
-    /// Unprotects the next of the folders whose last encryption key goes after them; once none
-    /// is left, removes the keys.
     fn next_unprotecting(&mut self) -> Task<Message> {
         let Some(all) = self.unprotecting_all.as_mut() else {
             return Task::none();
@@ -1273,8 +1160,6 @@ impl State {
         )
     }
 
-    /// Offers to delete for good the plain files of a newly protected folder that are in the
-    /// recycle bin, once no other dialog about protection is open.
     fn offer_binned(&mut self) {
         if self.protect.is_none()
             && let Some((name, items)) = self.binned.take()
@@ -1287,7 +1172,6 @@ impl State {
         let Some(dialog) = &mut self.protect else {
             return Task::none();
         };
-        // A new vault key wraps the security-key folders anew, under the next epoch.
         let vault_changed = matches!(message, protect::Message::VaultSent(Ok(())));
         match dialog.update(&self.client, self.me.id, message) {
             protect::Outcome::Task(task) if vault_changed => {
@@ -1297,7 +1181,6 @@ impl State {
             protect::Outcome::Closed => {
                 self.protect = None;
                 self.offer_binned();
-                // A dialog about the encryption keys may have changed them.
                 match &mut self.page {
                     Page::Settings(settings) => {
                         settings.reload_vault(&self.client).map(Message::Settings)
@@ -1354,7 +1237,6 @@ impl State {
                     queue.push_back(id);
                 }
                 self.unprotecting_all = Some(UnprotectingAll { queue, remove });
-                // The card over the folder page shows how it goes.
                 let home = self.open_folder(None);
                 Task::batch([home, self.next_unprotecting()])
             }
@@ -1371,7 +1253,6 @@ impl State {
         let Page::Viewer(viewer) = &mut self.page else {
             return Task::none();
         };
-        // Reading and editing count as activity in the protected folder.
         if let Some(root) = viewer.protected_root() {
             self.protected.inside(root);
         }
@@ -1391,7 +1272,6 @@ impl State {
         }
     }
 
-    /// Follows changes to the file the viewer shows; it closes when the file goes.
     fn sync_viewer(&mut self, event: &protocol::Event) -> Task<Message> {
         let Page::Viewer(viewer) = &mut self.page else {
             return Task::none();
@@ -1410,7 +1290,6 @@ impl State {
 
     fn open_folder(&mut self, folder: Option<NodeId>) -> Task<Message> {
         if folder.is_some() && folder == self.converting_folder() {
-            // It opens once its content is converted; the card over the page says so.
             return Task::none();
         }
         self.previous = None;
@@ -1425,8 +1304,6 @@ impl State {
         ])
     }
 
-    /// Leaves another page, such as the recycle bin; in a folder, goes to the one a breadcrumb
-    /// jump left or else to the parent.
     fn back(&mut self) -> Task<Message> {
         if !matches!(self.page, Page::Folder) {
             self.open_folder(self.folder.id)
@@ -1559,7 +1436,6 @@ impl State {
         }
     }
 
-    /// Fetches the listing the browser currently shows.
     fn reload(&mut self) -> Task<Message> {
         match &mut self.page {
             Page::Trash(trash) => trash.load(&self.client).map(Message::Trash),
@@ -1585,8 +1461,6 @@ impl State {
         }
     }
 
-    /// Opens the folder, unless a modifier asks for selecting it like a click on the rest of the
-    /// row does.
     fn open_folder_link(&mut self, id: NodeId) -> Task<Message> {
         if self.modifiers.command() || self.modifiers.shift() {
             self.click(id)
@@ -1597,13 +1471,11 @@ impl State {
         }
     }
 
-    /// Moves a single selection one row, keeping it in view.
     fn step_selection(&mut self, forward: bool) -> Task<Message> {
         let offset = self.folder.step(forward);
         scroll_rows_to(offset)
     }
 
-    /// Grows or shrinks the selection one row, keeping the moved end in view.
     fn extend_selection(&mut self, forward: bool) -> Task<Message> {
         let offset = self.folder.extend(forward);
         scroll_rows_to(offset)
@@ -1618,7 +1490,6 @@ impl State {
         }
     }
 
-    /// Opens the file `node` in its built-in viewer, or with the default app when it has none.
     fn open_file(&mut self, node: &Node) -> Task<Message> {
         match viewers().viewer_for_node(node) {
             Some(viewer) => self.open_viewer(node, viewer),
@@ -1626,8 +1497,6 @@ impl State {
         }
     }
 
-    /// Opens `node` in `viewer`. A viewer that steps through its folder gets the folder's files
-    /// from the listing shown when it is that folder, and lists the folder otherwise.
     fn open_viewer(&mut self, node: &Node, viewer: viewers::Viewer) -> Task<Message> {
         if !viewer.kind.navigates() {
             return self.show_in_viewer(node, viewer, None);
@@ -1667,9 +1536,6 @@ impl State {
         task.map(Message::Viewer)
     }
 
-    /// Opens the file `node` with the default app, from a local copy that is the server's version
-    /// or else from a fresh download; in a protected folder, from a copy decrypted into the
-    /// private folder.
     fn open_externally(&mut self, node: &Node) -> Task<Message> {
         match &self.folder.protection {
             Protection::None => files::open(&self.client, node.clone(), self.synced_copy(node)),
@@ -1694,7 +1560,6 @@ impl State {
         })
     }
 
-    /// Where the synced file `node` is on disk, once it is there.
     fn local_copy(&self, node: &Node) -> Option<PathBuf> {
         self.syncing
             .status()
@@ -1800,7 +1665,6 @@ impl State {
         }
     }
 
-    /// The name of the folder shown.
     fn folder_name(&self) -> &str {
         self.folder
             .listing
@@ -1973,7 +1837,6 @@ impl State {
     }
 
     fn shortcut(&mut self, shortcut: Shortcut) -> Task<Message> {
-        // Escape refuses a link; nothing opens it but the button, so a stray Enter can't.
         if self.transfer_list.is_confirming_link() {
             return match shortcut {
                 Shortcut::Escape => {
@@ -2011,7 +1874,6 @@ impl State {
                 _ => Task::none(),
             }
         } else if shortcut == Shortcut::Search {
-            // The search box is on the files.
             let files = if matches!(self.page, Page::Folder) {
                 self.menu = None;
                 Task::none()
@@ -2151,12 +2013,10 @@ impl State {
         }
     }
 
-    /// Lost & Found only receives restored files, so nothing is created or uploaded into it.
     fn in_lost_and_found(&self) -> bool {
         self.folder.id == Some(self.me.lost_and_found_id)
     }
 
-    /// Whether the folder shown is Lost & Found or inside it.
     fn within_lost_and_found(&self) -> bool {
         let found = self.me.lost_and_found_id;
         self.in_lost_and_found()
@@ -2185,20 +2045,17 @@ impl State {
         files::pick_upload(self.folder.id, picking)
     }
 
-    /// Input events and live server events while the browser is shown.
     pub fn subscription(&self) -> Subscription<Message> {
         let clock = if matches!(self.page, Page::Transfers) {
             iced::time::every(CLOCK_TICK).map(|_| Message::Transfers(transfer_list::Message::Tick))
         } else {
             Subscription::none()
         };
-        // Folders lock after their time without activity even when nothing else happens.
         let lock = if self.protected.any_unlocked() {
             iced::time::every(LOCK_CHECK).map(|_| Message::LockIdle)
         } else {
             Subscription::none()
         };
-        // A folder a security key unlocked locks when the key is unplugged.
         let unplugged = if self.protected.any_unlocked_with_key() {
             iced::time::every(KEY_CHECK).map(|_| Message::CheckKeys)
         } else {
@@ -2219,8 +2076,6 @@ impl State {
     }
 }
 
-/// Whether `link` and `signed_in`, two server addresses, are the same server: the same scheme,
-/// host and port, whatever the path or a trailing slash.
 fn same_server(link: &str, signed_in: &str) -> bool {
     match (url::Url::parse(link), url::Url::parse(signed_in)) {
         (Ok(link), Ok(signed_in)) => link.origin() == signed_in.origin(),
@@ -2228,7 +2083,6 @@ fn same_server(link: &str, signed_in: &str) -> bool {
     }
 }
 
-/// Scrolls the rows to `offset`, when there is one.
 fn scroll_rows_to(offset: Option<f32>) -> Task<Message> {
     match offset {
         Some(y) => operation::scroll_to(
@@ -2242,7 +2096,6 @@ fn scroll_rows_to(offset: Option<f32>) -> Task<Message> {
     }
 }
 
-/// Whether `message` takes the browser away from the page it shows.
 fn leaves_page(message: &Message) -> bool {
     matches!(
         message,
@@ -2262,8 +2115,6 @@ fn leaves_page(message: &Message) -> bool {
     )
 }
 
-/// Lists the folder of `node` for the viewer to step through, in `sort` order; with the names
-/// opened in a protected folder.
 fn list_gallery(client: &Client, node: Node, sort: Sort, inside: Option<Inside>) -> Task<Message> {
     let client = client.clone();
     Task::perform(

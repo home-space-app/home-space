@@ -1,6 +1,3 @@
-//! The sidebar: the places, the sync status and the account. It shrinks to its icons when the
-//! window leaves too little room next to it.
-
 use iced::{
     Alignment, Element, Length, Padding,
     alignment::Horizontal,
@@ -18,7 +15,6 @@ use crate::{
 
 const WIDTH: f32 = 232.0;
 const COMPACT_WIDTH: f32 = 60.0;
-/// Below this window width the sidebar shows only its icons.
 const COMPACT_BELOW: f32 = 760.0;
 const DIVIDER: f32 = 1.0;
 const PADDING: Padding = Padding {
@@ -44,7 +40,6 @@ const LOGO_PADDING: Padding = Padding {
     bottom: 16.0,
     left: 8.0,
 };
-/// Centres the logo in the compact sidebar.
 const LOGO_COMPACT_LEFT: f32 = 4.0;
 const BRAND: &str = "Home Space";
 const BRAND_SIZE: f32 = 18.0;
@@ -61,7 +56,6 @@ const AVATAR_TEXT: f32 = 13.0;
 const ACCOUNT_PADDING: [f32; 2] = [6.0, 8.0];
 const ACCOUNT_COMPACT_PADDING: f32 = 4.0;
 
-/// How much of a window `window_width` wide the sidebar takes.
 pub fn width(window_width: f32) -> f32 {
     let sidebar = if is_compact(window_width) {
         COMPACT_WIDTH
@@ -191,7 +185,6 @@ fn logo<'a>(compact: bool) -> Element<'a, Message> {
     container(logo).padding(padding).into()
 }
 
-/// A place: its icon and label, with the count of what `failed` there when anything did.
 fn place(
     icon: Icon,
     label: &str,
@@ -202,7 +195,6 @@ fn place(
 ) -> Element<'_, Message> {
     let tint = match (active, failed) {
         (true, _) => Tint::Accent,
-        // With no room for the count, the icon tells that something failed.
         (false, 1..) if compact => Tint::Danger,
         (false, _) => Tint::Muted,
     };
@@ -236,7 +228,6 @@ fn place(
     }
 }
 
-/// Who is signed in, which opens the menu with Sign out.
 fn account(username: &str, compact: bool) -> Element<'_, Message> {
     let initial: String = username
         .chars()
@@ -260,7 +251,6 @@ fn account(username: &str, compact: bool) -> Element<'_, Message> {
         })
         .width(Length::Fill)
         .style(theme::tool)
-        // Never sent: the anchor takes the press, and only needs the button to look enabled.
         .on_press(Message::CloseMenu);
     Anchor::new(button)
         .on_press(|bounds| Message::AccountMenu(Placement::hanging(bounds, Horizontal::Left)))

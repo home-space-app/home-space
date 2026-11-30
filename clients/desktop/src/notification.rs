@@ -1,23 +1,11 @@
-//! Desktop notifications, which tell about what happens while the window is closed. On Linux
-//! through `org.freedesktop.Notifications` on the session bus; on macOS through the notification
-//! centre, which asks the user the first time and only knows a bundled app (`Home Space.app`, not
-//! `cargo run`); on Windows as balloons from the tray icon, which Windows shows as notifications.
-//! Elsewhere they are dropped.
-
-/// The longest summary shown, in characters; Windows keeps 63 of a balloon's title.
 const MAX_SUMMARY: usize = 63;
-/// The longest body shown, in characters; Windows keeps 255 of a balloon's text.
 const MAX_BODY: usize = 255;
-/// Ends a text that was cut.
 const ELLIPSIS: char = '\u{2026}';
 
-/// A notification: a headline and a line under it. Their text comes partly from other users
-/// (names of people, devices and files), so it is kept to one plain line of a bounded length.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     summary: String,
     body: String,
-    /// Shown only briefly and not kept in the desktop's list of notifications.
     pub brief: bool,
 }
 
@@ -38,7 +26,6 @@ impl Notice {
         &self.body
     }
 
-    /// The notice, shown only briefly: it tells, and is of no use once read.
     pub fn brief(self) -> Self {
         Self {
             brief: true,
@@ -47,14 +34,10 @@ impl Notice {
     }
 }
 
-/// Shows `notice`; one that cannot be shown is dropped.
 pub async fn show(notice: Notice) {
     imp::show(&notice).await;
 }
 
-/// `text` on one line, without control or bidirectional formatting characters, cut to `limit`
-/// characters. A line break or tab becomes a space; a bidirectional override could make
-/// `photo\u{202E}gpj.exe` read as `photoexe.jpg`.
 fn clean(text: &str, limit: usize) -> String {
     let mut chars = text
         .chars()
@@ -72,7 +55,6 @@ fn clean(text: &str, limit: usize) -> String {
     cleaned
 }
 
-/// The characters that embed, override or isolate a direction of text, and the marks.
 fn is_bidi_control(c: char) -> bool {
     matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }

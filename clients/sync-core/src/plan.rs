@@ -11,16 +11,13 @@ use super::{
     scan::Scan,
 };
 
-/// One step that brings a local path and its remote counterpart back in agreement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    /// The node moved on the server; move the unchanged local copy along.
     MoveLocal {
         node: NodeId,
         from: PathBuf,
         to: PathBuf,
     },
-    /// The unchanged file moved locally; move the node along.
     MoveRemote {
         node: NodeId,
         from: PathBuf,
@@ -33,47 +30,37 @@ pub enum Action {
     CreateRemoteDir {
         path: PathBuf,
     },
-    /// Writes the current content of `node` to `path`, unless the local file no longer is
-    /// what was scanned (`expect`, `None` for no file).
     Download {
         node: RemoteNode,
         path: PathBuf,
         expect: Option<LocalEntry>,
     },
-    /// Sends the local file into `node`, or as a new file by name when `None`. The server
-    /// keeps whichever content changed last as current and the other as a version.
     Upload {
         node: Option<NodeId>,
         path: PathBuf,
         local: LocalEntry,
     },
-    /// Both sides already agree; only records that.
     Adopt {
         node: NodeId,
         path: PathBuf,
         local: LocalEntry,
     },
-    /// Moves the node to the server's recycle bin.
     DeleteRemote {
         node: NodeId,
         path: PathBuf,
     },
-    /// Moves the local file to the system trash, unless it changed since the scan.
     TrashLocal {
         node: NodeId,
         path: PathBuf,
         expect: LocalEntry,
     },
-    /// Removes the local folder once nothing synced is left in it.
     RemoveLocalDir {
         node: NodeId,
         path: PathBuf,
     },
-    /// Drops what was recorded for a node that is gone from both sides.
     Forget {
         node: NodeId,
     },
-    /// Needs the user: the path cannot be synced as it is.
     Blocked {
         path: PathBuf,
         reason: String,
@@ -81,7 +68,6 @@ pub enum Action {
 }
 
 impl Action {
-    /// The local path the action is about; the destination for moves.
     pub fn path(&self) -> Option<&Path> {
         match self {
             Self::MoveLocal { to, .. } | Self::MoveRemote { to, .. } => Some(to),
@@ -98,8 +84,6 @@ impl Action {
         }
     }
 
-    /// Actions run in phases: moves, then folder creation (parents first), then transfers,
-    /// then deletions (children first).
     pub fn phase(&self) -> Phase {
         match self {
             Self::MoveLocal { .. } | Self::MoveRemote { .. } => Phase::Move,
@@ -115,7 +99,6 @@ impl Action {
         }
     }
 
-    /// Whether the action keeps something at its path, so its folder must stay.
     fn keeps(&self) -> bool {
         !matches!(
             self,
@@ -135,19 +118,11 @@ pub enum Phase {
     Delete,
 }
 
-/// Decides what to do to bring the local folders and the server back in agreement.
-///
-/// Each synced path is compared three ways: the remote node placed there by `layout`, the
-/// local entry `scan` found and the `bases` recorded when both last agreed. A side that
-/// differs from its base changed; when both changed, the upload goes to the server with its
-/// modification time and the server keeps both, the later one current.
 #[cfg(test)]
 pub fn plan(layout: &Layout, scan: &Scan, bases: &[Base]) -> Vec<Action> {
     plan_with(layout, scan, bases, false)
 }
 
-/// [`plan`], where with `restore_missing` a local path that went missing is brought back from
-/// the server instead of being taken for a delete or move by the user.
 pub fn plan_with(
     layout: &Layout,
     scan: &Scan,
@@ -186,7 +161,6 @@ pub fn plan_with(
     actions
 }
 
-/// The state being planned on; moves update it so later rules see where things went.
 struct Work<'a> {
     restore_missing: bool,
     layout: &'a Layout,
@@ -202,7 +176,6 @@ impl Work<'_> {
         self.layout.covers(path) && !self.scan.is_blind(path)
     }
 
-    /// Bases ordered parents first, so a folder moves before anything inside it.
     fn bases_by_depth(&self) -> Vec<NodeId> {
         let mut bases: Vec<&Base> = self.bases.values().collect();
         bases.sort_by(|a, b| {
@@ -230,7 +203,6 @@ impl Work<'_> {
             let Some(local) = self.local.get(&from) else {
                 continue;
             };
-            // An edit moves along too, and goes up to the node from the new path.
             if local.kind != base.kind || self.local.contains_key(&to) {
                 continue;
             }
@@ -251,9 +223,6 @@ impl Work<'_> {
         }
     }
 
-    /// A folder that vanished from its path was moved to the one unknown folder holding every
-    /// file recorded in it, by name, with at least one of them unchanged. Its files, changed
-    /// or not, go along; a folder that cannot be matched is uploaded anew.
     fn local_folder_moves(&mut self) {
         let unknown = self.unknown_files();
         for id in self.bases_by_depth() {
@@ -325,7 +294,6 @@ impl Work<'_> {
         }
     }
 
-    /// A local folder nothing is recorded or on the server for, placed in a synced folder.
     fn is_new_folder(&self, path: &Path) -> bool {
         let recorded = self.bases.values().any(|base| base.path == path);
         self.local
@@ -339,8 +307,6 @@ impl Work<'_> {
                 .is_some_and(|parent| self.layout.folders.contains_key(parent))
     }
 
-    /// Hashed local files nothing is recorded or on the server for, by content and size:
-    /// the places a recorded file may have moved to.
     fn unknown_files(&self) -> HashMap<(String, u64), Vec<PathBuf>> {
         let base_paths: HashSet<&PathBuf> = self.bases.values().map(|base| &base.path).collect();
         let mut found: HashMap<(String, u64), Vec<PathBuf>> = HashMap::new();
@@ -359,8 +325,6 @@ impl Work<'_> {
         found
     }
 
-    /// A file that vanished from its path while an identical, unknown one appeared elsewhere
-    /// was moved.
     fn local_moves(&mut self) {
         let mut candidates = self.unknown_files();
         for id in self.bases_by_depth() {
@@ -418,7 +382,6 @@ impl Work<'_> {
         for path in paths {
             let base = base_at.get(&path).map(|id| self.bases[id].clone());
             if !self.layout.covers(&path) {
-                // A mapping was removed or a folder set to not sync: stop tracking, touch nothing.
                 if let Some(base) = base
                     && !self.layout.paths.contains_key(&base.node)
                 {
@@ -431,7 +394,6 @@ impl Work<'_> {
             }
             let remote = self.remote.get(&path).cloned();
             let local = self.local.get(&path).cloned();
-            // Nothing can be uploaded from beside a mapped file: it has no folder on the server.
             if remote.is_none() && base.is_none() && self.layout.in_file_root(&path) {
                 continue;
             }
@@ -520,7 +482,6 @@ impl Work<'_> {
                         local,
                     }
                 } else if other.is_some_and(|other| other.sha256 == local.sha256) {
-                    // The local file is what the replaced node held: take the new node.
                     Action::Download {
                         node: remote,
                         path,
@@ -542,7 +503,6 @@ impl Work<'_> {
                     path,
                 }
             }
-            // Deleted here but changed on the server: the change wins and comes back.
             (Some(remote), None, _) => Action::Download {
                 node: remote,
                 path,
@@ -553,8 +513,6 @@ impl Work<'_> {
                 path,
                 expect: local,
             },
-            // New here, or changed here but deleted on the server: it is uploaded as a new
-            // file and the deleted one stays in the recycle bin.
             (None, Some(local), _) => Action::Upload {
                 node: None,
                 path,
@@ -598,7 +556,6 @@ impl Work<'_> {
         self.actions.push(action);
     }
 
-    /// New uploads need their folders on the server, also those deleted there meanwhile.
     fn create_missing_parents(&mut self) {
         let planned: HashSet<PathBuf> = self
             .actions
@@ -638,8 +595,6 @@ impl Work<'_> {
         );
     }
 
-    /// A folder deleted on one side stays when something inside it is kept, or when the
-    /// server would take a folder synced elsewhere down with it.
     fn keep_needed_folders(&mut self) {
         let kept: Vec<PathBuf> = self
             .actions
@@ -821,7 +776,6 @@ mod tests {
         );
     }
 
-    /// Scenario 3: both sides changed the file; the server keeps both, the later current.
     #[test]
     fn both_sides_changed_uploads_with_the_local_time() {
         let layout = home(vec![with_sha(node(1, None, File, "a.txt"), "theirs")]);
@@ -858,7 +812,6 @@ mod tests {
         );
     }
 
-    /// Scenario 1: the same name was created on both sides with different content.
     #[test]
     fn a_file_created_on_both_sides_is_merged_into_the_remote_one() {
         let layout = home(vec![with_sha(node(1, None, File, "a.txt"), "theirs")]);
@@ -880,7 +833,6 @@ mod tests {
         assert!(matches!(actions.as_slice(), [Action::Adopt { .. }]));
     }
 
-    /// Scenario 2: deleted on the server, changed here: uploaded as a new file.
     #[test]
     fn a_local_change_to_a_remotely_deleted_file_is_uploaded_anew() {
         let layout = home(vec![]);
@@ -930,7 +882,6 @@ mod tests {
         );
     }
 
-    /// Mirror of scenario 2: deleted here, changed on the server: the change comes back.
     #[test]
     fn a_remote_change_to_a_locally_deleted_file_is_downloaded() {
         let remote = with_sha(node(1, None, File, "a.txt"), "theirs");

@@ -1,5 +1,3 @@
-//! Per-user live update events delivered over websockets, and which devices have one open.
-
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -17,15 +15,12 @@ const CHANNEL_CAPACITY: usize = 256;
 type Channels = HashMap<UserId, broadcast::Sender<Event>>;
 type Connections = HashMap<(UserId, Uuid), usize>;
 
-/// Fan-out of events to the connected sessions of each user, and the count of open
-/// websockets per device, which makes a device online.
 #[derive(Clone, Debug, Default)]
 pub struct Hub {
     channels: Arc<Mutex<Channels>>,
     connections: Arc<Mutex<Connections>>,
 }
 
-/// One open websocket of a device; the device stays online while any of its guards lives.
 #[derive(Debug)]
 #[must_use = "the device goes offline again once the guard is dropped"]
 pub struct Presence {
@@ -59,7 +54,6 @@ impl Hub {
         Self::default()
     }
 
-    /// Subscribes to the events of `user`.
     pub fn subscribe(&self, user: UserId) -> broadcast::Receiver<Event> {
         self.lock()
             .entry(user)
@@ -67,7 +61,6 @@ impl Hub {
             .subscribe()
     }
 
-    /// Subscribes to the events of `user` unless `limit` subscribers already listen to them.
     pub fn subscribe_within(
         &self,
         user: UserId,
@@ -80,7 +73,6 @@ impl Hub {
         (sender.receiver_count() < limit).then(|| sender.subscribe())
     }
 
-    /// Sends `event` to every session of `user`; a no-op when nobody listens.
     pub fn publish(&self, user: UserId, event: Event) {
         let mut channels = self.lock();
         let delivered = channels
@@ -91,8 +83,6 @@ impl Hub {
         }
     }
 
-    /// Marks `device` of `user` online for as long as the returned guard lives. The first
-    /// connection of a device tells the user's sessions with [`Event::DevicesChanged`].
     pub fn connect(&self, user: UserId, device: Uuid) -> Presence {
         let online = {
             let mut connections = self.connections();
@@ -110,7 +100,6 @@ impl Hub {
         }
     }
 
-    /// Whether `device` of `user` has a websocket open.
     pub fn is_online(&self, user: UserId, device: Uuid) -> bool {
         self.connections().contains_key(&(user, device))
     }

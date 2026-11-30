@@ -1,9 +1,3 @@
-//! A software authenticator for the tests: makes ES256 credentials with `none` attestation and
-//! answers challenges the way a browser and an authenticator would together, as WebAuthn JSON.
-//!
-//! It keeps the accounts it was registered with, so it can answer a passkey sign-in, which
-//! names no credential and needs the user handle back.
-
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use p256::ecdsa::{Signature, SigningKey, signature::Signer};
 use serde_json::{Value, json};
@@ -23,12 +17,9 @@ struct Account {
     counter: u32,
 }
 
-/// One authenticator, such as a phone or a YubiKey.
 pub struct Authenticator {
     accounts: Vec<Account>,
-    /// A passkey that syncs between devices (backup eligible).
     pub synced: bool,
-    /// Checks a PIN or biometrics.
     pub verifies_user: bool,
 }
 
@@ -52,8 +43,6 @@ impl Authenticator {
         flags
     }
 
-    /// Answers `navigator.credentials.create` with `options` (the server's
-    /// `CreationChallengeResponse`) on a page at `origin`.
     pub fn register(&mut self, origin: &str, options: &Value) -> Value {
         let public_key = &options["publicKey"];
         let rp_id = public_key["rp"]["id"].as_str().expect("rp id").to_owned();
@@ -106,9 +95,6 @@ impl Authenticator {
         })
     }
 
-    /// Answers `navigator.credentials.get` with `options` (the server's
-    /// `RequestChallengeResponse`) on a page at `origin`, with the newest account it has that
-    /// the options allow; `None` when it has none.
     pub fn sign(&mut self, origin: &str, options: &Value) -> Option<Value> {
         let public_key = &options["publicKey"];
         let rp_id = public_key["rpId"].as_str().expect("rp id");
@@ -176,7 +162,6 @@ fn new_key() -> SigningKey {
     }
 }
 
-/// A CBOR head: major type and argument.
 fn cbor_head(major: u8, value: u64) -> Vec<u8> {
     let major = major << 5;
     match value {

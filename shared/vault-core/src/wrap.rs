@@ -1,9 +1,3 @@
-//! Wrapping one 32-byte key under another with XChaCha20-Poly1305.
-//!
-//! Format, 73 bytes: `0x01 || nonce (24) || ciphertext (32) || tag (16)`. The associated data
-//! names what is wrapped and what it belongs to (the user for a vault key, the folder for a
-//! folder secret), so the server cannot hand one wrapped value out as another.
-
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use zeroize::Zeroizing;
@@ -14,12 +8,9 @@ const VERSION: u8 = 1;
 const NONCE_LEN: usize = 24;
 const KEY_LEN: usize = 32;
 const TAG_LEN: usize = 16;
-/// Length of a wrapped key.
 pub const WRAPPED_LEN: usize = 1 + NONCE_LEN + KEY_LEN + TAG_LEN;
-/// Starts the associated data of every wrapped value.
 const AAD_DOMAIN: &[u8] = b"home-space wrap v1\0";
 
-/// What a wrapped value is, bound into its associated data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Purpose {
     VaultKey,

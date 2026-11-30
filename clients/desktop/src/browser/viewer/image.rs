@@ -1,5 +1,3 @@
-//! The image viewer: the picture, scaled down to fit the page.
-
 use iced::{
     ContentFit, Element, Length,
     widget::{container, image},

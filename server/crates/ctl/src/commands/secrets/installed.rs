@@ -1,13 +1,3 @@
-//! The rotation of a server from `homespace-ctl install`, done for the administrator: the new
-//! values are written next to the old ones first, the app is stopped, everything is sealed
-//! again inside its container, and only then do the new values replace the old ones and the
-//! app start again.
-//!
-//! A new secrets key is on disk before anything is sealed with it, and the database records
-//! which key its secrets are sealed with, so a run cut short at any point is finished by
-//! running it again: the values waiting in `.new` files are used, and a database sealed with
-//! them already is left as it is.
-
 use std::{
     fs,
     io::{ErrorKind, IsTerminal as _, Write as _},
@@ -29,7 +19,6 @@ const SECRETS_DIR: &str = "secrets";
 const ENV_FILE: &str = ".env";
 const JWT_FILE: &str = "jwt_secret";
 const KEY_FILE: &str = "secrets_key";
-/// Appended to a file's name for the new value waiting to replace it.
 const PENDING: &str = ".new";
 const APP_SERVICE: &str = "app";
 
@@ -69,8 +58,6 @@ pub fn run(yes: bool, tenant: Option<&str>) -> Result<()> {
     compose(&installation, &["stop", APP_SERVICE])?;
     println!("• Sealing everything again with the new key and signing everyone out");
     if let Err(err) = reseal(&installation, tenant, key.as_deref()) {
-        // Whatever the database holds now, the server can start: with the old key when nothing
-        // was sealed again, and refusing to when it was, as it then needs the new key.
         let restarted = compose(&installation, &["start", APP_SERVICE]).is_ok();
         let state = if restarted {
             "The server was started again with the old values"
@@ -109,7 +96,6 @@ fn confirm() -> Result<bool> {
     .context("reading the answer")
 }
 
-/// `<engine> compose <args>` in the installation's directory, which must succeed.
 fn compose(installation: &Installation, args: &[&str]) -> Result<()> {
     let shown = format!(
         "{} compose {}",
@@ -124,9 +110,6 @@ fn compose(installation: &Installation, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Runs `homespace-ctl secrets reseal` in a one-off app container, which has the current
-/// settings, while the app is stopped. The new key goes in on standard input, never on a
-/// command line.
 fn reseal(installation: &Installation, tenant: Option<&str>, key: Option<&str>) -> Result<()> {
     let mut args = vec![
         "run",
@@ -159,16 +142,12 @@ fn reseal(installation: &Installation, tenant: Option<&str>, key: Option<&str>) 
     Ok(())
 }
 
-/// Where the installation keeps its secrets, as `homespace-ctl install` wrote them.
 #[derive(Debug, PartialEq, Eq)]
 enum Store {
-    /// One file per secret in `secrets/`, mounted into the containers.
     Files(PathBuf),
-    /// In `.env`, which compose passes to the containers.
     EnvFile(PathBuf),
 }
 
-/// New values left by a run that did not finish.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Pending {
     jwt: Option<String>,
@@ -225,8 +204,6 @@ impl Store {
     fn write_pending(&self, jwt: &str, key: Option<&str>) -> Result<()> {
         match self {
             Self::Files(dir) => {
-                // Mode 444 as `install` writes them: any container user reads them, and the
-                // directory (mode 700) keeps everyone else out.
                 write_own_file(&pending_path(&dir.join(JWT_FILE)), jwt, 0o444)?;
                 if let Some(key) = key {
                     write_own_file(&pending_path(&dir.join(KEY_FILE)), key, 0o444)?;
@@ -245,7 +222,6 @@ impl Store {
         Ok(())
     }
 
-    /// Moves the new values over the old ones; each move replaces a file at once.
     fn commit_pending(&self) -> Result<()> {
         let paths = match self {
             Self::Files(dir) => vec![dir.join(KEY_FILE), dir.join(JWT_FILE)],
@@ -290,8 +266,6 @@ fn trimmed(text: String) -> String {
     text.trim().to_owned()
 }
 
-/// The value of `key` in `.env` text, without the quotes `install` writes; `None` when it
-/// is missing or empty.
 fn env_value(text: &str, key: &str) -> Option<String> {
     text.lines()
         .filter_map(|line| line.strip_prefix(key)?.strip_prefix('='))
@@ -306,7 +280,6 @@ fn unquote(value: &str) -> &str {
         .unwrap_or(value)
 }
 
-/// `.env` text with every line of `key` set to `value`, single-quoted as `install` writes it.
 fn replace_env_value(text: &str, key: &str, value: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.lines() {
@@ -400,7 +373,6 @@ mod tests {
                     assert!(text.contains("HOMESPACE_PORT='8080'"));
                 }
             }
-            // Committing again finds nothing to move.
             store.commit_pending().expect("commit again");
         }
     }

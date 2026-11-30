@@ -1,6 +1,3 @@
-//! Read-only shares: the owner's `/shares`, for named users or as a link, and the visitors'
-//! `/public/shares/{token}`.
-
 use axum::{
     Json, Router,
     http::{HeaderMap, StatusCode},
@@ -39,8 +36,6 @@ pub fn routes() -> Router<AppState> {
         .route("/public/shares/{token}/archive", get(public_archive))
 }
 
-/// The proof of a link's password the visitor sent: the header, or else the query, which is
-/// all a plain download link can carry.
 fn access<'a>(headers: &'a HeaderMap, query: &'a ShareAccessQuery) -> Option<&'a str> {
     headers
         .get(SHARE_ACCESS)
@@ -143,7 +138,6 @@ async fn public_content(
     ranged(&headers, Download::of(&node), file).await
 }
 
-/// Everything the link shares, or one folder inside it, as one zip.
 async fn public_archive(
     tenant: Tenant,
     headers: HeaderMap,

@@ -3,14 +3,12 @@ use time::OffsetDateTime;
 
 use crate::Node;
 
-/// A live file listed by `GET /duplicates`, with the names of its ancestors, root first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DuplicateFile {
     pub node: Node,
     pub location: Vec<String>,
 }
 
-/// Live files sharing one content; the first one is the oldest.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DuplicateGroup {
     pub sha256: String,
@@ -19,29 +17,23 @@ pub struct DuplicateGroup {
 }
 
 impl DuplicateGroup {
-    /// Bytes that removing all but one copy would free.
     pub fn wasted(&self) -> i64 {
         let extra = i64::try_from(self.files.len().saturating_sub(1)).unwrap_or(i64::MAX);
         self.size.saturating_mul(extra)
     }
 }
 
-/// A live file whose content is a previous version of another live file, which has changed
-/// since: the file is likely an outdated copy.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutdatedMatch {
     pub file: DuplicateFile,
     pub source: DuplicateFile,
-    /// The version of `source` holding the same content as `file`.
     pub version: i32,
     #[serde(with = "time::serde::rfc3339")]
     pub archived_at: OffsetDateTime,
 }
 
-/// Response of `GET /duplicates`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DuplicatesReport {
-    /// Largest waste first.
     pub groups: Vec<DuplicateGroup>,
     pub outdated: Vec<OutdatedMatch>,
 }

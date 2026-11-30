@@ -1,5 +1,3 @@
-//! Files and folders sent to a device.
-
 use axum::{
     Json, Router,
     extract::State,
@@ -82,7 +80,6 @@ async fn create(
     Ok((StatusCode::CREATED, Json(created)))
 }
 
-/// The transfers waiting for the caller: ready, or declined until they expire.
 async fn incoming(
     State(state): State<AppState>,
     user: AuthUser,
@@ -157,7 +154,6 @@ async fn received(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Saves the transfer into the caller's tree; answers the nodes created at the top.
 async fn save(
     State(state): State<AppState>,
     tenant: Tenant,
@@ -184,8 +180,6 @@ async fn save(
     Ok(Json(saved_at_top(parent, saved.folders, saved.files)))
 }
 
-/// A file of a ready transfer, for its recipient. Answers one `Range` of bytes when asked,
-/// so an interrupted download can resume.
 async fn content(
     State(state): State<AppState>,
     tenant: Tenant,
@@ -217,7 +211,6 @@ async fn content(
     ranged(&headers, download, file).await
 }
 
-/// Every file and folder of a ready transfer as one zip, for its recipient.
 async fn archive(
     State(state): State<AppState>,
     tenant: Tenant,
@@ -246,7 +239,6 @@ async fn archive(
     Ok(zip_response(&archive_name(&transfer), entries))
 }
 
-/// The name of a transfer's zip: its only top-level item, or who sent it.
 fn archive_name(transfer: &db::Transfer) -> String {
     match &transfer.name {
         Some(name) => name.clone(),

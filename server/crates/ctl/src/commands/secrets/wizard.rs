@@ -1,8 +1,3 @@
-//! The guided rotation, for a server this program cannot stop or whose secrets it cannot
-//! write, such as one that reads them from a secret manager when it starts: the administrator
-//! stops the server and stores the new values; this seals everything again and signs everyone
-//! out.
-
 use std::io::IsTerminal as _;
 
 use anyhow::{Context, Result};
@@ -17,7 +12,6 @@ use db::{Db, TenantId};
 use super::{JWT_SECRET, SECRETS_KEY, configured_key, report, reseal, var};
 use crate::generate;
 
-/// How often the new key may be typed back wrong before giving up.
 const ATTEMPTS: usize = 3;
 
 pub async fn run(db: &Db, tenant: TenantId) -> Result<()> {
@@ -78,8 +72,6 @@ pub async fn run(db: &Db, tenant: TenantId) -> Result<()> {
     Ok(())
 }
 
-/// Refuses a current key that is not the one the secrets are sealed with, before any new
-/// value is handed out. With an old `_PREVIOUS` key set, the rotation itself checks.
 async fn check_current(
     db: &Db,
     tenant: TenantId,
@@ -103,8 +95,6 @@ async fn check_current(
     }
 }
 
-/// Has the new key typed back as it was stored, so a key copied wrong is caught while the old
-/// one still opens everything.
 fn confirm_stored(key: &str, key_var: &str) -> Result<()> {
     for _ in 0..ATTEMPTS {
         let typed = Password::new(&format!("The new {key_var} as you stored it:"))

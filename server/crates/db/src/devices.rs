@@ -6,19 +6,15 @@ use protocol::{DeviceVisibility, UserRef};
 
 use crate::{Db, DbError, UserId};
 
-/// A device as its client describes it on sign-in.
 #[derive(Clone, Copy, Debug)]
 pub struct NewDevice<'a> {
     pub id: Uuid,
     pub name: &'a str,
     pub platform: &'a str,
-    /// The client's version, when it sent one.
     pub version: Option<&'a str>,
-    /// The server features the client requires.
     pub requires: &'a [String],
 }
 
-/// A device of a user.
 #[derive(Clone, Debug, PartialEq, Eq, FromRow)]
 pub struct Device {
     pub id: Uuid,
@@ -26,19 +22,13 @@ pub struct Device {
     pub platform: String,
     pub created_at: OffsetDateTime,
     pub last_seen_at: OffsetDateTime,
-    /// Whether it has a session that has not ended.
     pub signed_in: bool,
-    /// How many uploads it has left unfinished.
     pub uploads: i64,
-    /// Who can see it and send files to it.
     pub visibility: DeviceVisibility,
-    /// The client version it last signed in or connected with.
     pub client_version: Option<String>,
-    /// The server features that client requires.
     pub client_requires: Vec<String>,
 }
 
-/// A device another user (or its owner) can send files to.
 #[derive(Clone, Debug, PartialEq, Eq, FromRow)]
 pub struct TargetDevice {
     pub owner_id: UserId,
@@ -49,9 +39,6 @@ pub struct TargetDevice {
     pub signed_in: bool,
 }
 
-/// Whether `$viewer` may see the device `d` and send files to it. Only devices of users of
-/// the viewer's own tenant are seen, even with visibility `everyone`; devices of a disabled
-/// user, which includes one marked for deletion, are seen by nobody.
 macro_rules! can_see_device {
     ($viewer:literal) => {
         concat!(
@@ -71,8 +58,6 @@ macro_rules! can_see_device {
 }
 
 impl Db {
-    /// Records a device of `user`, or marks a known one as seen. A known device keeps its
-    /// name, which the user may have changed.
     pub async fn register_device(
         &self,
         user: UserId,
@@ -96,8 +81,6 @@ impl Db {
         Ok(())
     }
 
-    /// Records the client version and requirements device `id` of `user` connected with,
-    /// for a client updated without signing in again.
     pub async fn set_device_client(
         &self,
         user: UserId,
@@ -118,7 +101,6 @@ impl Db {
         Ok(())
     }
 
-    /// The devices of `user`, the most recently seen first.
     pub async fn devices(&self, user: UserId) -> Result<Vec<Device>, DbError> {
         let devices = sqlx::query_as::<_, Device>(
             "SELECT d.id, d.name, d.platform, d.created_at, d.last_seen_at, \
@@ -135,8 +117,6 @@ impl Db {
         Ok(devices)
     }
 
-    /// The other users who may see the devices of `user` with visibility `users`, keyed by
-    /// device.
     pub async fn device_viewers(&self, user: UserId) -> Result<Vec<(Uuid, UserRef)>, DbError> {
         let rows = sqlx::query_as::<_, (Uuid, UserId, String)>(
             "SELECT v.device_id, u.id, u.username FROM device_viewers v \
@@ -151,11 +131,6 @@ impl Db {
             .collect())
     }
 
-    /// Sets who can see a device of `user`. `viewers` is kept only for
-    /// [`DeviceVisibility::Users`]; `Invalid` when it names `user`, an unknown user or a user
-    /// of another tenant.
-    /// Returns the users who could see the device before or can see it now, so their lists
-    /// of targets can be refreshed.
     pub async fn set_device_visibility(
         &self,
         user: UserId,
@@ -225,8 +200,6 @@ impl Db {
         Ok(affected)
     }
 
-    /// The devices `viewer` may send files to: their own ones first, then those of other
-    /// users by username.
     pub async fn transfer_targets(&self, viewer: UserId) -> Result<Vec<TargetDevice>, DbError> {
         let devices = sqlx::query_as::<_, TargetDevice>(concat!(
             "SELECT d.user_id AS owner_id, u.username AS owner_name, d.id, d.name, d.platform, \
@@ -242,7 +215,6 @@ impl Db {
         Ok(devices)
     }
 
-    /// Whether `viewer` may send files to the device `id` of `owner`.
     pub async fn can_send_to(
         &self,
         viewer: UserId,
@@ -262,7 +234,6 @@ impl Db {
         Ok(visible)
     }
 
-    /// Renames a device of `user`.
     pub async fn rename_device(&self, user: UserId, id: Uuid, name: &str) -> Result<(), DbError> {
         let renamed = sqlx::query("UPDATE devices SET name = $3 WHERE user_id = $1 AND id = $2")
             .bind(user)
@@ -277,7 +248,6 @@ impl Db {
         }
     }
 
-    /// Marks a device of `user` as seen now.
     pub async fn touch_device(&self, user: UserId, id: Uuid) -> Result<(), DbError> {
         sqlx::query("UPDATE devices SET last_seen_at = now() WHERE user_id = $1 AND id = $2")
             .bind(user)
@@ -287,8 +257,6 @@ impl Db {
         Ok(())
     }
 
-    /// Forgets devices that have no live session and were last seen before `seen_before`,
-    /// returning how many were removed.
     pub async fn prune_devices(&self, seen_before: OffsetDateTime) -> Result<u64, DbError> {
         let pruned = sqlx::query(
             "DELETE FROM devices d WHERE d.last_seen_at < $1 \
@@ -301,8 +269,6 @@ impl Db {
         Ok(pruned.rows_affected())
     }
 
-    /// Ends every session of a device of `user`. The device stays in the list until
-    /// [`Db::prune_devices`] forgets it.
     pub async fn sign_out_device(&self, user: UserId, id: Uuid) -> Result<(), DbError> {
         let mut tx = self.pool().begin().await?;
         sqlx::query_scalar::<_, i32>("SELECT 1 FROM devices WHERE user_id = $1 AND id = $2")
@@ -319,9 +285,6 @@ impl Db {
         Ok(())
     }
 
-    /// Forgets a device of `user` now: its sessions, who could see it and the transfers sent
-    /// to it go with it. It comes back if it signs in again.
-    /// Returns the other users who could see it, so their lists of targets can be refreshed.
     pub async fn remove_device(&self, user: UserId, id: Uuid) -> Result<Vec<UserId>, DbError> {
         let mut tx = self.pool().begin().await?;
         let visibility = sqlx::query_scalar::<_, DeviceVisibility>(

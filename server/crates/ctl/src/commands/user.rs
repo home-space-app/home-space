@@ -1,5 +1,3 @@
-//! `homespace-ctl user`: managing the users of a tenant.
-
 use anyhow::{Context, Result};
 
 use db::{Db, PasswordSet, TenantId, User};

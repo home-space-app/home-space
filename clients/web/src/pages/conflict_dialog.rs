@@ -5,9 +5,6 @@ use protocol::{Conflict, Node, OnConflict};
 
 use crate::locale::short_date;
 
-/// Lists files that clash at a destination and asks what to do with them.
-///
-/// `on_choose` is called with the chosen mode, or `None` when the dialog is cancelled.
 #[component]
 pub fn ConflictDialog(
     title: String,

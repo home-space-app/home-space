@@ -1,6 +1,3 @@
-//! OpenID Connect relying party: sends users to an identity provider (Auth0, Keycloak, ...)
-//! and verifies who comes back. Sessions are still issued by [`crate::AuthService`].
-
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use openidconnect::{
     AuthenticationFlow, AuthorizationCode, ClientId, ClientSecret, CsrfToken, EndpointMaybeSet,
@@ -21,8 +18,6 @@ const LOOPBACK_REDIRECT_PATH: &str = "/callback";
 const CHALLENGE_LEN: usize = 43;
 const MIN_VERIFIER_LEN: usize = 43;
 const MAX_VERIFIER_LEN: usize = 128;
-/// The longest app address taken. The longest real one, `http://[::1]:65535/callback`, is
-/// 27 bytes; the rest of the room is to spare. Kept in step with the `browser_logins` check.
 pub(crate) const MAX_NATIVE_REDIRECT_LEN: usize = 128;
 
 type Client = CoreClient<
@@ -34,25 +29,18 @@ type Client = CoreClient<
     EndpointMaybeSet,
 >;
 
-/// Settings for the identity provider.
 #[derive(Clone, Debug)]
 pub struct OidcConfig {
-    /// Issuer URL; `/.well-known/openid-configuration` is read from it.
     pub issuer: String,
     pub client_id: String,
     pub client_secret: Option<String>,
     pub scopes: Vec<String>,
-    /// Externally reachable origin of this server, e.g. `https://files.example.com`.
     pub public_url: String,
-    /// When set, only members of this group may sign in.
     pub required_group: Option<String>,
-    /// Name of the ID token claim that lists the user's groups.
     pub groups_claim: String,
-    /// Name shown on the sign-in button.
     pub display_name: String,
 }
 
-/// Who the provider says has signed in.
 #[derive(Clone, Debug)]
 pub struct Identity {
     pub issuer: String,
@@ -61,7 +49,6 @@ pub struct Identity {
     pub email: Option<String>,
 }
 
-/// A request to the provider's authorization endpoint.
 #[derive(Clone, Debug)]
 pub struct Authorization {
     pub url: String,
@@ -69,7 +56,6 @@ pub struct Authorization {
     pub pkce_verifier: String,
 }
 
-/// Talks to one OpenID Connect provider.
 #[derive(Clone)]
 pub struct OidcService {
     client: Client,
@@ -86,10 +72,8 @@ impl std::fmt::Debug for OidcService {
 }
 
 impl OidcService {
-    /// Reads the provider's discovery document; fails if it is unreachable or invalid.
     pub async fn discover(config: OidcConfig) -> Result<Self, AuthError> {
         let http = reqwest::ClientBuilder::new()
-            // Following redirects would open the discovery and token requests to SSRF.
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(oidc_error)?;
@@ -119,18 +103,14 @@ impl OidcService {
         &self.config.issuer
     }
 
-    /// Whether `redirect` may receive the login code. See [`is_allowed_redirect`].
     pub fn allows_redirect(&self, redirect: &str) -> bool {
         is_allowed_redirect(&self.config.public_url, redirect)
     }
 
-    /// This server's own web client callback, where a browser goes when the sign-in it came
-    /// back from is no longer known.
     pub fn web_redirect(&self) -> String {
         web_redirect_url(&self.config.public_url)
     }
 
-    /// Builds the URL that sends the user to the provider, tagged with `state`.
     pub fn authorize(&self, state: &str) -> Authorization {
         let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
         let state = state.to_owned();
@@ -142,7 +122,6 @@ impl OidcService {
                 Nonce::new_random,
             )
             .set_pkce_challenge(challenge);
-        // The library always requests `openid`; asking twice is sloppy and some providers object.
         for scope in self.config.scopes.iter().filter(|scope| *scope != "openid") {
             request = request.add_scope(Scope::new(scope.clone()));
         }
@@ -154,8 +133,6 @@ impl OidcService {
         }
     }
 
-    /// Redeems the authorization `code` and verifies the ID token (signature, issuer,
-    /// audience, expiry and `nonce`), then applies the group restriction.
     pub async fn complete(
         &self,
         code: &str,
@@ -179,8 +156,6 @@ impl OidcService {
                 &Nonce::new(nonce.to_owned()),
             )
             .map_err(oidc_error)?;
-        // The claims were verified above, so the raw payload can be read for the groups, which
-        // are a provider specific claim.
         if let Some(required) = &self.config.required_group {
             let groups = claim_values(&id_token.to_string(), &self.config.groups_claim);
             if !groups.iter().any(|group| same_group(group, required)) {
@@ -215,22 +190,10 @@ fn web_redirect_url(public_url: &str) -> String {
     format!("{}{WEB_REDIRECT_PATH}", public_url.trim_end_matches('/'))
 }
 
-/// Whether a client may be sent the login code at `redirect`: this server's own web client, the
-/// mobile apps' fixed address, or a loopback address for desktop apps (RFC 8252). Anything else
-/// would let a crafted link send the code to an attacker. Another app on a phone could claim the
-/// mobile address, as it could a loopback port on a computer, but the code is useless to it
-/// without the PKCE verifier.
 pub fn is_allowed_redirect(public_url: &str, redirect: &str) -> bool {
     redirect == web_redirect_url(public_url) || native_app(redirect).is_some()
 }
 
-/// The kind of app `redirect` belongs to, when it is an app's address: the mobile apps' fixed
-/// address or a desktop app's loopback address (RFC 8252). `None` for anything else, the web
-/// client's own address included.
-///
-/// A loopback address is taken only as written the way it is read back: a URL parser forgives
-/// leading zeros, `..` segments, tabs and line breaks, which would let a short address hide in a
-/// very long string that the server then stores and sends the browser to.
 pub(crate) fn native_app(redirect: &str) -> Option<BrowserLoginApp> {
     if redirect == paths::MOBILE_OIDC_REDIRECT {
         return Some(BrowserLoginApp::Mobile);
@@ -250,12 +213,10 @@ pub(crate) fn native_app(redirect: &str) -> Option<BrowserLoginApp> {
     loopback.then_some(BrowserLoginApp::Desktop)
 }
 
-/// Whether `challenge` looks like an unpadded base64url SHA-256 digest.
 pub fn is_valid_challenge(challenge: &str) -> bool {
     challenge.len() == CHALLENGE_LEN && challenge.bytes().all(is_base64url)
 }
 
-/// Whether `verifier` matches the S256 `challenge` (RFC 7636).
 pub fn verifier_matches(verifier: &str, challenge: &str) -> bool {
     (MIN_VERIFIER_LEN..=MAX_VERIFIER_LEN).contains(&verifier.len())
         && verifier
@@ -268,7 +229,6 @@ fn is_base64url(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
 }
 
-/// String values of `claim` in a JWT's payload; the claim may be one string or a list.
 fn claim_values(jwt: &str, claim: &str) -> Vec<String> {
     let payload = jwt
         .split('.')
@@ -285,7 +245,6 @@ fn claim_values(jwt: &str, claim: &str) -> Vec<String> {
     }
 }
 
-/// Keycloak reports group paths such as `/family`; ignore the leading slash.
 fn same_group(actual: &str, required: &str) -> bool {
     actual.trim_start_matches('/') == required.trim_start_matches('/')
 }
@@ -406,7 +365,6 @@ mod tests {
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
         assert!(verifier_matches(&verifier, &challenge));
         assert!(!verifier_matches(&"c".repeat(50), &challenge));
-        // Too short to be a valid verifier, even though it hashes to its own challenge.
         let short = "d".repeat(10);
         let short_challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(short.as_bytes()));
         assert!(!verifier_matches(&short, &short_challenge));

@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 
 use super::BACKGROUND_ARG;
 
-/// The launch agent's label, which is the app's bundle identifier, and its file's name.
 const LABEL: &str = "io.github.indomitable.home-space";
 
 pub async fn set(enabled: bool) -> Result<(), String> {
@@ -11,14 +10,11 @@ pub async fn set(enabled: bool) -> Result<(), String> {
         .then(super::installed_exe)
         .transpose()?
         .map(|exe| agent(&exe));
-    // It runs from the next login on: loading it now would only start a second app, which
-    // would hand over to this one.
     tokio::task::spawn_blocking(move || super::write_file(&path, contents))
         .await
         .map_err(|err| err.to_string())?
 }
 
-/// `~/Library/LaunchAgents/io.github.indomitable.home-space.plist`.
 fn agent_path() -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME")?);
     Some(
@@ -28,8 +24,6 @@ fn agent_path() -> Option<PathBuf> {
     )
 }
 
-/// The launch agent that starts `exe` in the background when the user logs in, and only
-/// then: it neither keeps the app running nor starts it again once it quits.
 fn agent(exe: &Path) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -56,7 +50,6 @@ fn agent(exe: &Path) -> String {
     )
 }
 
-/// `text` as the content of an XML element.
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")

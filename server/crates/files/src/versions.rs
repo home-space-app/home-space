@@ -1,12 +1,9 @@
-//! The previous versions of a user's files.
-
 use tokio::fs;
 
 use db::{FileVersion, Node, NodeId, UserId};
 
 use crate::{FilesError, content::ContentStore};
 
-/// The previous versions of a user's files.
 #[derive(Clone, Debug)]
 pub struct VersionService {
     pub(crate) content: ContentStore,
@@ -17,7 +14,6 @@ impl VersionService {
         Self { content }
     }
 
-    /// Lists the previous versions of a file, newest first.
     pub async fn versions(
         &self,
         owner: UserId,
@@ -26,7 +22,6 @@ impl VersionService {
         Ok(self.content.db.list_versions(owner, id).await?)
     }
 
-    /// Opens a previous version of a file for download.
     pub async fn download_version(
         &self,
         owner: UserId,
@@ -39,7 +34,6 @@ impl VersionService {
         Ok((node, meta, file))
     }
 
-    /// Deletes a previous version and its stored content.
     pub async fn delete_version(
         &self,
         owner: UserId,

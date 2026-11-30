@@ -1,6 +1,3 @@
-//! Storing content in a file: a new file, a new version, or an older version kept beside the
-//! current content.
-
 use time::OffsetDateTime;
 
 use db::{Db, NewContent, Node, NodeId, NodeKind, Tx, UserId};
@@ -11,11 +8,6 @@ use super::{
 };
 use crate::FilesError;
 
-/// Stores `content` as the file `name` in `parent`.
-///
-/// A free name creates the file. A taken one gets the content as described for
-/// [`ContentFate`], or, with [`StoreOptions::keep_both`], a free numbered name instead, unless
-/// the file there is [`StoreOptions::version_of`] or holds the same content already.
 pub(crate) async fn store_file(
     db: &Db,
     owner: UserId,
@@ -49,7 +41,6 @@ pub(crate) async fn store_file(
     Ok(outcome)
 }
 
-/// Stores `content` in the existing file `id`, as described for [`ContentFate`].
 pub(crate) async fn replace_content(
     db: &Db,
     owner: UserId,
@@ -67,10 +58,6 @@ pub(crate) async fn replace_content(
     Ok(outcome)
 }
 
-/// Where a file goes that must not become a version of a different one: `name`, or else
-/// `name (1).ext`, `name (2).ext` and so on, up to the first free name. Identical content at any
-/// of them is that same file arriving again, such as a retry after a lost response, and is
-/// returned instead. Returns the name it goes under.
 async fn place_beside(
     tx: &mut Tx,
     parent: Option<NodeId>,
@@ -103,7 +90,6 @@ async fn apply_content(
     let outcome = match ContentFate::of(&file, content) {
         ContentFate::Unchanged => StoreOutcome::Unchanged(file),
         ContentFate::Older(at) => {
-            // The older content takes the current number; the current one moves up.
             let archived = tx
                 .insert_version(file.id, file.version, content, at)
                 .await?;

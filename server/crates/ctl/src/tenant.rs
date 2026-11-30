@@ -1,12 +1,7 @@
-//! Finding the tenant a command is about from `--tenant`.
-
 use anyhow::{Context, Result};
 
 use db::{Db, TenantDomain, TenantId};
 
-/// The tenant `arg` names, by id or domain. Without `arg`, tenant 1 while it is the only
-/// tenant; once there are several, `--tenant` is required so that a script cannot change the
-/// wrong one.
 pub async fn resolve(db: &Db, arg: Option<&str>) -> Result<TenantId> {
     let tenants: Vec<TenantId> = db
         .list_tenants()

@@ -1,8 +1,3 @@
-//! Turns file names, content and user queries into index terms.
-//!
-//! Postgres' own text parser keeps `IMG_2024-holidayPhoto.jpg` in awkward pieces, so terms are
-//! produced here and indexed with the `simple` configuration.
-
 use std::collections::HashSet;
 
 const MAX_QUERY_TERMS: usize = 16;
@@ -67,8 +62,6 @@ fn push_unique(terms: &mut Vec<String>, seen: &mut HashSet<String>, term: String
     }
 }
 
-/// Space-separated index terms for text: every word, its camelCase and letter/digit parts, at
-/// most `max_terms` distinct terms.
 pub fn index_terms(text: &str, max_terms: usize) -> String {
     let mut terms = Vec::<String>::new();
     let mut seen = HashSet::<String>::new();
@@ -88,9 +81,6 @@ pub fn index_terms(text: &str, max_terms: usize) -> String {
     terms.join(" ")
 }
 
-/// A `tsquery` requiring every typed word (as a prefix) to match, or `None` for a blank query.
-///
-/// Terms are alphanumeric only, so user input cannot inject `tsquery` operators.
 pub fn tsquery(input: &str) -> Option<String> {
     let mut seen = HashSet::<String>::new();
     let terms = runs(input)

@@ -1,7 +1,3 @@
-//! The user's own settings: profile, password, storage and, for administrators, the check for
-//! new versions. Devices and share links are the
-//! other tabs.
-
 use leptos::{ev::SubmitEvent, prelude::*, task::spawn_local};
 use leptos_router::components::A;
 
@@ -25,7 +21,6 @@ use crate::{
     update::{checks, set_checks},
 };
 
-/// The heading and tabs shared by every settings page.
 #[component]
 pub fn SettingsHeader() -> impl IntoView {
     view! {
@@ -89,7 +84,6 @@ pub fn SettingsPage(auth: Auth) -> impl IntoView {
     }
 }
 
-/// Whether this browser asks GitHub for the latest release, to tell the administrator.
 #[component]
 fn UpdatesCard() -> impl IntoView {
     let on = RwSignal::new(checks());
@@ -148,10 +142,8 @@ fn ProfileCard(auth: Auth) -> impl IntoView {
     }
 }
 
-/// The shortest password the server accepts.
 const MIN_PASSWORD_LEN: usize = 8;
 
-/// What is wrong with the form before it is sent, if anything.
 pub fn password_problem(current: &str, new: &str, confirm: &str) -> Option<&'static str> {
     if current.is_empty() {
         Some("Enter your current password.")
@@ -166,7 +158,6 @@ pub fn password_problem(current: &str, new: &str, confirm: &str) -> Option<&'sta
     }
 }
 
-/// A server message as a sentence: capital first letter and a full stop.
 fn sentence(message: &str) -> String {
     let mut chars = message.chars();
     let mut text: String = chars
@@ -241,7 +232,6 @@ fn PasswordCard(auth: Auth) -> impl IntoView {
                 </p>
             </Show>
             <form class="password-form" on:submit=submit>
-                // Lets password managers file the new password under the right account.
                 <input
                     type="text"
                     autocomplete="username"

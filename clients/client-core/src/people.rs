@@ -1,8 +1,5 @@
-//! Picking people on the server.
-
 use protocol::UserRef;
 
-/// The users whose name contains `query`, ignoring case.
 pub fn matching<'a>(users: &'a [UserRef], query: &str) -> Vec<&'a UserRef> {
     let query = query.trim().to_lowercase();
     users

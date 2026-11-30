@@ -1,9 +1,3 @@
-//! File content: age v1 with the folder's X25519 recipient.
-//!
-//! Encrypting needs only the public recipient, so uploads need no key. Decrypting uses the
-//! identity once, to unwrap the file key in the header; the returned reader holds only that
-//! file's payload key, so the folder keys can be dropped right after.
-
 use std::io::{self, Read, Write};
 
 use age::stream::{StreamReader, StreamWriter};
@@ -11,27 +5,19 @@ pub use age::x25519::{Identity, Recipient};
 
 use crate::{ContentError, Result};
 
-/// Every age v1 file starts with this line; the server checks it on uploads into protected
-/// folders.
 pub const AGE_HEADER_PREFIX: &[u8] = b"age-encryption.org/v1\n";
-/// Room for the age header and the per-chunk tags of a small file, so encrypting a buffer does
-/// not reallocate.
 const AGE_OVERHEAD_HINT: usize = 256;
 
-/// Whether `prefix` (the first bytes of a blob) starts like an age v1 file.
 pub fn looks_like_age(prefix: &[u8]) -> bool {
     prefix.starts_with(AGE_HEADER_PREFIX)
 }
 
-/// A folder's recipient from its text form (`age1…`).
 pub fn parse_recipient(text: &str) -> Result<Recipient> {
     text.trim()
         .parse()
         .map_err(|reason| ContentError::Recipient(reason).into())
 }
 
-/// A writer that encrypts into `output`. Call [`StreamWriter::finish`] at the end, or the last
-/// chunk is missing and the file does not decrypt.
 pub fn encryptor<W: Write>(recipient: &Recipient, output: W) -> Result<StreamWriter<W>> {
     let encryptor =
         age::Encryptor::with_recipients(std::iter::once(recipient as &dyn age::Recipient))
@@ -39,7 +25,6 @@ pub fn encryptor<W: Write>(recipient: &Recipient, output: W) -> Result<StreamWri
     Ok(encryptor.wrap_output(output)?)
 }
 
-/// Encrypts all of `input` into `output`, streaming; returns the plaintext size.
 pub fn encrypt<R: Read, W: Write>(recipient: &Recipient, mut input: R, output: W) -> Result<u64> {
     let mut writer = encryptor(recipient, output)?;
     let size = io::copy(&mut input, &mut writer)?;
@@ -47,15 +32,12 @@ pub fn encrypt<R: Read, W: Write>(recipient: &Recipient, mut input: R, output: W
     Ok(size)
 }
 
-/// Encrypts a buffer.
 pub fn encrypt_bytes(recipient: &Recipient, plain: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(plain.len() + AGE_OVERHEAD_HINT);
     encrypt(recipient, plain, &mut out)?;
     Ok(out)
 }
 
-/// Opens an age file. The reader decrypts as it is read; with an `input` that implements `Seek`
-/// it seeks too (range reads, for video), decrypting only the chunks it needs.
 pub fn decrypt<R: Read>(identity: &Identity, input: R) -> Result<StreamReader<R>> {
     let decryptor = age::Decryptor::new(input).map_err(ContentError::from)?;
     Ok(decryptor
@@ -63,15 +45,12 @@ pub fn decrypt<R: Read>(identity: &Identity, input: R) -> Result<StreamReader<R>
         .map_err(ContentError::from)?)
 }
 
-/// Decrypts a buffer.
 pub fn decrypt_bytes(identity: &Identity, encrypted: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(encrypted.len());
     decrypt(identity, encrypted)?.read_to_end(&mut out)?;
     Ok(out)
 }
 
-/// Whether `input` is an age file this identity opens: its header unwraps with it. Reads only
-/// the header. A plain file, or one encrypted to someone else, is not.
 pub fn opens_with<R: Read>(identity: &Identity, input: R) -> bool {
     age::Decryptor::new(input)
         .and_then(|decryptor| decryptor.decrypt(std::iter::once(identity as &dyn age::Identity)))

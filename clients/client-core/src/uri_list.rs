@@ -1,29 +1,15 @@
-//! Links sent to a device: a `text/uri-list` file (RFC 2483), and opening one of them.
-//!
-//! A received list is opened only after the user has seen the link: [`first_openable`] skips
-//! schemes known to run code or reach local files, and the clients show a [`LinkPreview`] to
-//! confirm, for whatever this list misses.
-
 use protocol::TransferSummary;
 
-/// The media type of a list of links.
 pub const URI_LIST: &str = "text/uri-list";
 
-/// The extension of a list of links sent as a file.
 pub const URI_LIST_EXTENSION: &str = "uris";
 
-/// The largest file a client reads into memory to open it.
 pub const OPEN_MAX_BYTES: u64 = 50 * 1024 * 1024;
 
-/// The longest link a client offers to open.
 const MAX_URI_CHARS: usize = 8 * 1024;
 
-/// The media types a client can open from a transfer.
 const OPENABLE: &[&str] = &[URI_LIST];
 
-/// Schemes never handed to the system: they run script, read local or app-private files, or
-/// start programs. Anything starting with `ms-` is refused too, for the Windows handlers
-/// (`ms-msdt`, `ms-officecmd`, …) that have been used to run code.
 const BLOCKED_SCHEMES: &[&str] = &[
     "javascript",
     "vbscript",
@@ -46,23 +32,15 @@ const BLOCKED_SCHEMES: &[&str] = &[
     "shell",
 ];
 
-/// A link about to be opened, as the confirmation shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkPreview {
-    /// The link as it will be opened.
     pub uri: String,
-    /// Lowercase, e.g. `https` or `spotify`.
     pub scheme: String,
-    /// The host in ASCII, so a look-alike name shows as `xn--…`; `None` when the link has none.
     pub host: Option<String>,
-    /// Whether it opens in a browser (`http` or `https`) rather than another app.
     pub web: bool,
-    /// How many more links the list holds; only the first one opens.
     pub others: usize,
 }
 
-/// The type of a media type without its parameters, lowercase: `text/uri-list; charset=utf-8`
-/// gives `text/uri-list`.
 pub fn mime_essence(mime: &str) -> String {
     mime.split(';')
         .next()
@@ -71,7 +49,6 @@ pub fn mime_essence(mime: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// Whether a transfer is a list of links.
 pub fn is_uri_list(transfer: &TransferSummary) -> bool {
     transfer
         .mime
@@ -79,8 +56,6 @@ pub fn is_uri_list(transfer: &TransferSummary) -> bool {
         .is_some_and(|mime| mime_essence(mime) == URI_LIST)
 }
 
-/// Whether a client may offer to open a transfer: one file, small enough to read into memory, of
-/// a type it can open.
 pub fn can_open(transfer: &TransferSummary) -> bool {
     transfer.item_count == 1
         && transfer.file_count == 1
@@ -91,15 +66,12 @@ pub fn can_open(transfer: &TransferSummary) -> bool {
             .is_some_and(|mime| OPENABLE.contains(&mime_essence(mime).as_str()))
 }
 
-/// The links as a `text/uri-list` body.
 pub fn encode(uris: &[String]) -> String {
     let mut body = uris.join("\r\n");
     body.push_str("\r\n");
     body
 }
 
-/// The links of a text that is nothing but links, one per line; `None` when anything else is in
-/// it, such as words around a link, so that nothing of it is lost by sending it as links.
 pub fn as_uri_list(text: &str) -> Option<Vec<String>> {
     let uris: Vec<String> = text
         .lines()
@@ -110,7 +82,6 @@ pub fn as_uri_list(text: &str) -> Option<Vec<String>> {
     (!uris.is_empty()).then_some(uris)
 }
 
-/// The links of a `text/uri-list` body, without comments and blank lines.
 pub fn parse(body: &[u8]) -> Vec<String> {
     String::from_utf8_lossy(body)
         .lines()
@@ -120,7 +91,6 @@ pub fn parse(body: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// The first link of a `text/uri-list` body that may be opened, with how many others it holds.
 pub fn first_openable(body: &[u8]) -> Option<LinkPreview> {
     let uris = parse(body);
     let others = uris.len().saturating_sub(1);
@@ -129,8 +99,6 @@ pub fn first_openable(body: &[u8]) -> Option<LinkPreview> {
         .map(|uri| preview(uri, others))
 }
 
-/// Whether a link may be handed to the system: an absolute link of a scheme not blocked, with
-/// no spaces or control characters.
 pub fn is_safe_to_open(uri: &str) -> bool {
     if uri.chars().count() > MAX_URI_CHARS || !is_uri(uri) {
         return false;
@@ -139,7 +107,6 @@ pub fn is_safe_to_open(uri: &str) -> bool {
     !scheme.starts_with("ms-") && !BLOCKED_SCHEMES.contains(&scheme.as_str())
 }
 
-/// How a link is shown before it opens.
 pub fn preview(uri: String, others: usize) -> LinkPreview {
     let scheme = scheme(&uri).unwrap_or_default().to_ascii_lowercase();
     let host = url::Url::parse(&uri)
@@ -155,14 +122,11 @@ pub fn preview(uri: String, others: usize) -> LinkPreview {
     }
 }
 
-/// An absolute link: a scheme, a colon and something after it, with no whitespace or control
-/// characters anywhere.
 fn is_uri(text: &str) -> bool {
     scheme(text).is_some_and(|scheme| text.len() > scheme.len() + 1)
         && !text.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
-/// The scheme of a link, as written: a letter, then letters, digits, `+`, `-` or `.`.
 fn scheme(text: &str) -> Option<&str> {
     let (scheme, _) = text.split_once(':')?;
     let mut chars = scheme.chars();

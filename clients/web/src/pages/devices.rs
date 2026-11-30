@@ -27,7 +27,6 @@ const SIGN_OUT: &str = "Sign out";
 const REMOVE: &str = "Remove";
 const SIGN_OUT_HINT: &str = "It has to sign in again to sync.";
 
-/// What the user asked to do to a device, waiting for them to confirm it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ending {
     SignOut,
@@ -57,7 +56,6 @@ impl Ending {
     }
 }
 
-/// A device being renamed and the name typed so far.
 #[derive(Clone, PartialEq, Eq)]
 struct Renaming {
     id: Uuid,
@@ -263,8 +261,6 @@ fn DeviceRow(
         Some(version) => format!("{kind} · {state} · {visibility} · {version}"),
         None => format!("{kind} · {state} · {visibility}"),
     };
-    // The current device signs out with the account menu; one that is signed out and left
-    // nothing behind has nothing to end.
     let can_sign_out = !device.current && (device.signed_in || device.uploads > 0);
     let icon = platform_icon(&device.platform);
     let state_class = if device.online || device.signed_in {
@@ -291,7 +287,6 @@ fn DeviceRow(
     };
     let ask_sign_out = ask(Ending::SignOut);
     let ask_remove = ask(Ending::Remove);
-    // The current device leaves with the account menu instead.
     let can_remove = !device.current;
     let choose_visibility = {
         let device = device.clone();

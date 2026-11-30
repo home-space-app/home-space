@@ -1,8 +1,3 @@
-//! The settings page. For now its Account tab: the profile, changing the password, and two-factor
-//! sign-in with the authenticator app, the recovery codes, the sign-in keys, and the encryption
-//! keys that open the protected folders. Adding a passkey or a sign-in key happens in the web
-//! app, which can ask the system for one; everything else happens here.
-
 use std::path::PathBuf;
 
 use iced::{
@@ -46,28 +41,22 @@ const TAB_GAP: f32 = 24.0;
 const TAB_ICON_GAP: f32 = 8.0;
 const QR_CELL: f32 = 4.0;
 const ROW_PADDING: [f32; 2] = [10.0, 12.0];
-/// Few enough recovery codes left to suggest making new ones.
 const FEW_RECOVERY_CODES: u32 = 3;
 const CODES_FILE: &str = "home-space-recovery-codes.txt";
 const CONFIRM_INPUT: &str = "settings-confirm";
 const APP_CODE_INPUT: &str = "settings-app-code";
 const RENAME_INPUT: &str = "settings-rename";
 
-/// A field of the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     CurrentPassword,
     NewPassword,
     RepeatPassword,
-    /// The code from the authenticator app being set up.
     AppCode,
-    /// The password or code that confirms it is the user.
     Confirmation,
-    /// The new name of a sign-in key.
     KeyName,
 }
 
-/// What the page asks the server that may need the user to confirm it is them first.
 #[derive(Debug, Clone)]
 pub enum Action {
     StartApp,
@@ -80,7 +69,6 @@ pub enum Action {
 
 #[cfg(test)]
 impl State {
-    /// Takes in `message` with a client that reaches nothing, for what needs no server.
     fn update_offline(&mut self, message: Message) -> Outcome {
         self.update(&Client::new("http://localhost"), message)
     }
@@ -90,7 +78,6 @@ impl State {
     }
 }
 
-/// What the server answered an [Action].
 #[derive(Debug, Clone)]
 pub enum Reply {
     Enrolment(TotpEnrolment),
@@ -98,18 +85,14 @@ pub enum Reply {
     Done,
 }
 
-/// A tab of the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
-    /// The account on the server.
     Account,
-    /// What the app does on this computer.
     Computer,
 }
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    /// Shows a tab.
     Tab(Tab),
     Computer(computer::Message),
     Input(Field, String),
@@ -119,9 +102,7 @@ pub enum Message {
     Ran(Action, Result<Reply, ApiError>),
     Confirm,
     Confirmed(Result<(), ApiError>),
-    /// Leaves the question asked, the confirmation, a rename or a removal.
     Cancel,
-    /// Asks before removing the authenticator app, or stops asking.
     AskRemoveApp(bool),
     CancelApp,
     CopyCodes,
@@ -131,9 +112,7 @@ pub enum Message {
     KeysLoaded(Result<Vec<WebAuthnKey>, ApiError>),
     VaultLoaded(Result<Option<Vault>, ApiError>),
     StartRename(Uuid),
-    /// Asks before removing a sign-in key.
     AskRemoveKey(Uuid),
-    /// Opens the settings in the web app, to add a passkey or a sign-in key.
     OpenWeb,
     AddEncryptionKey,
     RemoveEncryptionKey(Uuid),
@@ -141,40 +120,31 @@ pub enum Message {
 }
 
 impl Message {
-    /// Whether the message changes how the tray icon is drawn.
     pub fn changes_tray_icon(&self) -> bool {
         matches!(self, Self::Computer(computer::Message::SetMonochrome(_)))
     }
 }
 
-/// What the page asks of the browser.
 pub enum Outcome {
     Task(Task<Message>),
-    /// The account changed, such as its second factors: the browser reads it again.
     MeChanged(Task<Message>),
-    /// Opens a dialog about the encryption keys.
     KeyDialog(Box<protect::Dialog>, Task<protect::Message>),
-    /// Opens the settings in the web app.
     OpenWeb,
 }
 
-/// Where the authenticator app part is.
 enum App {
     Overview,
-    /// A new app's secret, waiting for its first code.
     Adding {
         enrolment: TotpEnrolment,
         qr: Option<qr_code::Data>,
         code: String,
     },
-    /// Recovery codes to write down, shown once.
     Codes {
         codes: Vec<String>,
         saved_to: Option<PathBuf>,
     },
 }
 
-/// The question the server asked before an action: the user confirms it is them.
 struct Confirming {
     action: Action,
     message: String,
@@ -184,13 +154,11 @@ struct Confirming {
     error: Option<String>,
 }
 
-/// A sign-in key being renamed.
 struct Renaming {
     id: Uuid,
     name: String,
 }
 
-/// The password form.
 #[derive(Default)]
 struct Password {
     current: String,
@@ -201,11 +169,9 @@ struct Password {
     changed: bool,
 }
 
-/// The settings page.
 pub struct State {
     tab: Tab,
     computer: computer::State,
-    /// The server's host, against which the sign-in keys made for another address are told.
     host: String,
     two_factor: bool,
     passkeys: bool,
@@ -219,12 +185,10 @@ pub struct State {
     keys: Vec<WebAuthnKey>,
     renaming: Option<Renaming>,
     removing: Option<Uuid>,
-    /// The encryption keys' vault: \`None\` while it loads, \`Some(None)\` before the first key.
     vault: Option<Option<Vault>>,
 }
 
 impl State {
-    /// Opens the page and reads what it shows.
     pub fn open(client: &Client) -> (Self, Task<Message>) {
         let host = url::Url::parse(client.base_url())
             .ok()
@@ -263,7 +227,6 @@ impl State {
         Task::perform(async move { client.vault().await }, Message::VaultLoaded)
     }
 
-    /// Reads the encryption keys again, after a dialog may have changed them.
     pub fn reload_vault(&mut self, client: &Client) -> Task<Message> {
         if self.encryption {
             self.load_vault(client)
@@ -272,7 +235,6 @@ impl State {
         }
     }
 
-    /// Whether something waits for an answer, which Escape leaves first.
     pub fn is_asking(&self) -> bool {
         self.confirming.is_some()
             || self.renaming.is_some()
@@ -280,7 +242,6 @@ impl State {
             || self.asking_app_removal
     }
 
-    /// The dialog confirming it is the user, while it is open.
     pub fn dialog(&self) -> Option<Element<'_, Message>> {
         self.confirming.as_ref().map(confirm_dialog)
     }
@@ -492,7 +453,6 @@ impl State {
         )
     }
 
-    /// Takes in what the server answered an action.
     fn ran(&mut self, client: &Client, action: Action, result: Result<Reply, ApiError>) -> Outcome {
         self.busy = false;
         let reply = match result {
@@ -523,7 +483,6 @@ impl State {
                 };
                 Outcome::Task(operation::focus(APP_CODE_INPUT))
             }
-            // Confirming an app on an account that has a key already brings no new codes.
             Reply::Codes(RecoveryCodes { codes }) => {
                 self.app = if codes.is_empty() {
                     App::Overview
@@ -543,7 +502,6 @@ impl State {
         }
     }
 
-    /// Confirms it is the user with what they typed, then runs the action again.
     fn confirm(&mut self, client: &Client) -> Task<Message> {
         let Some(confirming) = &mut self.confirming else {
             return Task::none();
@@ -872,7 +830,6 @@ impl State {
                 column![intro, small("Loading…".to_owned())],
             );
         };
-        // Phones' keys too, which only their phone uses but any client may remove.
         let keys: Vec<_> = vault
             .as_ref()
             .map(|vault| {
@@ -970,7 +927,6 @@ impl State {
 
 const TWO_FACTOR: &str = "Two-factor sign-in and passkeys";
 
-/// The tabs of the page; only Account for now.
 fn tabs<'a>(shown: Tab) -> Element<'a, Message> {
     let tab = |icon: Icon, label: &'a str, tab: Tab| -> Element<'a, Message> {
         let on = tab == shown;
@@ -1066,7 +1022,6 @@ fn profile_card(me: &Me) -> Element<'_, Message> {
     )
 }
 
-/// The dialog asking the user to confirm it is them before the action they started.
 fn confirm_dialog(confirming: &Confirming) -> Element<'_, Message> {
     let by_password = confirming.methods.contains(&AuthMethod::Password);
     let by_code = confirming.methods.contains(&AuthMethod::Totp);
@@ -1116,7 +1071,6 @@ fn confirm_dialog(confirming: &Confirming) -> Element<'_, Message> {
     parts::dialog(parts::DIALOG_WIDTH, lines, buttons)
 }
 
-/// Recovery codes, shown once, with ways to keep them.
 fn show_codes<'a>(
     codes: &'a [String],
     saved_to: Option<&'a std::path::Path>,
@@ -1160,14 +1114,12 @@ fn card<'a, M: 'a>(title: &'a str, body: Column<'a, M>) -> Element<'a, M> {
     .into()
 }
 
-/// A part of a card under its own heading.
 fn section<'a>(heading: &'a str, body: Column<'a, Message>) -> Element<'a, Message> {
     column![text(heading).font(theme::MEDIUM), body.spacing(GAP)]
         .spacing(SECTION_GAP)
         .into()
 }
 
-/// A key in a list: what it is, then what can be done with it.
 fn key_row<'a>(about: Column<'a, Message>, actions: Element<'a, Message>) -> Element<'a, Message> {
     container(
         row![about.width(Length::Fill), actions]
@@ -1198,7 +1150,6 @@ fn load_keys(client: &Client) -> Task<Message> {
     )
 }
 
-/// Asks the server for \`action\`.
 fn run(client: &Client, action: Action) -> Task<Message> {
     let client = client.clone();
     Task::perform(
@@ -1219,7 +1170,6 @@ fn run(client: &Client, action: Action) -> Task<Message> {
     )
 }
 
-/// Asks where to save the recovery codes, over the app's window, and writes them there.
 fn save_codes(codes: String) -> Task<Message> {
     crate::file_dialog::over_window(|dialog| dialog.set_file_name(CODES_FILE)).then(move |dialog| {
         let codes = codes.clone();
@@ -1239,7 +1189,6 @@ fn save_codes(codes: String) -> Task<Message> {
     })
 }
 
-/// What kind of key it is, and when it was added and last used.
 fn key_details(key: &WebAuthnKey) -> String {
     let kind = match key.kind {
         WebAuthnKind::Passkey => "Passkey",
@@ -1252,7 +1201,6 @@ fn key_details(key: &WebAuthnKey) -> String {
     format!("{kind} · added {} · {used}", short_date(key.created_at))
 }
 
-/// How many recovery codes are left, as a sentence.
 fn recovery_left(left: u32) -> String {
     match left {
         0 => "No recovery codes left. Make new ones so you can still sign in if you lose your \
@@ -1263,7 +1211,6 @@ fn recovery_left(left: u32) -> String {
     }
 }
 
-/// The key in groups of four, as apps show them, so it is easier to type.
 fn grouped(secret: &str) -> String {
     secret
         .as_bytes()
@@ -1273,7 +1220,6 @@ fn grouped(secret: &str) -> String {
         .join(" ")
 }
 
-/// A server message as a sentence: capitalised, with a full stop.
 fn sentence(message: &str) -> String {
     let mut chars = message.trim().chars();
     let Some(first) = chars.next() else {

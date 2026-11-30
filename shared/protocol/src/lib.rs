@@ -1,5 +1,3 @@
-//! Wire types shared by the home-space server and its clients.
-
 mod admin;
 mod auth;
 mod capabilities;

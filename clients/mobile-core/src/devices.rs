@@ -1,6 +1,3 @@
-//! The devices of the signed-in user: renaming them, choosing who can see them, signing them
-//! out and removing them.
-
 use std::time::SystemTime;
 
 use client_core::{
@@ -17,16 +14,11 @@ const INVALID_CODE: &str = "invalid";
 const EMPTY_NAME: &str = "A device needs a name.";
 const NOBODY_PICKED: &str = "Pick at least one user.";
 
-/// Who can see a device and send files to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum DeviceAudience {
-    /// Only the user the device belongs to.
     Owner,
-    /// Nobody, the owner included.
     Hidden,
-    /// The owner and the users picked.
     Users,
-    /// Everyone with an account on the server.
     Everyone,
 }
 
@@ -52,17 +44,13 @@ impl From<DeviceAudience> for DeviceVisibility {
     }
 }
 
-/// One choice of the visibility dialog, in the order the dialog lists them.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AudienceChoice {
     pub audience: DeviceAudience,
-    /// E.g. `Only you`.
     pub title: String,
-    /// What it means, under the title.
     pub hint: String,
 }
 
-/// Another user of the server.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct OtherUser {
     pub id: String,
@@ -78,36 +66,22 @@ impl From<UserRef> for OtherUser {
     }
 }
 
-/// A device of the signed-in user.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct UserDevice {
     pub id: String,
     pub name: String,
-    /// One of `protocol`'s `PLATFORM_*` values, or another short name.
     pub platform: String,
-    /// When the server last heard from it.
     pub last_seen_at: SystemTime,
     pub signed_in: bool,
-    /// Whether it is connected to the server right now.
     pub online: bool,
-    /// Whether this is the device that asked.
     pub current: bool,
     pub audience: DeviceAudience,
-    /// With [`DeviceAudience::Users`], the other users who can see it.
     pub visible_to: Vec<OtherUser>,
-    /// `Only you`, `Hidden`, `Everyone` or the names of the users.
     pub audience_label: String,
-    /// Whether it can be signed out from the list: not the current device, which signs out
-    /// with the account, and not one that is signed out with nothing left unfinished.
     pub can_sign_out: bool,
-    /// Asked before signing it out, saying what that cancels.
     pub sign_out_question: String,
-    /// Asked before removing it, saying what that cancels; see [`remove_device_hint`].
     pub remove_question: String,
-    /// The last client version it reported, e.g. `0.13.0`, or `Unknown`. `None` for a web
-    /// browser, which runs the server's version.
     pub version_label: Option<String>,
-    /// How its client fits this server, when its version is known.
     pub version_tone: Option<VersionTone>,
 }
 
@@ -139,7 +113,6 @@ impl From<Device> for UserDevice {
     }
 }
 
-/// The choices of the visibility dialog.
 #[uniffi::export]
 pub fn audience_choices() -> Vec<AudienceChoice> {
     VISIBILITIES
@@ -152,7 +125,6 @@ pub fn audience_choices() -> Vec<AudienceChoice> {
         .collect()
 }
 
-/// What removing a device does, under its `remove_question`.
 #[uniffi::export]
 pub fn remove_device_hint() -> String {
     REMOVE_DEVICE_HINT.to_owned()
@@ -160,15 +132,12 @@ pub fn remove_device_hint() -> String {
 
 #[uniffi::export]
 impl CoreClient {
-    /// The user's devices, the most recently seen first.
     pub async fn devices(&self) -> Result<Vec<UserDevice>, CoreError> {
         let inner = self.inner.clone();
         let devices = off_ui_thread(async move { inner.devices().await }).await?;
         Ok(devices.into_iter().map(UserDevice::from).collect())
     }
 
-    /// Renames one of the user's devices. The name is trimmed and cut to the server's limit;
-    /// fails without asking the server when nothing is left of it.
     pub async fn rename_device(&self, id: String, name: String) -> Result<(), CoreError> {
         let id = device_id(&id)?;
         let name = device_name(&name)?;
@@ -177,15 +146,12 @@ impl CoreClient {
         Ok(())
     }
 
-    /// The other users of the server, who a device can be made visible to.
     pub async fn other_users(&self) -> Result<Vec<OtherUser>, CoreError> {
         let inner = self.inner.clone();
         let users = off_ui_thread(async move { inner.users().await }).await?;
         Ok(users.into_iter().map(OtherUser::from).collect())
     }
 
-    /// Sets who can see one of the user's devices. `user_ids` count only with
-    /// [`DeviceAudience::Users`], which needs at least one.
     pub async fn set_device_audience(
         &self,
         id: String,
@@ -199,8 +165,6 @@ impl CoreClient {
         Ok(())
     }
 
-    /// Signs one of the user's devices out: ends its sessions and cancels its unfinished
-    /// uploads. It stays on the list, signed out.
     pub async fn sign_out_device(&self, id: String) -> Result<(), CoreError> {
         let id = device_id(&id)?;
         let inner = self.inner.clone();
@@ -208,8 +172,6 @@ impl CoreClient {
         Ok(())
     }
 
-    /// Signs one of the user's devices out and takes it off the list; the files sent to it are
-    /// declined. It comes back if it signs in again.
     pub async fn remove_device(&self, id: String) -> Result<(), CoreError> {
         let id = device_id(&id)?;
         let inner = self.inner.clone();

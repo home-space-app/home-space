@@ -1,9 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-/// Body of `GET /api/v1/health`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Health {
-    /// `ok` when the server and its database are up.
     pub status: String,
 }
 

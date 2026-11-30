@@ -1,6 +1,3 @@
-//! The page showing a file in a built-in viewer, picked by its MIME type in
-//! [`client_core::viewers`].
-
 pub(super) mod image;
 pub(super) mod pdf;
 pub(super) mod text;
@@ -44,7 +41,6 @@ const RELOAD: &str = "Reload";
 const PREVIOUS: &str = "Previous";
 const NEXT: &str = "Next";
 const NOT_LISTED: &str = "The other images of this folder could not be listed";
-/// Video opens with the system's player, so the desktop has no video viewer.
 const NO_PLAYER: &str = "This video opens with the system's player.";
 
 #[derive(Debug, Clone)]
@@ -54,18 +50,15 @@ pub enum Message {
     Pdf(pdf::Message),
     Edit,
     Cancel,
-    /// Drops the edits and shows the version that came from elsewhere.
     Reload,
     Save,
     Saved(Result<(Node, String), String>),
-    /// The files of the folder that the viewer steps through.
     Gallery(Result<Gallery, String>),
     Previous,
     Next,
     Close,
 }
 
-/// A file's metadata and content, as fetched for the viewer.
 #[derive(Debug, Clone)]
 pub struct Loaded {
     node: Node,
@@ -84,7 +77,6 @@ impl Loaded {
 
 #[cfg(test)]
 impl Message {
-    /// Typing `c` into the editor.
     pub fn typed(c: char) -> Self {
         use iced::widget::text_editor::{Action, Edit};
         Self::Text(text::Message::Action(Action::Edit(Edit::Insert(c))))
@@ -93,7 +85,6 @@ impl Message {
 
 pub enum Outcome {
     Task(Task<Message>),
-    /// Shows this file of the gallery instead.
     Open(Box<Node>),
     Closed,
 }
@@ -113,16 +104,11 @@ pub struct State {
     saving: bool,
     error: Option<String>,
     changed_elsewhere: bool,
-    /// The files of the folder that the viewer steps through, once they are listed.
     gallery: Option<Gallery>,
-    /// The unlocked protected folder the file is in, whose keys decrypt it.
     inside: Option<Inside>,
 }
 
 impl State {
-    /// Opens `node` in `viewer`, reading the synced copy when it is the server's version.
-    /// `gallery` holds the files to step through, when they are already listed. A file of an
-    /// unlocked protected folder is decrypted with the keys `inside` holds.
     pub fn open(
         client: &Client,
         node: Node,
@@ -145,7 +131,6 @@ impl State {
         (state, task)
     }
 
-    /// The protected folder the file is in, when it is in one.
     pub fn protected_root(&self) -> Option<NodeId> {
         self.inside.as_ref().map(|inside| inside.root)
     }
@@ -158,12 +143,10 @@ impl State {
         &self.node.name
     }
 
-    /// Hands over the gallery, for the viewer of the next file to step through.
     pub fn take_gallery(&mut self) -> Option<Gallery> {
         self.gallery.take()
     }
 
-    /// Applies a live event to the files the viewer steps through.
     pub fn gallery_changed(&mut self, event: &protocol::Event) {
         if let Some(gallery) = &mut self.gallery {
             match &self.inside {
@@ -173,12 +156,10 @@ impl State {
         }
     }
 
-    /// Whether the editor is open.
     pub fn is_editing(&self) -> bool {
         matches!(&self.body, Body::Text(text) if text.mode() == Mode::Edit)
     }
 
-    /// Whether the editor holds edits that are not saved, which leaving would lose.
     pub fn has_unsaved_edits(&self) -> bool {
         matches!(&self.body, Body::Text(text) if text.is_changed())
     }
@@ -284,15 +265,12 @@ impl State {
         Outcome::Task(Task::none())
     }
 
-    /// Drops the unsaved edits, as leaving the viewer does.
     pub fn discard(&mut self) {
         if let Body::Text(text) = &mut self.body {
             text.cancel();
         }
     }
 
-    /// The server says `node`, the file shown, changed: the viewer shows the new content, unless
-    /// it is being edited.
     pub fn changed(&mut self, client: &Client, node: &Node) -> Task<Message> {
         if self.saving || node.sha256 == self.node.sha256 {
             self.node = match &self.inside {
@@ -320,7 +298,6 @@ impl State {
         )
     }
 
-    /// The buttons at the top right of the page.
     pub fn action(&self) -> Element<'_, Message> {
         if self.viewer.kind.navigates() {
             return self.steps();
@@ -352,7 +329,6 @@ impl State {
         }
     }
 
-    /// Previous, where the file is in the gallery, and Next; nothing for a single file.
     fn steps(&self) -> Element<'_, Message> {
         let Some(gallery) = &self.gallery else {
             return row![].into();
@@ -415,9 +391,6 @@ impl State {
     }
 }
 
-/// Fetches the current version of `node`: from the synced copy when it is that version, or
-/// while the server can't be reached; otherwise from the server. A file of a protected folder,
-/// which never syncs, is decrypted with the keys `inside` holds.
 fn load(
     client: &Client,
     node: Node,
@@ -468,7 +441,6 @@ async fn download(client: &Client, node: Node, viewer: Viewer) -> Result<Loaded,
     within_limit(node, bytes.to_vec(), viewer)
 }
 
-/// Downloads file `id` of a protected folder and decrypts it.
 async fn download_protected(
     client: &Client,
     id: NodeId,
@@ -502,8 +474,6 @@ fn within_limit(node: Node, bytes: Vec<u8>, viewer: Viewer) -> Result<Loaded, St
     }
 }
 
-/// Stores the edited `text`, encoded as `bytes`, as the content of file `id`; encrypted
-/// first in a protected folder.
 fn save(
     client: &Client,
     id: NodeId,
@@ -525,7 +495,6 @@ fn save(
     )
 }
 
-/// Stores `bytes` as the content of file `id`, which makes the previous content a version.
 async fn store(client: &Client, id: NodeId, bytes: Vec<u8>) -> Result<Node, String> {
     client
         .replace_with_bytes(id, None, bytes)

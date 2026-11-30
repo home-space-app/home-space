@@ -9,12 +9,10 @@ const ICON_VIDEO: &str = "movie";
 const ICON_DOCUMENT: &str = "description";
 const ICON_OTHER: &str = "draft";
 
-/// The Material Symbols ligature that represents `node`.
 pub fn node_icon(node: &Node) -> &'static str {
     kind_icon(node.kind, &node.mime)
 }
 
-/// The Material Symbols ligature of an item of `kind` and `mime` type.
 pub fn kind_icon(kind: NodeKind, mime: &str) -> &'static str {
     match client_core::icon::kind_icon(kind, mime) {
         NodeIcon::Folder => ICON_FOLDER,
@@ -34,7 +32,6 @@ pub fn Icon(name: &'static str) -> impl IntoView {
     }
 }
 
-/// The Material Symbols ligature for a device running `platform`.
 pub fn platform_icon(platform: &str) -> &'static str {
     match platform {
         protocol::PLATFORM_WEB => "language",
@@ -43,7 +40,6 @@ pub fn platform_icon(platform: &str) -> &'static str {
     }
 }
 
-/// The Material Symbols ligature for who can see a device.
 pub fn visibility_icon(visibility: protocol::DeviceVisibility) -> &'static str {
     match visibility {
         protocol::DeviceVisibility::Owner => "lock",

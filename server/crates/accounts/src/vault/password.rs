@@ -1,5 +1,3 @@
-//! A password folder's new password: its secret wrapped again by the client.
-
 use uuid::Uuid;
 
 use db::{NewPassword, NodeId, UserId};
@@ -9,11 +7,6 @@ use super::{VaultService, check_kdf, check_wrapped, protect::folder_of};
 use crate::AccountError;
 
 impl VaultService {
-    /// Stores the password folder `node`'s secret wrapped for a new password, and for a new
-    /// recovery key when the client replaced it. Only a client that opened the folder, with its
-    /// password or recovery key, can wrap the secret; the server cannot tell, so it needs a
-    /// recent sign-in and leaves the folder's recipient as it is. A client that unwraps a
-    /// secret checks it against that recipient.
     pub async fn change_password(
         &self,
         user: UserId,

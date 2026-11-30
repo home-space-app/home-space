@@ -3,7 +3,6 @@ use uuid::Uuid;
 
 use crate::{Db, DbError, Node, NodeId, UserId};
 
-/// MIME type stored for folders.
 pub const FOLDER_MIME: &str = "inode/directory";
 
 macro_rules! node_columns {
@@ -20,7 +19,6 @@ pub use types::{DeletedNodes, NewContent, NewNode, NodeProperties};
 pub use writes::FileState;
 
 impl Db {
-    /// Inserts a node under a folder owned by `owner` (or at the root).
     pub async fn create_node(&self, owner: UserId, new: NewNode) -> Result<Node, DbError> {
         let mut tx = self.begin().await?;
         require_folder(&mut tx, owner, new.parent_id).await?;
@@ -44,7 +42,6 @@ impl Db {
         Ok(node)
     }
 
-    /// Fetches a node owned by `owner`; `NotFound` for missing or foreign nodes.
     pub async fn get_node(&self, owner: UserId, id: NodeId) -> Result<Node, DbError> {
         let node = sqlx::query_as::<_, Node>(concat!(
             "SELECT ",
@@ -59,7 +56,6 @@ impl Db {
         Ok(node)
     }
 
-    /// Lists the children of a folder (or the root) ordered folders first, then by name.
     pub async fn list_children(
         &self,
         owner: UserId,
@@ -81,7 +77,6 @@ impl Db {
         Ok(nodes)
     }
 
-    /// Lists the ancestors of a node from the root down to its parent.
     pub async fn list_ancestors(&self, owner: UserId, id: NodeId) -> Result<Vec<Node>, DbError> {
         let node = self.get_node(owner, id).await?;
         let ancestors = sqlx::query_as::<_, Node>(concat!(
@@ -105,7 +100,6 @@ impl Db {
         Ok(ancestors)
     }
 
-    /// The predefined properties of a node of `owner`; none of them set if it has no row.
     pub async fn node_properties(
         &self,
         owner: UserId,
@@ -121,7 +115,6 @@ impl Db {
         Ok(properties.unwrap_or_default())
     }
 
-    /// Deletes a node and its descendants; returns the ids whose stored content is now unused.
     pub async fn delete_node(&self, owner: UserId, id: NodeId) -> Result<DeletedNodes, DbError> {
         let mut tx = self.begin().await?;
         let files = sqlx::query_scalar::<_, NodeId>(

@@ -1,4 +1,3 @@
-// Each integration test binary uses a different subset of these helpers.
 #![allow(dead_code)]
 
 pub mod idp;
@@ -24,29 +23,20 @@ use notifications::Hub;
 use search::SearchIndex;
 
 pub const PASSWORD: &str = "password-123";
-/// Chunk size of resumable uploads in tests, small so a short text spans several chunks.
 pub const UPLOAD_CHUNK: u64 = 4;
 
-/// The domain of tenant 1 in [`setup_two_tenants`].
 pub const HOST_A: &str = "files.example.com";
-/// The domain of the second tenant in [`setup_two_tenants`].
 pub const HOST_B: &str = "cloud.other.org";
-/// A domain whose tenant is recorded but not serving.
 pub const HOST_UNAVAILABLE: &str = "closed.example.net";
 const JWT_SECRET: &[u8] = b"integration-test-secret-integration";
-/// The key authenticator app secrets are sealed with, unless a test takes it away.
 const SECRETS_KEY: &str = "kq3ZcV0m8Tn1yWfLr7uGxP2aHs9EoJd4BbNiC6tM5QzK";
 
-/// The server as one tenant's clients reach it.
 #[derive(Clone)]
 pub struct TestApp {
     pub router: Router,
     pub state: AppState,
-    /// The database, for setting up and checking what the API cannot.
     pub db: Db,
-    /// The auth service of the tenant this app's requests reach.
     pub auth: AuthService,
-    /// The `Host` every request is sent to, unless it names its own; `None` sends none.
     pub host: Option<&'static str>,
     _storage: Arc<tempfile::TempDir>,
 }
@@ -58,7 +48,6 @@ pub struct Response {
 }
 
 impl Response {
-    /// The `Location` header of a redirect.
     pub fn location(&self) -> String {
         self.headers
             .get("location")
@@ -76,7 +65,6 @@ pub async fn setup(pool: PgPool) -> TestApp {
     setup_with(pool, |auth| auth).await
 }
 
-/// Like [`setup`], letting `configure` adjust the auth service (e.g. to enable single sign-on).
 pub async fn setup_with(
     pool: PgPool,
     configure: impl FnOnce(AuthService) -> AuthService,
@@ -93,8 +81,6 @@ pub async fn setup_with(
     .await
 }
 
-/// Like [`setup`], for a server whose tenant is reached at `public_url`, such as
-/// `https://files.example.com`, behind a proxy that may pass another `Host` on.
 pub async fn setup_at(pool: PgPool, public_url: &str) -> TestApp {
     let db = Db::from_pool(pool);
     let auth = AuthService::new(db.clone(), auth_config(TenantId::DEFAULT))
@@ -114,11 +100,6 @@ pub async fn setup_at(pool: PgPool, public_url: &str) -> TestApp {
     .await
 }
 
-/// A server in host mode with two tenants: tenant 1 on [`HOST_A`] and another on
-/// [`HOST_B`], returned as each one's clients reach it. Both are given the same signing
-/// secret, which the server refuses at start-up, so that the tests show tokens are kept
-/// apart by more than their signatures. [`HOST_UNAVAILABLE`] leads to a third tenant that
-/// is not serving.
 pub async fn setup_two_tenants(pool: PgPool) -> (TestApp, TestApp) {
     let other = add_tenant(&pool, "Other").await;
     let closed = add_tenant(&pool, "Closed").await;
@@ -264,12 +245,10 @@ async fn build(
 }
 
 impl TestApp {
-    /// Where the server keeps its blobs, for checking what is stored on disk.
     pub fn storage(&self) -> &std::path::Path {
         self._storage.path()
     }
 
-    /// The same server serving the web client from `dir`, which gets an `index.html`.
     pub fn with_web(&self, dir: &tempfile::TempDir) -> Self {
         std::fs::write(dir.path().join("index.html"), "<html>home-space</html>").expect("index");
         Self {
@@ -290,7 +269,6 @@ impl TestApp {
             .await
     }
 
-    /// Like [`Self::send`], with extra request headers.
     pub async fn send_with(
         &self,
         method: Method,
@@ -379,8 +357,6 @@ impl TestApp {
             .to_owned()
     }
 
-    /// Signs `username` in from `device` (creating the user if needed), returning the access
-    /// token.
     pub async fn sign_in_from(&self, username: &str, device: uuid::Uuid, name: &str) -> String {
         self.auth.create_user(username, PASSWORD).await.ok();
         let response = self
@@ -402,7 +378,6 @@ impl TestApp {
             .to_owned()
     }
 
-    /// The id of an existing user of this app's tenant.
     pub async fn user_id(&self, username: &str) -> db::UserId {
         self.db
             .find_user_by_username(self.auth.tenant(), username)

@@ -1,5 +1,3 @@
-//! Completing an upload: storing its bytes in the tree, or in the transfer it belongs to.
-
 use sha2::Digest;
 use uuid::Uuid;
 
@@ -11,7 +9,6 @@ use super::{ChunkOutcome, UploadService, slots::Hashing};
 use crate::{FilesError, StoreOptions, StoreOutcome, content::new_content, tree};
 
 impl UploadService {
-    /// Stores the complete upload in the tree or in its transfer.
     pub(super) async fn complete_upload(
         &self,
         owner: UserId,
@@ -32,8 +29,6 @@ impl UploadService {
         }
     }
 
-    /// The SHA-256 of all the bytes of upload `id`, read back from its file when the running
-    /// hash was lost.
     pub(super) async fn received_sha256(
         &self,
         hashing: Option<Hashing>,
@@ -53,8 +48,6 @@ impl UploadService {
         size: u64,
         sha256: Vec<u8>,
     ) -> Result<StoreOutcome, FilesError> {
-        // Checked again because what the owner stores may have grown, or their quota shrunk,
-        // since the upload started.
         self.content
             .check_quota(owner, Some(upload.id), size)
             .await?;
@@ -121,7 +114,6 @@ impl UploadService {
                 Ok(ready)
             }
             Err(db::DbError::NotFound) => {
-                // Cancelled or expired meanwhile.
                 self.content.remove_transfer_files(transfer.id).await;
                 Err(FilesError::Gone)
             }

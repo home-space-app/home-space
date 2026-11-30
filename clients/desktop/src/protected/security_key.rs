@@ -1,18 +1,7 @@
-//! Security keys over USB HID: CTAP2 `hmac-secret` with the key's PIN, for security-key
-//! folders (`docs/todo/protected-folders.md`).
-//!
-//! Every call blocks until the key answers, and a touch can take half a minute, so the interface
-//! calls them from `spawn_blocking`. The PIN is asked by the app's own dialog and sent to the key
-//! for each request; nothing the key gives is kept.
-//!
-//! Windows lets only administrators open FIDO devices; it needs the Windows WebAuthn API, which
-//! this app does not use yet, so there every call says so.
-
 use client_core::protected::FolderKey;
 use vault_core::{Authenticator, CredentialRef, PrfOutput};
 use zeroize::Zeroizing;
 
-/// What went wrong with a security key. The texts are for the user.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeyError {
     #[error("No security key found. Plug it in and try again.")]
@@ -58,7 +47,6 @@ pub enum KeyError {
     Device(String),
 }
 
-/// A security key plugged into this computer, with the PIN the user typed for it.
 pub struct SecurityKey {
     #[cfg(not(windows))]
     device: std::sync::Arc<ctap_hid_fido2::FidoKeyHid>,
@@ -75,7 +63,6 @@ impl std::fmt::Debug for SecurityKey {
 }
 
 impl SecurityKey {
-    /// Where the key is plugged in: it is unplugged once [`plugged`] no longer lists it.
     pub fn path(&self) -> &str {
         &self.path
     }
@@ -92,16 +79,12 @@ impl Authenticator for SecurityKey {
     }
 }
 
-/// Several plugged-in keys at once, each opened with its own PIN, answering for the folder keys
-/// they hold: what replacing the vault key asks of every key that stays.
 #[derive(Debug, Default)]
 pub struct KeyRing {
     keys: Vec<(SecurityKey, Vec<u8>)>,
 }
 
 impl KeyRing {
-    /// Finds the key that holds each of `wanted`, without a touch; one not plugged in is
-    /// [`KeyError::Missing`].
     pub fn gather(wanted: &[(FolderKey, Zeroizing<String>)]) -> Result<Self, KeyError> {
         let mut keys = Vec::with_capacity(wanted.len());
         for (key, pin) in wanted {
@@ -139,8 +122,6 @@ impl Authenticator for KeyRing {
     }
 }
 
-/// A random client data hash: the server takes no part in folder key ceremonies, so nothing
-/// checks it.
 #[cfg(not(windows))]
 fn challenge() -> [u8; 32] {
     let mut bytes = [0u8; 32];
@@ -172,15 +153,11 @@ mod hid {
 
     use super::{FolderKey, KeyError, SecurityKey, challenge};
 
-    /// The HID usage page and usage of FIDO devices.
     const FIDO_USAGE_PAGE: u16 = 0xF1D0;
     const FIDO_USAGE: u16 = 0x01;
-    /// The `BE` (backup eligible) flag of authenticator data: a passkey that syncs.
     const BACKUP_ELIGIBLE: u8 = 0x08;
-    /// Where the flags are in authenticator data, after the RP id hash.
     const FLAGS_AT: usize = 32;
 
-    /// CTAP2 status codes. The library gives them only inside its error texts.
     mod status {
         pub const OPERATION_DENIED: u8 = 0x27;
         pub const KEEPALIVE_CANCEL: u8 = 0x2D;
@@ -191,26 +168,18 @@ mod hid {
         pub const PIN_AUTH_BLOCKED: u8 = 0x34;
         pub const PIN_NOT_SET: u8 = 0x35;
         pub const PIN_REQUIRED: u8 = 0x36;
-        /// `CTAP2_ERR_ACTION_TIMEOUT`, which some keys send instead of the user action timeout.
         pub const ACTION_TIMEOUT: u8 = 0x3A;
     }
 
-    /// How long a step waits for the user to plug in the key it needs, and how often it looks.
     const PLUG_IN_TIME: Duration = Duration::from_secs(120);
     const LOOK_EVERY: Duration = Duration::from_millis(500);
 
-    /// Counts the calls to [`cancel`], which also end the waits for a key to be plugged in.
     static CANCELS: AtomicU64 = AtomicU64::new(0);
 
-    /// How the library words a key's answer that is not success, followed by the status in hex.
     const STATUS_PREFIX: &str = "response_status err = 0x";
 
-    /// The keys this app has open, to stop them waiting for a touch.
     static OPEN: Mutex<Vec<Weak<FidoKeyHid>>> = Mutex::new(Vec::new());
 
-    /// Tells every key this app has open to stop waiting for a touch: the request waiting on it
-    /// ends with [`KeyError::Refused`] at once instead of when the key gives up, about half a
-    /// minute later. Only writes to the key, so it is safe while another thread waits on it.
     pub fn cancel() {
         CANCELS.fetch_add(1, Ordering::SeqCst);
         let Ok(mut open) = OPEN.lock() else {
@@ -218,13 +187,11 @@ mod hid {
         };
         open.retain(|device| device.strong_count() > 0);
         for device in open.iter().filter_map(Weak::upgrade) {
-            // A key that is not busy answers nothing, or that it is not busy.
             let _ = device.cancel_selection();
         }
     }
 
     impl SecurityKey {
-        /// The plugged-in key that holds one of `keys`, and which of them. Asking costs no touch.
         pub fn holding(
             keys: &[FolderKey],
             pin: Zeroizing<String>,
@@ -233,9 +200,6 @@ mod hid {
             Ok((Self::open(device, path, pin)?, index))
         }
 
-        /// Which of `keys` the first plugged-in key that holds one holds, waiting for one to be
-        /// plugged in when none is: `waiting` is called once then, to ask the user for it.
-        /// Asking costs no touch and no PIN.
         pub fn which_plugged(
             keys: &[FolderKey],
             waiting: impl FnOnce(),
@@ -250,8 +214,6 @@ mod hid {
             )
         }
 
-        /// Like [`Self::holding`], waiting for such a key to be plugged in when none is: `waiting`
-        /// is called once then, to ask the user for it.
         pub fn holding_or_wait(
             keys: &[FolderKey],
             pin: Zeroizing<String>,
@@ -267,9 +229,6 @@ mod hid {
             )
         }
 
-        /// Like [`Self::without`], waiting for a new key to be plugged in when there is none,
-        /// such as while the user swaps the key that opened the vault for it: `waiting` is
-        /// called once then, to ask for it.
         pub fn without_or_wait(
             keys: &[FolderKey],
             pin: Zeroizing<String>,
@@ -285,7 +244,6 @@ mod hid {
             )
         }
 
-        /// The one key plugged in that holds none of `keys`, to make a new folder key on.
         pub fn without(keys: &[FolderKey], pin: Zeroizing<String>) -> Result<Self, KeyError> {
             let mut fresh = Vec::new();
             for path in paths()? {
@@ -306,7 +264,6 @@ mod hid {
             }
         }
 
-        /// Checks that the key can protect folders, and picks the PIN protocol it prefers.
         fn open(
             mut device: FidoKeyHid,
             path: String,
@@ -323,8 +280,6 @@ mod hid {
             {
                 return Err(KeyError::NoPin);
             }
-            // The key lists them in the order it prefers; hmac-secret gives the same output
-            // with either.
             device.pin_protocol_version = match info.pin_uv_auth_protocols.first() {
                 Some(2) => 2,
                 _ => 1,
@@ -337,7 +292,6 @@ mod hid {
             Ok(Self { device, path, pin })
         }
 
-        /// Makes a credential with `hmac-secret` for `rp_id`: one touch. Returns its id.
         pub fn make_credential(&mut self, rp_id: &str) -> Result<Vec<u8>, KeyError> {
             let args = MakeCredentialArgsBuilder::new(rp_id, &challenge())
                 .pin(self.pin.as_str())
@@ -362,8 +316,6 @@ mod hid {
             Ok(attestation.credential_descriptor.id)
         }
 
-        /// The `hmac-secret` of `credential` for what a browser's PRF sends for `input`, with
-        /// the PIN, so with user verification: one touch.
         pub(super) fn hmac_secret(
             &mut self,
             credential: CredentialRef<'_>,
@@ -388,7 +340,6 @@ mod hid {
             Ok(PrfOutput::new(*secret))
         }
 
-        /// What `err` means for the user; a wrong PIN says how many tries are left.
         fn error(&self, err: &impl Display) -> KeyError {
             let tries = (status_of(err) == Some(status::PIN_INVALID))
                 .then(|| self.device.get_pin_retries().ok())
@@ -399,14 +350,12 @@ mod hid {
     }
 
     fn config() -> LibCfg {
-        // The library prints a touch prompt to stdout by default; the dialog says it instead.
         LibCfg {
             enable_keep_alive_msg: false,
             ..LibCfg::init()
         }
     }
 
-    /// The first plugged-in key that holds one of `keys`, where it is, and which of them it holds.
     fn first_holding(keys: &[FolderKey]) -> Result<(FidoKeyHid, String, usize), KeyError> {
         let mut failed = None;
         for path in paths()? {
@@ -422,8 +371,6 @@ mod hid {
         Err(failed.unwrap_or(KeyError::NotEnabled))
     }
 
-    /// Looks until `look` finds what it looks for, calling `waiting` once when it first does not;
-    /// gives up at [`cancel`] or after [`PLUG_IN_TIME`].
     fn wait_for<T>(
         mut look: impl FnMut() -> Result<Option<T>, KeyError>,
         waiting: impl FnOnce(),
@@ -452,7 +399,6 @@ mod hid {
         FidoKeyHid::new(&[HidParam::Path(path.to_owned())], &config()).ok()
     }
 
-    /// The keys plugged in, or why none can be asked.
     fn paths() -> Result<Vec<String>, KeyError> {
         let api = hidapi::HidApi::new().map_err(|err| KeyError::Device(err.to_string()))?;
         let paths = fido_paths(&api);
@@ -469,8 +415,6 @@ mod hid {
             .collect()
     }
 
-    /// Which of `keys` `device` holds, asked without a touch: an assertion without user
-    /// presence for each RP id, which names the credential the key found.
     fn find(device: &FidoKeyHid, keys: &[FolderKey]) -> Result<Option<usize>, KeyError> {
         let mut rp_ids: Vec<&str> = keys.iter().map(|key| key.rp_id.as_str()).collect();
         rp_ids.sort_unstable();
@@ -495,7 +439,6 @@ mod hid {
                     (Some(found), _) if !found.credential_id.is_empty() => {
                         found.credential_id.clone()
                     }
-                    // A key may leave the credential out when only one was asked for.
                     (Some(_), [only]) => only.to_vec(),
                     _ => continue,
                 },
@@ -512,7 +455,6 @@ mod hid {
         Ok(None)
     }
 
-    /// The CTAP2 status in one of the library's errors.
     pub(super) fn status_of(err: &impl Display) -> Option<u8> {
         let text = err.to_string();
         let (_, rest) = text.split_once(STATUS_PREFIX)?;
@@ -535,7 +477,6 @@ mod hid {
         }
     }
 
-    /// Where the security keys plugged in are, without opening them.
     pub fn plugged() -> Vec<String> {
         hidapi::HidApi::new()
             .map(|api| fido_paths(&api))
@@ -605,7 +546,6 @@ mod unsupported {
 #[cfg(windows)]
 pub use unsupported::{cancel, plugged};
 
-/// Whether this app can use security keys here: not on Windows yet.
 pub const SUPPORTED: bool = cfg!(not(windows));
 
 #[cfg(all(test, not(windows)))]
@@ -615,7 +555,6 @@ mod tests {
         hid::{from_error, status_of},
     };
 
-    /// What the library says when the key answers with `status`, as `ctaphid.rs` words it.
     fn answer(status: u8) -> String {
         format!("response_status err = 0x{status:02X} CTAP2_ERR_SOMETHING   Something.")
     }

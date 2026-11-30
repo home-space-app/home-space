@@ -1,13 +1,9 @@
-//! Unprotecting a folder, and deleting for good the files a folder had in the recycle bin from
-//! before it was protected.
-
 use leptos::{prelude::*, task::spawn_local};
 
 use protocol::{Node, TrashItem};
 
 use crate::{components::ErrorAlert, protected::MAX_IN_MEMORY_LABEL, session};
 
-/// Asks before unprotecting `node`; `on_confirm` starts it.
 #[component]
 pub fn UnprotectDialog(
     node: Node,
@@ -57,8 +53,6 @@ pub fn UnprotectDialog(
     }
 }
 
-/// Offers to delete for good `items`, the files the folder `name` had in the recycle bin from
-/// before it was protected: they are still plain there.
 #[component]
 pub fn BinnedDialog(name: String, items: Vec<TrashItem>, on_close: Callback<()>) -> impl IntoView {
     let busy = RwSignal::new(false);

@@ -1,14 +1,10 @@
 use db::DbError;
 use protocol::{AsProblem, Problem, ProblemType};
 
-/// Why the bytes of a request body stopped coming, as the stream that carries them says.
 #[derive(Debug, thiserror::Error)]
 pub enum BodyError {
-    /// The client, or a proxy in front of the server, dropped the connection before the body
-    /// was complete.
     #[error("the request body was cut off")]
     Interrupted,
-    /// More bytes came than the request may carry.
     #[error("the body exceeds the maximum size of {limit} bytes")]
     TooLarge { limit: u64 },
 }
@@ -22,59 +18,40 @@ impl From<BodyError> for FilesError {
     }
 }
 
-/// Errors returned by file operations.
 #[derive(Debug, thiserror::Error)]
 pub enum FilesError {
-    /// The node does not exist or belongs to another user.
     #[error("not found")]
     NotFound,
-    /// A node with the same name already exists in the folder.
     #[error("a node with this name already exists")]
     Conflict,
-    /// The name is empty, too long or contains forbidden characters.
     #[error("invalid name")]
     InvalidName,
-    /// Not allowed for what a protected folder holds; the text says why.
     #[error("{0}")]
     Protected(&'static str),
-    /// A folder cannot be moved into itself or its descendants.
     #[error("cannot move a folder into itself")]
     Cycle,
-    /// Lost & Found, or a folder containing it, cannot be deleted.
     #[error("Lost & Found cannot be deleted")]
     LostAndFound,
-    /// The operation requires a file but the node is a folder.
     #[error("node is not a file")]
     NotAFile,
-    /// The request body stopped arriving; bytes received before stay where they were written.
     #[error("the request body was cut off")]
     BodyInterrupted,
-    /// The upload exceeded the configured size limit.
     #[error("upload exceeds the maximum size of {limit} bytes")]
     TooLarge { limit: u64 },
-    /// Storing the content would take the owner past their storage quota of `quota` bytes, of
-    /// which `available` are left once their unfinished uploads are counted.
     #[error("not enough storage: {available} of your {quota} bytes are left")]
     QuotaExceeded { quota: u64, available: u64 },
-    /// A chunk of a resumable upload does not start where the received bytes end.
     #[error("upload has {current} bytes; the chunk must start there")]
     OffsetMismatch { current: u64 },
-    /// The caller may not send to that device.
     #[error("the device cannot receive files from you")]
     Forbidden,
-    /// The transfer was declined, cancelled, downloaded or saved, or has expired.
     #[error("the transfer is no longer available")]
     Gone,
-    /// The transfer's files are still being uploaded.
     #[error("the transfer is not ready yet")]
     NotReady,
-    /// The manifest of a transfer is not acceptable.
     #[error("{0}")]
     InvalidTransfer(String),
-    /// The changes asked for were pruned from the journal; the client lists everything again.
     #[error("these changes are no longer kept; list everything again")]
     ChangesPruned,
-    /// A zip would hold more than `limit` entries.
     #[error("too many items to download at once; at most {limit} fit")]
     TooManyItems { limit: usize },
     #[error("storage error: {0}")]

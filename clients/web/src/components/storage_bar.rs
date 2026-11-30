@@ -1,14 +1,9 @@
-//! A bar split into what takes up storage, with a legend naming each part and its size.
-
 use leptos::prelude::*;
 
 use client_core::storage::{bytes, fraction};
 
-/// One part of the bar: its label, its size and the class that colours it.
 type StoragePart = (&'static str, u64, &'static str);
 
-/// `parts` as segments of a bar out of `total`, then a legend. `large` draws the taller bar;
-/// `rows` stacks the legend one part per line.
 #[component]
 pub fn StorageBar(
     parts: Vec<StoragePart>,

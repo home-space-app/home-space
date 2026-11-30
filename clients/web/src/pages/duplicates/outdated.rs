@@ -1,5 +1,3 @@
-//! A live file holding the content an other file had before it changed.
-
 use leptos::prelude::*;
 use leptos_router::components::A;
 
@@ -27,7 +25,6 @@ pub fn OutdatedRow(found: OutdatedMatch, deleting: RwSignal<Option<Vec<Node>>>) 
     let matches = version_of(version, &source.node);
     let meta = format!("{} \u{b7} {matches}", location_label(&file.location));
     let source_view = view_href(&source.node);
-    // The viewer opens over this page, which stays where it is under it.
     let source_scroll = source_view.is_none();
     let source_href = source_view.unwrap_or_else(|| folder_href(&source.node));
     let source_where = location_label(&source.location);

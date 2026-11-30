@@ -1,5 +1,3 @@
-//! Copies of shared files and folders, saved into the reader's own tree.
-
 use std::collections::HashMap;
 
 use db::{Node, NodeId, NodeKind, SharedRoot, UserId};
@@ -9,19 +7,13 @@ use crate::{
     content::new_content, emitted, tree,
 };
 
-/// What saving copies of shared items made in the reader's tree.
 #[derive(Debug, Default)]
 pub struct SavedCopy {
-    /// The folders that were created, parents first.
     pub folders: Vec<Node>,
-    /// What storing each file did.
     pub files: Vec<StoreOutcome>,
 }
 
 impl NodeService {
-    /// Copies `node_ids`, each reachable through `share`, into `caller`'s folder `parent` (the
-    /// root when `None`), folders with everything inside. A name that is taken at the top gets
-    /// a number. The whole copy must fit in `caller`'s quota.
     pub async fn copy_shared(
         &self,
         actor: Actor,

@@ -12,13 +12,11 @@ const TRIGGER_CLASS: &str = "button button--ghost button--small menu__trigger";
 const COMBO_CLASS: &str = "combo";
 const POPOVER_AUTO: &str = "auto";
 const POPOVER_OPEN: &str = ":popover-open";
-/// Space between the trigger and the panel, and the panel and the window edge.
 const MENU_GAP: f64 = 4.0;
 
 #[derive(Clone, Copy)]
 struct MenuPanel(NodeRef<Div>);
 
-/// Hides the popover `panel`, if it is mounted.
 pub fn close_popover(panel: NodeRef<Div>) {
     if let Some(element) = panel.get_untracked() {
         let element: &HtmlElement = &element;
@@ -26,21 +24,14 @@ pub fn close_popover(panel: NodeRef<Div>) {
     }
 }
 
-/// A button that opens a popover list of actions anchored under it, right-aligned with it
-/// unless `align_start`.
 #[component]
 pub fn Menu(
     id: String,
     #[prop(into)] label: String,
     #[prop(optional, into)] text: Option<Signal<String>>,
     #[prop(default = ICON_MORE)] icon: &'static str,
-    /// Lines the panel up with the trigger's left edge instead of its right.
-    #[prop(optional)]
-    align_start: bool,
-    /// Draws the trigger as a full-width field with a chevron, and opens the panel at least as
-    /// wide as it.
-    #[prop(optional)]
-    combo: bool,
+    #[prop(optional)] align_start: bool,
+    #[prop(optional)] combo: bool,
     children: ChildrenFn,
 ) -> impl IntoView {
     let panel = NodeRef::<Div>::new();
@@ -79,7 +70,6 @@ pub fn Menu(
     }
 }
 
-/// How a panel lines up with its trigger.
 #[derive(Clone, Copy)]
 struct Layout {
     align_start: bool,
@@ -87,8 +77,6 @@ struct Layout {
 }
 
 impl Layout {
-    /// Puts the panel under the trigger, or above it when there is no room below; `shown` says
-    /// whether the panel is already open, so its own size can be read.
     fn place(self, trigger: NodeRef<Button>, panel: NodeRef<Div>, shown: bool) {
         let (Some(trigger), Some(element)) = (trigger.get_untracked(), panel.get_untracked())
         else {
@@ -126,8 +114,6 @@ impl Layout {
     }
 }
 
-/// Keeps an open panel on its trigger every frame, as what is around the trigger can move it:
-/// a dialog that grows as people are picked, say. Stops once the panel closes.
 fn follow(trigger: NodeRef<Button>, panel: NodeRef<Div>, layout: Layout) {
     let shown = panel
         .get_untracked()
@@ -138,7 +124,6 @@ fn follow(trigger: NodeRef<Button>, panel: NodeRef<Div>, layout: Layout) {
     }
 }
 
-/// The panel's size, measured while it is still hidden (before the popover opens).
 fn measure(element: &HtmlElement) -> (f64, f64) {
     let style = element.style();
     let _ = style.set_property("display", "block");
@@ -152,14 +137,12 @@ fn measure(element: &HtmlElement) -> (f64, f64) {
     size
 }
 
-/// Where the panel's left goes: right-aligned with the trigger, kept inside the viewport.
 fn left(trigger_right: f64, panel: f64, viewport: f64) -> f64 {
     (trigger_right - panel)
         .min(viewport - panel - MENU_GAP)
         .max(MENU_GAP)
 }
 
-/// Where the panel's top goes: under the trigger, or above it when it would run off the bottom.
 fn top(trigger_top: f64, trigger_bottom: f64, panel: f64, viewport: f64) -> f64 {
     let below = trigger_bottom + MENU_GAP;
     if below + panel + MENU_GAP <= viewport {
@@ -169,7 +152,6 @@ fn top(trigger_top: f64, trigger_bottom: f64, panel: f64, viewport: f64) -> f64 
     }
 }
 
-/// One entry of a [`Menu`]; closes the menu after running `on_select`.
 #[component]
 pub fn MenuItem(
     icon: &'static str,
@@ -194,13 +176,10 @@ pub fn MenuItem(
     }
 }
 
-/// A menu entry that navigates; closes the menu on click.
 #[component]
 pub fn MenuLink(
     href: String,
-    /// Whether the page scrolls to the top once the link is followed.
-    #[prop(default = true)]
-    scroll: bool,
+    #[prop(default = true)] scroll: bool,
     children: Children,
 ) -> impl IntoView {
     let panel = expect_context::<MenuPanel>().0;

@@ -44,17 +44,13 @@ pub struct TableActions {
     pub details: Callback<Node>,
     pub delete: Callback<Vec<Node>>,
     pub lost_and_found: Signal<Option<NodeId>>,
-    /// The listing is inside a protected folder: files open decrypted, and nothing is shared,
-    /// sent or moved out.
     pub inside_protected: Signal<bool>,
-    /// The listing is inside a folder being unprotected: nothing is renamed or moved.
     pub frozen: Signal<bool>,
     pub protect: Callback<Node>,
     pub unprotect: Callback<Node>,
     pub unlock: Callback<Node>,
     pub lock: Callback<NodeId>,
     pub change_password: Callback<Node>,
-    /// Goes on protecting or unprotecting a folder that stopped halfway.
     pub finish: Callback<NodeId>,
 }
 
@@ -270,8 +266,6 @@ fn NodeRow(node: Node, actions: TableActions) -> impl IntoView {
     } else {
         format!("{size} \u{b7} {modified}")
     };
-    // Inside a protected folder the listing gives a file the type its opened name says, and
-    // the viewer decrypts it.
     let viewable = viewers().viewer_for_node(&node).is_some();
     let href = if is_folder {
         route::folder(node.id)

@@ -1,5 +1,3 @@
-//! What resumable uploads store, report and return.
-
 use db::NodeId;
 
 use time::OffsetDateTime;
@@ -7,23 +5,17 @@ use uuid::Uuid;
 
 use crate::{StoreOptions, StoreOutcome};
 
-/// What a resumable upload stores once complete.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UploadTarget {
-    /// A file named `name` in `parent` (the root when `None`), stored like
-    /// [`FileService::upload`].
     New {
         parent: Option<NodeId>,
         name: String,
         options: StoreOptions,
     },
-    /// New content for an existing file, stored like [`FileService::replace_content`].
     Replace(NodeId),
-    /// The bytes of a file of a transfer the caller is sending.
     TransferItem(Uuid),
 }
 
-/// A resumable upload to start: `size` bytes for `target`, with what is known of the content.
 #[derive(Clone, Debug)]
 pub struct UploadRequest<'a> {
     pub target: UploadTarget,
@@ -32,7 +24,6 @@ pub struct UploadRequest<'a> {
     pub modified_at: Option<OffsetDateTime>,
 }
 
-/// Where an upload stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UploadStatus {
     pub id: Uuid,
@@ -40,15 +31,12 @@ pub struct UploadStatus {
     pub size: u64,
 }
 
-/// Result of appending a chunk.
 #[derive(Debug)]
 pub enum ChunkOutcome {
-    /// More bytes are expected, starting at `offset`.
-    Partial { offset: u64 },
-    /// The last chunk arrived and the file was stored.
+    Partial {
+        offset: u64,
+    },
     Complete(StoreOutcome),
-    /// The last chunk of a transfer's file arrived (`size` bytes in all); `ready` is the
-    /// transfer when it was its last missing file.
     Transferred {
         size: u64,
         ready: Option<db::Transfer>,

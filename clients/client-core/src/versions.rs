@@ -1,42 +1,27 @@
-//! What every client shows about how it fits its server: the colour state, its title, the
-//! hint, and the version chip. The state itself comes from [`protocol::compat::check`].
-
 use protocol::{Compatibility, Device, Incompatibility, Newer, PLATFORM_WEB, features};
 
-/// How the version of a server from before 0.13.0, which reports none, is shown.
 pub const UNKNOWN_VERSION: &str = "unknown";
 
-/// A device whose client has not reported its version since 0.13.0.
 pub const DEVICE_VERSION_UNKNOWN: &str = "Unknown";
 
-/// The last client version `device` reported, for the device list's Version column, e.g.
-/// `0.13.0`. `None` for a web browser: it is served by the server, so it runs the server's
-/// version.
 pub fn device_version(device: &Device) -> Option<&str> {
     (device.platform != PLATFORM_WEB)
         .then(|| device.version.as_deref().unwrap_or(DEVICE_VERSION_UNKNOWN))
 }
 
-/// The colour `device`'s version is shown in, when it has a Version and the server knows how
-/// it fits.
 pub fn device_tone(device: &Device) -> Option<Tone> {
     device_version(device)
         .and(device.compatibility.as_ref())
         .map(tone)
 }
 
-/// The colour a [`Compatibility`] is shown in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
-    /// Same version: green.
     Same,
-    /// Different but compatible: yellow.
     Warning,
-    /// Cannot fully work: red.
     Error,
 }
 
-/// The colour of `compatibility`.
 pub fn tone(compatibility: &Compatibility) -> Tone {
     match compatibility {
         Compatibility::Same => Tone::Same,
@@ -45,7 +30,6 @@ pub fn tone(compatibility: &Compatibility) -> Tone {
     }
 }
 
-/// The short title of `compatibility`, e.g. `Up to date`.
 pub fn title(compatibility: &Compatibility) -> &'static str {
     match compatibility {
         Compatibility::Same => "Up to date",
@@ -59,7 +43,6 @@ pub fn title(compatibility: &Compatibility) -> &'static str {
     }
 }
 
-/// The chip in the sidebar or account page, e.g. `App 0.13.0 · Server 0.13.0`.
 pub fn chip(client_version: &str, server_version: Option<&str>) -> String {
     format!(
         "App {client_version} · Server {}",
@@ -67,7 +50,6 @@ pub fn chip(client_version: &str, server_version: Option<&str>) -> String {
     )
 }
 
-/// What the user can do about `compatibility`, naming both versions.
 pub fn hint(
     compatibility: &Compatibility,
     client_version: &str,
@@ -116,7 +98,6 @@ pub fn hint(
     }
 }
 
-/// The features a server lacks, as the user reads them, e.g. `Remove devices, Streaming`.
 pub fn missing_features(missing: &[String]) -> String {
     missing
         .iter()
@@ -125,7 +106,6 @@ pub fn missing_features(missing: &[String]) -> String {
         .join(", ")
 }
 
-/// Which side to update after a major version mismatch: the older one.
 fn major_advice(client_version: &str, server_version: Option<&str>) -> &'static str {
     let client = protocol::Version::parse(client_version);
     let server = server_version.and_then(protocol::Version::parse);

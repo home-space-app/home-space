@@ -3,25 +3,18 @@ use db::DbError;
 use files::FilesError;
 use protocol::{AsProblem, FieldError, Problem, ProblemType};
 
-/// Why a share operation was refused.
 #[derive(Debug, thiserror::Error)]
 pub enum ShareError {
-    /// No such share, or no such item in it.
     #[error("not found")]
     NotFound,
-    /// The share has expired.
     #[error("no longer available")]
     Gone,
-    /// The link has a password, and the request carried no valid proof of it.
     #[error("the share needs its password")]
     Locked,
-    /// A share cannot be for the user who owns it.
     #[error("a share cannot be for its owner")]
     OwnRecipient,
-    /// Recipients were given for a link.
     #[error("a link is not for named users")]
     LinkWithRecipients,
-    /// A password was given for a share with named users.
     #[error("a share with users has no password")]
     PasswordForUsers,
     #[error(transparent)]
@@ -32,7 +25,6 @@ pub enum ShareError {
     Db(DbError),
 }
 
-/// A missing row is a missing share or item; anything else is the server's fault.
 impl From<DbError> for ShareError {
     fn from(err: DbError) -> Self {
         match err {
@@ -43,7 +35,6 @@ impl From<DbError> for ShareError {
 }
 
 impl ShareError {
-    /// The field of the request at fault, for the refusals that are about one.
     fn field(&self) -> Option<&'static str> {
         match self {
             Self::OwnRecipient | Self::LinkWithRecipients => Some("/recipients"),

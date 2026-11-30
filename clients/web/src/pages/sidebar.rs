@@ -1,5 +1,3 @@
-//! The navigation down the left edge: sections, the user's storage and the account menu.
-
 use leptos::{html::Div, prelude::*};
 use leptos_router::{components::A, hooks::use_location};
 use web_sys::HtmlElement;
@@ -22,12 +20,10 @@ use crate::{
 
 const ACCOUNT_MENU_ID: &str = "account-menu";
 const POPOVER_AUTO: &str = "auto";
-/// Space between the account button and its menu.
 const MENU_GAP: f64 = 6.0;
 const HOME_PATH: &str = "/";
 const FOLDER_PREFIX: &str = "/folder/";
 
-/// How the user signs in and their role, e.g. `Local account · administrator`.
 pub fn account_kind(me: &Me) -> String {
     let method = if me.external {
         "Single sign-on"
@@ -41,11 +37,9 @@ pub fn account_kind(me: &Me) -> String {
     }
 }
 
-/// The narrowest the account menu gets, and the room it keeps from the window's edges.
 const MENU_MIN_WIDTH: f64 = 200.0;
 const MENU_MARGIN: f64 = 8.0;
 
-/// Where a button sits in the window, in CSS pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     pub left: f64,
@@ -54,12 +48,9 @@ pub struct Rect {
     pub width: f64,
 }
 
-/// Whether the menu opens above or below its button, with its distance from that window edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Vertical {
-    /// `bottom` is measured from the window's bottom edge.
     Above { bottom: f64 },
-    /// `top` is measured from the window's top edge.
     Below { top: f64 },
 }
 
@@ -70,8 +61,6 @@ pub struct MenuPlacement {
     pub vertical: Vertical,
 }
 
-/// Where the account menu goes: above the button at the foot of the sidebar, below it in
-/// the top bar of narrow windows, and never past the window's right edge.
 pub fn menu_placement(button: Rect, viewport_width: f64, viewport_height: f64) -> MenuPlacement {
     let width = button
         .width
@@ -193,10 +182,8 @@ pub fn Sidebar(auth: Auth) -> impl IntoView {
     }
 }
 
-/// The most a badge counts to; more shows as `99+`.
 const BADGE_MAX: usize = 99;
 
-/// The number in a badge.
 pub fn badge_text(count: usize) -> String {
     if count > BADGE_MAX {
         format!("{BADGE_MAX}+")
@@ -205,7 +192,6 @@ pub fn badge_text(count: usize) -> String {
     }
 }
 
-/// What a badge says to a screen reader.
 fn waiting_label(count: usize) -> String {
     format!("{count} waiting")
 }
@@ -216,9 +202,7 @@ fn NavLink(
     icon: &'static str,
     label: &'static str,
     active: Signal<bool>,
-    /// How many things wait for the user there; nothing is shown for none.
-    #[prop(optional, into)]
-    badge: Option<Signal<usize>>,
+    #[prop(optional, into)] badge: Option<Signal<usize>>,
 ) -> impl IntoView {
     let count = move || badge.map_or(0, |badge| badge.get());
     view! {

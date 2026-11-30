@@ -1,6 +1,3 @@
-//! Every error is an RFC 9457 problem, including the requests the framework refuses before a
-//! handler runs (docs/api-errors.md).
-
 mod common;
 
 use axum::{

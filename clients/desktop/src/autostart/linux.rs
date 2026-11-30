@@ -13,7 +13,6 @@ use super::BACKGROUND_ARG;
 use crate::APP_TITLE;
 
 const ENTRY: &str = "home-space.desktop";
-/// The command of the Flatpak, as its manifest installs it.
 const FLATPAK_COMMAND: &str = "home-space";
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -33,7 +32,6 @@ pub async fn set(enabled: bool) -> Result<(), String> {
     }
 }
 
-/// `$XDG_CONFIG_HOME/autostart/home-space.desktop`.
 fn entry_path() -> Option<PathBuf> {
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -42,7 +40,6 @@ fn entry_path() -> Option<PathBuf> {
     Some(config.join("autostart").join(ENTRY))
 }
 
-/// Writes the entry starting `exe` at `path`, or removes it with `None`.
 fn write_entry(path: &Path, exe: Option<&Path>) -> Result<(), String> {
     super::write_file(path, exe.map(entry))
 }
@@ -62,9 +59,6 @@ fn entry(exe: &Path) -> String {
     )
 }
 
-/// `arg` quoted for the Exec key of a desktop entry. Inside the quotes, the
-/// reserved characters take a backslash, which the string escaping of the file doubles, so
-/// a backslash itself takes four; a `%` is doubled, or it would be a field code.
 fn quote_exec(arg: &str) -> String {
     let mut quoted = String::from('"');
     for c in arg.chars() {
@@ -82,8 +76,6 @@ fn quote_exec(arg: &str) -> String {
     quoted
 }
 
-/// Asks the Background portal to start the Flatpak at login, or not to, and waits for its
-/// answer.
 async fn request_background(enabled: bool) -> Result<(), String> {
     let text = |err: zbus::Error| err.to_string();
     let connection = Connection::session().await.map_err(text)?;
@@ -93,7 +85,6 @@ async fn request_background(enabled: bool) -> Result<(), String> {
         .trim_start_matches(':')
         .replace('.', "_");
     let token = format!("home_space_{}", rand::random::<u32>());
-    // Listens on the request before making it, or its answer could come first.
     let request = Proxy::new(
         &connection,
         PORTAL,

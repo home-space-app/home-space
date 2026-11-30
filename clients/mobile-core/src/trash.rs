@@ -1,6 +1,3 @@
-//! The recycle bin: the files the user deleted, which can be restored to Lost & Found or deleted
-//! for good. Nothing empties it by itself.
-
 use std::time::SystemTime;
 
 use client_core::{format, labels};
@@ -10,7 +7,6 @@ use crate::{
     CoreClient, CoreError, Entry, EntryIcon, MoveConflict, MoveMode, off_ui_thread, parse_id,
 };
 
-/// A file in the recycle bin.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TrashEntry {
     pub id: String,
@@ -18,11 +14,8 @@ pub struct TrashEntry {
     pub name: String,
     pub mime: String,
     pub size: i64,
-    /// E.g. `412.3 KB`.
     pub size_label: String,
-    /// The folder it was deleted from, e.g. `/Docs/Taxes`, or `Home` for the top level.
     pub folder: String,
-    /// When it was deleted; the apps format this for the device's locale and time zone.
     pub deleted_at: SystemTime,
 }
 
@@ -43,7 +36,6 @@ impl From<TrashItem> for TrashEntry {
     }
 }
 
-/// `/Docs/Taxes/a.pdf` → `/Docs/Taxes`; a file at the top level → `Home`.
 fn folder_of(original_path: &str) -> String {
     match original_path.trim_end_matches('/').rsplit_once('/') {
         Some((folder, _)) if !folder.is_empty() => folder.to_owned(),
@@ -51,31 +43,23 @@ fn folder_of(original_path: &str) -> String {
     }
 }
 
-/// How a restore ended. With conflicts nothing changed, and it can be retried with a mode.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct RestoreResult {
-    /// How many files are now in Lost & Found.
     pub restored: u32,
-    /// Lost & Found, to open it from the message.
     pub folder_id: Option<String>,
-    /// E.g. `2 files already exist in “Lost & Found”`.
     pub conflicts_title: String,
     pub conflicts: Vec<MoveConflict>,
-    /// E.g. `Restored 2 files to Lost & Found`; empty when nothing was restored.
     pub message: String,
 }
 
 #[uniffi::export]
 impl CoreClient {
-    /// The files in the recycle bin, most recently deleted first.
     pub async fn trash(&self) -> Result<Vec<TrashEntry>, CoreError> {
         let inner = self.inner.clone();
         let items = off_ui_thread(async move { inner.trash().await }).await?;
         Ok(items.into_iter().map(TrashEntry::from).collect())
     }
 
-    /// Moves binned files to Lost & Found. `Skip` leaves the clashing ones in the bin, and
-    /// `Override` makes the restored file the current version of the one there.
     pub async fn restore_trashed(
         &self,
         ids: Vec<String>,
@@ -114,8 +98,6 @@ impl CoreClient {
         })
     }
 
-    /// Deletes binned files for good, one at a time. Stops at the first failure, with the ones
-    /// before it already gone.
     pub async fn delete_forever(&self, ids: Vec<String>) -> Result<(), CoreError> {
         let ids = ids
             .iter()
@@ -131,7 +113,6 @@ impl CoreClient {
         .await
     }
 
-    /// Deletes every file in the recycle bin for good.
     pub async fn empty_trash(&self) -> Result<(), CoreError> {
         let inner = self.inner.clone();
         Ok(off_ui_thread(async move { inner.empty_trash().await }).await?)

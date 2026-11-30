@@ -18,7 +18,6 @@ fn tokens() -> serde_json::Value {
     json!({ "access_token": "access", "refresh_token": "refresh", "expires_in": 900 })
 }
 
-/// A client signed in to `server`.
 async fn signed_in(server: &MockServer) -> Client {
     Mock::given(method("GET"))
         .and(path(paths::ME))

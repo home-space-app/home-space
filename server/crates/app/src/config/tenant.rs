@@ -1,5 +1,3 @@
-//! The settings that may differ per tenant.
-
 use std::{path::PathBuf, sync::Arc};
 
 use anyhow::{Context, Result};
@@ -11,19 +9,14 @@ use auth::{
 
 use super::checks::non_empty;
 
-/// The settings that may differ per tenant, as given and not yet checked. Tenant 1 has the
-/// server's unsuffixed settings; tenant *n* has the same names with `_n` appended.
 #[derive(Clone, Debug, Default)]
 pub struct TenantSettings {
-    /// Appended to the variable names in messages: empty for tenant 1, `_2` for tenant 2.
     pub suffix: String,
     pub jwt_secret: Option<String>,
     pub jwt_secret_file: Option<PathBuf>,
-    /// No longer read: refused, so that a rotated-out secret cannot go on working.
     pub jwt_secret_previous: Option<String>,
     pub secrets_key: Option<String>,
     pub secrets_key_file: Option<PathBuf>,
-    /// No longer read: refused; `homespace-ctl secrets rotate` seals again what it sealed.
     pub secrets_key_previous: Option<String>,
     pub public_url: Option<String>,
     pub oidc_issuer: Option<String>,
@@ -37,12 +30,9 @@ pub struct TenantSettings {
     pub password_login: bool,
 }
 
-/// A tenant's settings once checked.
 #[derive(Clone, Debug)]
 pub struct TenantConfig {
     pub jwt_secret: Vec<u8>,
-    /// Seals authenticator app secrets and password-folder keys; `None` without
-    /// `HOMESPACE_SECRETS_KEY`.
     pub secrets_key: Option<Arc<auth::SecretBox>>,
     pub public_url: Option<String>,
     pub oidc: Option<auth::OidcConfig>,
@@ -50,7 +40,6 @@ pub struct TenantConfig {
 }
 
 impl TenantSettings {
-    /// Checks the settings, refusing those that would make the tenant insecure.
     pub fn validate(&self) -> Result<TenantConfig> {
         self.refuse_previous_secrets()?;
         Ok(TenantConfig {
@@ -62,8 +51,6 @@ impl TenantSettings {
         })
     }
 
-    /// Refuses the `_PREVIOUS` secrets of earlier versions: a secret kept there went on working
-    /// after it was rotated out, leaked or not.
     fn refuse_previous_secrets(&self) -> Result<()> {
         if non_empty(&self.jwt_secret_previous).is_some() {
             anyhow::bail!(
@@ -82,17 +69,14 @@ impl TenantSettings {
         Ok(())
     }
 
-    /// The name of this tenant's variable `name`.
     fn var(&self, name: &str) -> String {
         format!("{name}{}", self.suffix)
     }
 
-    /// The name of this tenant's variable that holds the path of a file with `name`'s value.
     fn file_var(&self, name: &str) -> String {
         format!("{name}{}_FILE", self.suffix)
     }
 
-    /// Settings for single sign-on; `None` unless an issuer is configured.
     pub fn oidc(&self) -> Result<Option<auth::OidcConfig>> {
         let issuer_var = self.var("HOMESPACE_OIDC_ISSUER");
         let Some(issuer) = non_empty(&self.oidc_issuer) else {
@@ -134,8 +118,6 @@ impl TenantSettings {
         }))
     }
 
-    /// The key that seals authenticator app secrets; `None` when no key is set. Optional:
-    /// without it no authenticator app can be added, and nothing else changes.
     pub fn secrets_key(&self) -> Result<Option<auth::SecretBox>> {
         let Some(current) = value_or_file(
             &self.var("HOMESPACE_SECRETS_KEY"),
@@ -165,7 +147,6 @@ impl TenantSettings {
         Ok(Some(auth::SecretBox::new(&current)))
     }
 
-    /// The token signing secret.
     pub fn jwt_secret(&self) -> Result<Vec<u8>> {
         let current = value_or_file(
             &self.var("HOMESPACE_JWT_SECRET"),

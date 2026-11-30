@@ -1,7 +1,3 @@
-//! Two-factor sign-in as [`AuthService`] offers it: the second step of a sign-in, adding and
-//! removing the authenticator app (TOTP), new recovery codes, and an administrator's reset.
-//! Passkeys and security keys are in `webauthn`.
-
 use std::{fmt, net::IpAddr, sync::Arc};
 
 use time::{Duration, OffsetDateTime};
@@ -24,24 +20,15 @@ use crate::{
     totp,
 };
 
-/// How long the second step of a sign-in may take.
 const LOGIN_TOKEN_TTL: Duration = Duration::minutes(5);
-/// Wrong codes that end a waiting sign-in, so the password has to be given again.
 const MAX_CODE_FAILURES: i32 = 5;
-/// The throttle counts wrong second factors of a username under this source.
 const SECOND_FACTOR_SOURCE: &str = "2fa";
-/// The issuer an authenticator app shows next to the account.
 const TOTP_ISSUER: &str = "Home Space";
 
-/// What finishes a sign-in that waits for its second factor.
 #[derive(Clone, Copy)]
 pub enum SecondFactorProof<'a> {
-    /// A code from the authenticator app.
     Totp(&'a str),
-    /// One of the recovery codes, used up by this.
     Recovery(&'a str),
-    /// The browser's answer to the challenge of
-    /// [`login_webauthn_options`](AuthService::login_webauthn_options).
     WebAuthn(&'a PublicKeyCredential),
 }
 
@@ -56,18 +43,12 @@ impl fmt::Debug for SecondFactorProof<'_> {
 }
 
 impl AuthService {
-    /// Keeps authenticator app secrets with `keys`, the tenant's `HOMESPACE_SECRETS_KEY`;
-    /// without them no app can be added, and apps added before can't be used.
     #[must_use]
     pub fn with_secrets_key(mut self, keys: Option<Arc<SecretBox>>) -> Self {
         self.secret_box = keys;
         self
     }
 
-    /// After the right password of `user`: refuses with
-    /// [`AuthError::SecondFactorRequired`] when they have a second factor. With `two_step`
-    /// the refusal carries the token that [`login_verify`](Self::login_verify) finishes the
-    /// sign-in with.
     pub(super) async fn ask_second_factor(
         &self,
         user: &User,
@@ -101,11 +82,6 @@ impl AuthService {
         })
     }
 
-    /// Finishes a sign-in whose password was right with its second factor, sent from
-    /// `address`, and starts a session on `device`.
-    ///
-    /// Wrong codes are throttled for the username like wrong passwords, and after five the
-    /// sign-in ends ([`AuthError::LoginExpired`]), so the password has to be given again.
     pub async fn login_verify(
         &self,
         login_token: &str,
@@ -154,7 +130,6 @@ impl AuthService {
         self.sessions.start(user.id, device, &authentication).await
     }
 
-    /// Checks `proof` for `user`, using it up: returns the method a session records for it.
     async fn check_second_factor(
         &self,
         user: &User,
@@ -184,8 +159,6 @@ impl AuthService {
         }
     }
 
-    /// Checks a code of `user`'s confirmed authenticator app and uses it up, so it works
-    /// once. A secret sealed with an earlier key is sealed again with the current one.
     pub(super) async fn check_totp(&self, user: &User, code: &str) -> Result<(), AuthError> {
         let stored = self
             .db
@@ -204,12 +177,6 @@ impl AuthService {
         Ok(())
     }
 
-    /// Starts adding an authenticator app for the user of `session_id`, who must have signed
-    /// in or confirmed it is them recently, with a second factor once the account has one (see
-    /// [`require_recent_second_factor`](Self::require_recent_second_factor)). `account` names
-    /// the account in the app, such as
-    /// `alice@files.example.com`. The app counts only once a code from it is confirmed with
-    /// [`confirm_totp`](Self::confirm_totp).
     pub async fn start_totp(
         &self,
         user_id: UserId,
@@ -232,9 +199,6 @@ impl AuthService {
         })
     }
 
-    /// Confirms the new authenticator app with its first `code`: from now on signing in takes
-    /// one of its codes. Returns the user's recovery codes when it is their first second
-    /// factor; with another one already they keep theirs, and the list is empty.
     pub async fn confirm_totp(
         &self,
         user_id: UserId,
@@ -268,11 +232,6 @@ impl AuthService {
         })
     }
 
-    /// Removes the authenticator app of the user of `session_id`, who must have signed in or
-    /// confirmed it is them recently with a second factor (see
-    /// [`require_recent_second_factor`](Self::require_recent_second_factor)); with the last
-    /// second factor the recovery codes go too. Their other sessions end, so that one signed in
-    /// with the app does not outlive it; `session_id` stays.
     pub async fn remove_totp(&self, user_id: UserId, session_id: Uuid) -> Result<(), AuthError> {
         self.require_recent_second_factor(user_id, session_id)
             .await?;
@@ -282,8 +241,6 @@ impl AuthService {
         Ok(())
     }
 
-    /// A new set of recovery codes for the user of `session_id`, voiding the old ones. They
-    /// must have a second factor, and have signed in or confirmed it is them recently with one.
     pub async fn new_recovery_codes(
         &self,
         user_id: UserId,
@@ -305,9 +262,6 @@ impl AuthService {
         Ok(RecoveryCodes { codes })
     }
 
-    /// An administrator's reset: removes the second factors of `user_id` and ends all their
-    /// sessions, so they sign in with the password alone. The caller checks that the user is
-    /// of this tenant and that the administrator confirmed it is them.
     pub async fn reset_second_factors(&self, user_id: UserId) -> Result<(), AuthError> {
         self.db.reset_second_factors(self.tenant, user_id).await?;
         self.sessions_ended(user_id);
@@ -329,8 +283,6 @@ impl AuthService {
             .ok_or(AuthError::InvalidCredentials)
     }
 
-    /// `user_id`, when they sign in here and so may have second factors of their own: not
-    /// linked to the identity provider, which keeps theirs, and with a password.
     pub(super) async fn local_user(&self, user_id: UserId) -> Result<User, AuthError> {
         let user = self.user(user_id).await?;
         if user.external {
@@ -343,12 +295,10 @@ impl AuthService {
     }
 }
 
-/// Whether `err` is a wrong second factor, which counts as a failed attempt.
 fn is_wrong_factor(err: &AuthError) -> bool {
     matches!(err, AuthError::InvalidCode | AuthError::WebAuthnFailed)
 }
 
-/// The second factors a sign-in of an account with `factors` can finish with.
 fn factor_names(factors: SecondFactorState) -> Vec<AuthMethod> {
     [
         (factors.totp, AuthMethod::Totp),

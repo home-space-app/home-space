@@ -1,7 +1,3 @@
-//! The user's keys in the settings. Sign-in keys (passkeys and security keys): the list,
-//! renaming and removing one, and adding one through the browser. Folder keys, which unlock
-//! the protected folders and never sign in: the list and removing one.
-
 use leptos::{ev::SubmitEvent, prelude::*, task::spawn_local};
 use uuid::Uuid;
 
@@ -18,7 +14,6 @@ use crate::{
 pub fn KeysSection(
     auth: Auth,
     error: RwSignal<Option<String>>,
-    /// Gets the recovery codes when the new key was the account's first second factor.
     on_codes: Callback<Vec<String>>,
 ) -> impl IntoView {
     let keys = RwSignal::new(Vec::<WebAuthnKey>::new());
@@ -105,8 +100,6 @@ pub fn KeysSection(
     }
 }
 
-/// Asks the server for a challenge, the browser for a new credential, and keeps it. `None`
-/// when the user cancelled; the error is fit for display.
 async fn add_key(
     auth: Auth,
     reconfirm: Reconfirm,
@@ -131,7 +124,6 @@ async fn add_key(
         .map_err(|err| auth.fail(&err))
 }
 
-/// One passkey or security key, renamed in place and removed after a confirmation.
 #[component]
 fn KeyRow(
     key: WebAuthnKey,
@@ -206,7 +198,6 @@ fn KeyRow(
     }
 }
 
-/// "Remove", which asks once more before it runs `remove`.
 #[component]
 fn RemoveButton(
     busy: RwSignal<bool>,
@@ -244,9 +235,6 @@ fn RemoveButton(
     }
 }
 
-/// The folder keys: security keys that unlock the protected folders through the vault. Each is
-/// a credential of its own, made for the vault alone, so it never signs in, even on a key that
-/// holds a sign-in key too.
 #[component]
 pub fn FolderKeysSection(auth: Auth, error: RwSignal<Option<String>>) -> impl IntoView {
     let keys = RwSignal::new(Vec::<VaultUnlocker>::new());
@@ -277,7 +265,6 @@ pub fn FolderKeysSection(auth: Auth, error: RwSignal<Option<String>>) -> impl In
     }
 }
 
-/// The vault's folder keys and phones' keys, oldest first; none before the vault exists.
 fn folder_keys(vault: Option<Vault>) -> Vec<VaultUnlocker> {
     vault
         .map(|vault| {
@@ -295,8 +282,6 @@ fn folder_keys(vault: Option<Vault>) -> Vec<VaultUnlocker> {
         .unwrap_or_default()
 }
 
-/// One folder key, removed after a confirmation. The server refuses to remove the last one
-/// while folders are locked with the vault, and says so.
 #[component]
 fn FolderKeyRow(
     key: VaultUnlocker,
@@ -320,7 +305,6 @@ fn FolderKeyRow(
         });
     };
     let elsewhere = key.rp_id.as_deref().and_then(other_site);
-    // A phone's key, added in the Android app, which only that phone uses.
     let kind = if key.kind == UnlockerKind::Device {
         "Phone"
     } else {
@@ -345,7 +329,6 @@ async fn remove_key(reconfirm: Reconfirm, id: Uuid) -> Result<Option<()>, api_cl
     reconfirm.confirmed(|| client.remove_webauthn(id)).await
 }
 
-/// What kind of key it is, and when it was added and last used.
 fn details(key: &WebAuthnKey) -> String {
     let kind = match key.kind {
         WebAuthnKind::Passkey => "Passkey",
@@ -361,7 +344,6 @@ fn details(key: &WebAuthnKey) -> String {
     )
 }
 
-/// A note when the key was made for another address of the server, where alone it works.
 fn other_site(rp_id: &str) -> Option<String> {
     let here = web_sys::window()?.location().hostname().ok()?;
     (!here.eq_ignore_ascii_case(rp_id)).then(|| format!("Works only on {rp_id}"))

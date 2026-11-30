@@ -1,9 +1,3 @@
-//! Passkeys and security keys: the user's own, the second step of a sign-in with one, a
-//! passkey sign-in, and confirming it is the user with one.
-//!
-//! Every challenge is for the page that asks, named by `Origin`, which must be one of the
-//! tenant's sites (see [`WebAuthnSites`] and [`RelyingParty`]).
-
 use axum::{
     Json, Router,
     http::{HeaderMap, StatusCode},
@@ -37,7 +31,6 @@ pub fn routes() -> Router<AppState> {
         .route("/auth/passkey/finish", post(passkey_finish))
 }
 
-/// The relying party of the page the request comes from.
 fn relying_party(headers: &HeaderMap, tenant: &Tenant) -> Result<RelyingParty, ApiError> {
     let origin =
         WebAuthnSites::of(headers, tenant)
@@ -48,12 +41,10 @@ fn relying_party(headers: &HeaderMap, tenant: &Tenant) -> Result<RelyingParty, A
     Ok(RelyingParty::new(origin)?)
 }
 
-/// The caller's passkeys and security keys.
 async fn keys(tenant: Tenant, user: AuthUser) -> Result<Json<Vec<WebAuthnKey>>, ApiError> {
     Ok(Json(tenant.auth.webauthn_keys(user.id).await?))
 }
 
-/// The challenge for a new passkey or security key of the caller.
 async fn start(
     tenant: Tenant,
     user: AuthUser,
@@ -68,7 +59,6 @@ async fn start(
     Ok(Json(challenge))
 }
 
-/// Keeps the caller's new passkey or security key.
 async fn finish(
     tenant: Tenant,
     user: AuthUser,
@@ -112,7 +102,6 @@ async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The challenge for confirming it is the caller with a passkey or security key.
 async fn reauth_options(
     tenant: Tenant,
     user: AuthUser,
@@ -126,7 +115,6 @@ async fn reauth_options(
     Ok(Json(challenge))
 }
 
-/// The challenge for a passkey or security key as the second step of a sign-in.
 async fn login_options(
     tenant: Tenant,
     headers: HeaderMap,
@@ -140,7 +128,6 @@ async fn login_options(
     Ok(Json(challenge))
 }
 
-/// The challenge for signing in with a passkey.
 async fn passkey_start(
     tenant: Tenant,
     ClientIp(address): ClientIp,
@@ -150,7 +137,6 @@ async fn passkey_start(
     Ok(Json(tenant.auth.passkey_start(&party, address).await?))
 }
 
-/// Signs in with a passkey's answer.
 async fn passkey_finish(
     tenant: Tenant,
     ClientIp(address): ClientIp,

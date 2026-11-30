@@ -3,44 +3,28 @@ use uuid::Uuid;
 
 use crate::{Db, DbError, Node, NodeId, UserId};
 
-/// The latest change to one node, with its current state.
 #[derive(Clone, Debug)]
 pub struct NodeChange {
     pub seq: i64,
     pub id: NodeId,
-    /// The node as it is now; `None` when it was deleted or moved to the recycle bin.
     pub node: Option<Node>,
-    /// The device that made the change, when it was made from one.
     pub device_id: Option<Uuid>,
 }
 
-/// What an owner's change journal holds after a position.
 #[derive(Clone, Debug)]
 pub enum ChangesSince {
-    /// The changes made since, a page of them.
     Kept(ChangeBatch),
-    /// Some of the changes made since were pruned from the journal.
     Pruned,
 }
 
-/// A page of an owner's change journal.
 #[derive(Clone, Debug)]
 pub struct ChangeBatch {
-    /// One entry per changed node, in the order of their latest change.
     pub changes: Vec<NodeChange>,
-    /// Where the next page starts: the seq of the last change returned, or where the
-    /// journal ends when there were none.
     pub cursor: i64,
-    /// Whether more changes follow `cursor`.
     pub more: bool,
 }
 
 impl Db {
-    /// Lists the nodes of `owner` that changed after `since`, at most `limit` of them.
-    ///
-    /// Without `since` only the cursor where the journal ends is returned, for a client that
-    /// is about to read the whole tree. A `since` older than what was pruned is
-    /// [`ChangesSince::Pruned`]: the changes in between are gone.
     pub async fn changes(
         &self,
         owner: UserId,
@@ -119,10 +103,6 @@ impl Db {
         }))
     }
 
-    /// Drops the entries of each node but its latest; returns how many were dropped.
-    ///
-    /// Reading the journal only ever uses a node's latest entry, so this changes no answer and
-    /// clients can still catch up from any cursor.
     pub async fn compact_changes(&self) -> Result<u64, DbError> {
         let dropped = sqlx::query(
             "DELETE FROM node_changes c WHERE EXISTS ( \
@@ -136,9 +116,6 @@ impl Db {
         Ok(dropped.rows_affected())
     }
 
-    /// Drops journal entries recorded before `before`; returns how many were dropped.
-    ///
-    /// Clients whose cursor is older than what was dropped must read the whole tree again.
     pub async fn prune_changes(&self, before: OffsetDateTime) -> Result<u64, DbError> {
         let pruned = sqlx::query_scalar::<_, i64>(
             "WITH dropped AS ( \

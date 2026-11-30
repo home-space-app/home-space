@@ -1,6 +1,3 @@
-//! Checks on configured URLs.
-
-/// Whether `url` is https, or plain http to this machine for local development.
 pub fn is_https_or_loopback(url: &str) -> bool {
     if url.starts_with("https://") {
         return true;

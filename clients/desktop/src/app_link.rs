@@ -1,13 +1,3 @@
-//! `home-space://` links (`client_core::app_link`): the web client hands a folder over to the
-//! app with one, for what only the app can open. The app registers the scheme with the system
-//! (the `.desktop` file on Linux, the bundle on macOS, the user's registry on Windows), takes a
-//! link from its arguments, and a second start with a link hands it to the app already running.
-//! A second start without one brings the window of the running app back instead, which may be in
-//! the tray with no window at all.
-//!
-//! The running app listens on a loopback port. The port and a random token are in a file of the
-//! app's data folder, readable only by the user; a link comes in only with the token.
-
 use std::{
     io::{BufRead, BufReader, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream},
@@ -30,22 +20,16 @@ use crate::session;
 
 const HANDOFF_FILE: &str = "app-link";
 const TOKEN_LEN: usize = 16;
-/// How long a second start waits for the running app.
 const HANDOFF_TIMEOUT: Duration = Duration::from_secs(2);
-/// The longest line a hand-over may send: the token and a link.
 const MAX_LINE: u64 = 4096;
 const TAKEN: &str = "ok";
 const SHOW: &str = "show";
 const PING: &str = "ping";
 
-/// What a later start hands over to the app already running.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Handoff {
-    /// Opens what the link names.
     Link(AppLink),
-    /// Shows the window.
     Show,
-    /// Only asks whether the app runs, for a start in the background, which leaves it be.
     Ping,
 }
 
@@ -67,14 +51,12 @@ impl Handoff {
     }
 }
 
-/// The link the app was started with, if any.
 pub fn from_args() -> Option<AppLink> {
     std::env::args()
         .skip(1)
         .find_map(|arg| AppLink::parse(&arg))
 }
 
-/// Hands `handoff` to the app already running; whether it took it.
 pub fn hand_over(handoff: &Handoff) -> bool {
     let Some((port, token)) = read_handoff() else {
         return false;
@@ -92,7 +74,6 @@ pub fn hand_over(handoff: &Handoff) -> bool {
     BufReader::new(stream).read_line(&mut answer).is_ok() && answer.trim() == TAKEN
 }
 
-/// What later starts hand over, while the app runs; never a [`Handoff::Ping`].
 pub fn listen() -> Subscription<Handoff> {
     Subscription::run(listening)
 }
@@ -126,7 +107,6 @@ fn listening() -> impl Stream<Item = Handoff> {
     })
 }
 
-/// Reads a hand-over from `stream`: the token, then what is handed over, which it confirms.
 async fn take(stream: tokio::net::TcpStream, token: &str) -> Option<Handoff> {
     let (read, mut write) = stream.into_split();
     let mut line = String::new();
@@ -184,8 +164,6 @@ fn private_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     std::fs::File::create(path)
 }
 
-/// Registers the scheme for this user, pointing at this executable. Linux and macOS take it from
-/// the `.desktop` file and the bundle instead.
 #[cfg(windows)]
 pub fn register() {
     use std::process::Command;

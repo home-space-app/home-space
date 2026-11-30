@@ -1,5 +1,3 @@
-//! A wrapper that tells where on the window a click landed, which `button` and `mouse_area`
-//! don't, so a popup menu can open at the pointer or hang from the clicked widget.
 use iced::{
     Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector,
     advanced::{
@@ -9,12 +7,9 @@ use iced::{
     mouse::{self, Button, Cursor, Interaction},
 };
 
-/// What the wrapper learns about its position from the last pass over the overlays.
 #[derive(Default)]
 struct State {
-    /// What turns a position inside a scrollable into one in the window.
     translation: Vector,
-    /// The window bounds last sent through `on_move`.
     reported: Option<Rectangle>,
 }
 
@@ -35,21 +30,16 @@ impl<'a, Message> Anchor<'a, Message> {
         }
     }
 
-    /// Sends the window bounds of the content on a left press, which then never reaches the
-    /// content: a button inside only needs a handler to look enabled.
     pub fn on_press(mut self, on_press: impl Fn(Rectangle) -> Message + 'a) -> Self {
         self.on_press = Some(Box::new(on_press));
         self
     }
 
-    /// Sends the window bounds of the content whenever they change, so a popup hanging from it
-    /// can follow it: when the dialog around it grows, say.
     pub fn on_move(mut self, on_move: impl Fn(Rectangle) -> Message + 'a) -> Self {
         self.on_move = Some(Box::new(on_move));
         self
     }
 
-    /// Sends the window position of the pointer on a right press the content left alone.
     pub fn on_right_press(mut self, on_right_press: impl Fn(Point) -> Message + 'a) -> Self {
         self.on_right_press = Some(Box::new(on_right_press));
         self
@@ -201,8 +191,6 @@ impl<Message> Widget<Message, Theme, Renderer> for Anchor<'_, Message> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        // The runtime asks for the overlays before it delivers events, which is the only place a
-        // widget learns how far the scrollables around it have moved it.
         tree.state.downcast_mut::<State>().translation = translation;
         self.content.as_widget_mut().overlay(
             &mut tree.children[0],

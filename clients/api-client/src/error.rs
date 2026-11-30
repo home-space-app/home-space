@@ -1,47 +1,33 @@
 use protocol::{AuthMethod, ErrorCode};
 
-/// Code of a failure that never reached a response, for [`ApiError::code`].
 const NETWORK_CODE: &str = "network";
-/// Code of a body that could not be read, for [`ApiError::code`].
 const DECODE_CODE: &str = "decode";
-/// Code of a feature the server is too old for, for [`ApiError::code`].
 const UNSUPPORTED_CODE: &str = "unsupported";
-/// What a failed browser request says: the browser hides why, and its error only carries a
-/// stack trace.
 #[cfg(target_arch = "wasm32")]
 const UNREACHABLE: &str = "could not reach the server";
 
-/// Failure of an API call.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ApiError {
     #[error("not signed in")]
     Unauthorized,
     #[error("{message}")]
     Api { code: ErrorCode, message: String },
-    /// The response was not one of the server's own errors, such as a proxy's error page.
     #[error("{}", describe_status(*status, reason))]
     Status { status: u16, reason: String },
     #[error("request failed: {0}")]
     Transport(String),
     #[error("unexpected response: {0}")]
     Decode(String),
-    /// A sensitive change needs the user to confirm it is them first, with one of `methods`
-    /// through [`Client::reauthenticate`](crate::Client::reauthenticate);
-    /// then the change can be sent again. With no methods, they sign in again.
     #[error("{message}")]
     ReauthenticationRequired {
         message: String,
         methods: Vec<AuthMethod>,
     },
-    /// The server is older than the feature asked for; the message says what to do.
     #[error("{0}")]
     Unsupported(&'static str),
 }
 
 impl ApiError {
-    /// Whether the same request may succeed when sent again: the connection failed, a proxy
-    /// answered instead of the server, a resumable upload's offset moved on, or the server
-    /// hit a passing error.
     pub fn is_transient(&self) -> bool {
         match self {
             Self::Transport(_) | Self::Decode(_) => true,
@@ -53,8 +39,6 @@ impl ApiError {
         }
     }
 
-    /// Whether the server as a whole could not be reached: the connection failed or a
-    /// gateway in front of the server answered that it is down.
     pub fn is_unreachable(&self) -> bool {
         match self {
             Self::Transport(_) => true,
@@ -67,7 +51,6 @@ impl ApiError {
         }
     }
 
-    /// A short code for the failure, such as `502`, `conflict` or `network`.
     pub fn code(&self) -> String {
         match self {
             Self::Unauthorized => error_code_name(ErrorCode::Unauthorized).to_owned(),
@@ -83,7 +66,6 @@ impl ApiError {
     }
 }
 
-/// The wire name of `code`, as the server sends it.
 fn error_code_name(code: ErrorCode) -> &'static str {
     match code {
         ErrorCode::Unauthorized => "unauthorized",
@@ -99,8 +81,6 @@ fn error_code_name(code: ErrorCode) -> &'static str {
     }
 }
 
-/// Statuses a gateway or proxy sends when the server behind it is down or too slow,
-/// including Cloudflare's 520–527.
 fn is_gateway_status(status: u16) -> bool {
     matches!(status, 502..=504 | 520..=527)
 }
@@ -119,7 +99,6 @@ fn describe_status(status: u16, reason: &str) -> String {
     }
 }
 
-/// Names of Cloudflare's own statuses, which the HTTP standard does not name.
 fn cloudflare_reason(status: u16) -> Option<&'static str> {
     Some(match status {
         520 => "Unknown Error",
@@ -154,8 +133,6 @@ fn transport_message(_err: &reqwest::Error) -> String {
     UNREACHABLE.to_owned()
 }
 
-/// `err` followed by its sources, since reqwest's own message ("error sending request")
-/// leaves out why, such as a refused connection or a failed TLS handshake.
 fn with_causes(err: &dyn std::error::Error) -> String {
     let mut message = err.to_string();
     let mut source = err.source();

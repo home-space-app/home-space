@@ -1,5 +1,3 @@
-//! Files sent to the user's devices, and the ones the user sent.
-
 use leptos::{prelude::*, task::spawn_local};
 use time::OffsetDateTime;
 
@@ -26,17 +24,14 @@ use crate::{
     uploads::Sending,
 };
 
-/// How often the time left in each row is brought up to date.
 const CLOCK_TICK_MS: u32 = 60_000;
 
-/// Which list the page shows.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TransferList {
     Incoming,
     Sent,
 }
 
-/// The icon of a transfer: a file, or a folder for several items.
 fn transfer_icon(transfer: &TransferSummary) -> &'static str {
     if is_uri_list(transfer) {
         "language"
@@ -79,7 +74,6 @@ pub fn TransfersPage(auth: Auth, list: TransferList) -> impl IntoView {
     let loaded = RwSignal::new(false);
     let saving = RwSignal::new(None::<TransferSummary>);
     let incoming = expect_context::<Incoming>();
-    // Ticks so the time left in each row stays current.
     let now = RwSignal::new(locale::now());
     let ticker = StoredValue::new_local(Some(gloo_timers::callback::Interval::new(
         CLOCK_TICK_MS,
@@ -107,7 +101,6 @@ pub fn TransfersPage(auth: Auth, list: TransferList) -> impl IntoView {
         },
     );
     let refresh = Callback::new(move |()| resource.refetch());
-    // A send this tab finished uploading is now waiting for its device.
     let sending = expect_context::<Sending>();
     let uploading = Memo::new(move |_| sending.0.read().len());
     Effect::new(move |before: Option<usize>| {
@@ -137,7 +130,6 @@ pub fn TransfersPage(auth: Auth, list: TransferList) -> impl IntoView {
             let result = match action {
                 Action::Decline => client.decline_transfer(id).await,
                 Action::Cancel => client.cancel_transfer(id).await,
-                // The user says the download is on this computer, so the server's copy can go.
                 Action::Delete => client.confirm_transfer(id).await,
                 Action::Download => Ok(()),
             };
@@ -223,17 +215,14 @@ enum Action {
     Cancel,
 }
 
-/// The state of a transfer this tab is uploading: `Uploading 64%`.
 fn uploading_label(fraction: f64) -> String {
     format!("Uploading {}%", percent(fraction))
 }
 
-/// The state of a transfer this tab is downloading: `Downloading 64%`.
 fn downloading_label(fraction: f64) -> String {
     format!("Downloading {}%", percent(fraction))
 }
 
-/// The pill of a state, and its look.
 fn state_pill(state: TransferState) -> &'static str {
     match state {
         TransferState::Uploading => "pill pill--accent",
@@ -255,7 +244,6 @@ fn TransferRow(
     auth: Auth,
 ) -> impl IntoView {
     let title = match list {
-        // A link's size says nothing.
         TransferList::Incoming if is_uri_list(&transfer) => transfer_name(&transfer),
         TransferList::Incoming => {
             format!(
@@ -287,7 +275,6 @@ fn TransferRow(
 
     let state_cell = if actionable {
         let progress = Memo::new(move |_| incoming.downloading.read().get(&id).copied());
-        // Once the browser has the download, the transfer is only in the way: it can go.
         let handed_over = Memo::new(move |_| incoming.handed_over.read().contains(&id));
         let opening = Memo::new(move |_| incoming.opening.get() == Some(id));
         let openable = can_open(&transfer);

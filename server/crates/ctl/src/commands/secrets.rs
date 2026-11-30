@@ -1,11 +1,3 @@
-//! `homespace-ctl secrets rotate`: replacing the token signing secret and the secrets key, the
-//! only way to change them without losing what the secrets key seals.
-//!
-//! Both are always replaced together: after a breach nobody can tell which one leaked. Every
-//! user is signed out, on every device. Where this program can find the secrets and stop the
-//! server, in an installation from `homespace-ctl install`, it does it all; anywhere else it
-//! guides the administrator through it, who keeps the secrets wherever they like.
-
 #[cfg(target_os = "linux")]
 mod installed;
 mod wizard;
@@ -24,8 +16,6 @@ use crate::{Database, cli::SecretsCommand, tenant};
 
 pub const JWT_SECRET: &str = "HOMESPACE_JWT_SECRET";
 pub const SECRETS_KEY: &str = "HOMESPACE_SECRETS_KEY";
-/// What earlier versions kept a rotated-out secrets key in; still read here so that what is
-/// sealed with it can be sealed again once.
 const SECRETS_KEY_PREVIOUS: &str = "HOMESPACE_SECRETS_KEY_PREVIOUS";
 
 pub async fn run(command: SecretsCommand, database: Database) -> Result<()> {
@@ -57,8 +47,6 @@ fn rotate_installation(_: bool, _: Option<String>) -> Result<()> {
     )
 }
 
-/// The name of `tenant`'s variable `name`, as the server reads it: tenant 1's unsuffixed,
-/// tenant 2's `NAME_2`.
 pub fn var(tenant: TenantId, name: &str) -> String {
     if tenant == TenantId::DEFAULT {
         name.to_owned()
@@ -71,7 +59,6 @@ fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
-/// `tenant`'s secrets key as the environment gives it, from its variable or its `_FILE`.
 fn configured_key(tenant: TenantId) -> Result<Option<String>> {
     let (name, file) = (
         var(tenant, SECRETS_KEY),
@@ -85,16 +72,11 @@ fn configured_key(tenant: TenantId) -> Result<Option<String>> {
     )?)
 }
 
-/// What [`reseal`] did.
 enum Resealed {
     Done(Rotation),
-    /// The tenant has no secrets key and nothing sealed: only everyone was signed out.
     SignedOut(u64),
 }
 
-/// Seals everything of `tenant` again with `new` and signs everyone out, in one transaction.
-/// What is sealed now opens with `current` or, once, the old `_PREVIOUS` key. Without `new`
-/// the tenant has no secrets key, and only everyone is signed out.
 async fn reseal(
     db: &Db,
     tenant: TenantId,
@@ -161,8 +143,6 @@ fn report(done: &Resealed) {
     }
 }
 
-/// `reseal` as `rotate` runs it in the app container: the current key from the container's
-/// settings, the new one from the first line of standard input, empty when there is none.
 async fn reseal_from_stdin(db: &Db, tenant: TenantId) -> Result<()> {
     let mut line = String::new();
     std::io::stdin()

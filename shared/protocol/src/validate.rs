@@ -1,10 +1,3 @@
-//! What each request must satisfy before the server acts on it.
-//!
-//! The server checks every JSON body and query with [`Validate`] and answers a failure with
-//! one `validation-failed` problem that lists every field at fault, so a client learns all of
-//! them at once. Only rules that need nothing but the request are here; rules that depend on
-//! stored state stay with the server's services.
-
 use std::collections::HashSet;
 use std::hash::Hash;
 
@@ -30,20 +23,16 @@ use crate::{
     WebAuthnStart,
 };
 
-/// A request that can say which of its fields are not acceptable.
 pub trait Validate {
-    /// Every field at fault, or `Ok` when there is none. The default has no rules.
     fn validate(&self) -> Result<(), Vec<FieldError>> {
         Ok(())
     }
 }
 
-/// Collects the fields at fault while a request is checked.
 #[derive(Default)]
 struct Violations(Vec<FieldError>);
 
 impl Violations {
-    /// Records `problem` for the field at `pointer`, if there is one.
     fn check(&mut self, pointer: &str, problem: Option<impl Into<String>>) {
         if let Some(problem) = problem {
             self.0.push(FieldError::new(pointer, problem));
@@ -59,7 +48,6 @@ impl Violations {
     }
 }
 
-/// Why `count` items are not between 1 and `max`, as in "a share holds 1 to 1000 items".
 fn count_problem(count: usize, max: usize, what: &str) -> Option<String> {
     (count == 0 || count > max).then(|| format!("{what} 1 to {max} items"))
 }
@@ -146,7 +134,6 @@ impl Validate for UploadQuery {
 impl Validate for CreateUpload {
     fn validate(&self) -> Result<(), Vec<FieldError>> {
         let mut found = Violations::default();
-        // Only a new file takes its name from here; a replacement or a transfer item has one.
         if self.node_id.is_none() && self.transfer_item_id.is_none() {
             found.check("/name", sealed_node_name_problem(&self.name));
         }
@@ -200,8 +187,6 @@ impl Validate for CopyShared {
     }
 }
 
-/// The longest code a request may carry: a recovery code with spaces around it fits, and
-/// nothing longer is worth hashing.
 const MAX_CODE_LEN: usize = 32;
 
 fn code_problem(code: Option<&str>) -> Option<&'static str> {
@@ -251,7 +236,6 @@ impl Validate for ReauthenticateRequest {
     }
 }
 
-/// What is wrong with the name of a passkey or security key, if anything.
 fn key_name_problem(name: &str) -> Option<String> {
     if name.trim().is_empty() {
         Some("give the key a name".to_owned())
@@ -278,8 +262,6 @@ impl Validate for RenameWebAuthnKey {
     }
 }
 
-/// A folder key is named like a sign-in key; the vault service checks the rest, which depends
-/// on the kind and the host.
 impl Validate for crate::AddUnlocker {
     fn validate(&self) -> Result<(), Vec<FieldError>> {
         let mut found = Violations::default();
@@ -288,15 +270,12 @@ impl Validate for crate::AddUnlocker {
     }
 }
 
-/// Requests whose shape is all there is to check here; the server's services check what
-/// depends on stored state.
 macro_rules! shape_only {
     ($($request:ty),* $(,)?) => {
         $(impl Validate for $request {})*
     };
 }
 
-// The vault's requests are checked by the server's vault service, which reports each field.
 shape_only!(
     crate::ProtectFolder,
     crate::RotateVault,

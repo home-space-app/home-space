@@ -7,9 +7,6 @@ use serde::de::DeserializeOwned;
 
 use crate::ApiError;
 
-/// A JSON body that was read and passed its [`Validate`] rules. A body that cannot be read
-/// answers `bad-request` (or `unsupported-media-type`), one that breaks a rule answers
-/// `validation-failed` with every field at fault.
 #[derive(Debug)]
 pub struct ApiJson<T>(pub T);
 

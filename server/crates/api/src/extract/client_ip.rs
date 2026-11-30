@@ -13,8 +13,6 @@ use crate::AppState;
 
 const FORWARDED_FOR: &str = "x-forwarded-for";
 
-/// The address a request came from, when it is known: the peer of the connection or, behind
-/// a trusted reverse proxy, the client that proxy names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClientIp(pub Option<IpAddr>);
 
@@ -38,9 +36,6 @@ impl FromRequestParts<AppState> for ClientIp {
     }
 }
 
-/// The client the nearest proxy saw: the last address in `X-Forwarded-For`. A proxy appends
-/// the address it accepted the connection from, so everything before it is the client's own
-/// claim and must not be believed.
 fn forwarded_for(headers: &HeaderMap) -> Option<IpAddr> {
     let list = last_header(headers, FORWARDED_FOR)?;
     last_entry(list).parse().ok()
@@ -64,7 +59,6 @@ mod tests {
     fn the_address_the_proxy_appended_is_the_client() {
         let client: IpAddr = "203.0.113.9".parse().expect("address");
         assert_eq!(forwarded_for(&headers(&["203.0.113.9"])), Some(client));
-        // What the client claimed for itself comes first and is ignored.
         assert_eq!(
             forwarded_for(&headers(&["10.0.0.1, 203.0.113.9"])),
             Some(client)

@@ -1,6 +1,3 @@
-//! Files sharing their content: live copies of each other, and live files that hold an old
-//! version of another file.
-
 use std::collections::HashMap;
 
 use db::{Node, UserId};
@@ -8,12 +5,9 @@ use protocol::{DuplicateFile, DuplicateGroup, DuplicatesReport, OutdatedMatch};
 
 use crate::{FilesError, content::ContentStore};
 
-/// The most groups of copies one report lists.
 pub const MAX_GROUPS: usize = 1000;
-/// The most outdated files one report lists.
 pub const MAX_OUTDATED: usize = 1000;
 
-/// Finds a user's files that share their content.
 #[derive(Clone, Debug)]
 pub struct DuplicateService {
     pub(crate) content: ContentStore,
@@ -24,8 +18,6 @@ impl DuplicateService {
         Self { content }
     }
 
-    /// The owner's groups of identical live files, largest waste first, and the live files
-    /// matching a previous version of another file.
     pub async fn report(&self, owner: UserId) -> Result<DuplicatesReport, FilesError> {
         let db = &self.content.db;
         let copies = db.duplicate_nodes(owner).await?;
@@ -87,7 +79,6 @@ impl DuplicateService {
     }
 }
 
-/// Splits nodes ordered by content into runs sharing one content.
 fn group(nodes: Vec<Node>) -> Vec<Vec<Node>> {
     let mut groups: Vec<Vec<Node>> = Vec::new();
     for node in nodes {

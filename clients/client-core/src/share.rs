@@ -1,21 +1,15 @@
-//! The share dialog: its words, and turning what the owner chose into share requests.
-
 use std::collections::HashSet;
 
 use protocol::{CreateShare, Node, NodeId, NodeKind, Patch, Share, UpdateShare, UserId, UserRef};
 use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
-/// Fewest characters of a link password, as the server requires.
 pub const MIN_SHARE_PASSWORD_LEN: usize = 8;
-/// How far a saved expiry may be from a preset and still show as that preset's chip.
 const PRESET_SLACK: Duration = Duration::minutes(1);
-/// How many names of one kind the subtitle lists before summing up the rest.
 const LISTED_NAMES: usize = 3;
 const DAY: &str = "1 day";
 const WEEK: &str = "7 days";
 const MONTH: &str = "30 days";
 const NEVER: &str = "Never";
-/// The chip that asks for a date of the owner's choosing.
 pub const PICK_A_DATE: &str = "Pick a date…";
 pub const COPY_LINK: &str = "Copy link";
 pub const LINK_COPIED: &str = "Copied";
@@ -24,44 +18,36 @@ pub const CHANGE_PASSWORD: &str = "Change password";
 pub const EXPIRES: &str = "Expires";
 pub const STOP_SHARING: &str = "Stop sharing";
 pub const PASSWORD_PLACEHOLDER: &str = "Password";
-/// Stands for a password that is set but never shown.
 pub const HIDDEN_PASSWORD: &str = "••••••••••";
 pub const SHORT_PASSWORD: &str = "The password must be at least 8 characters.";
 pub const PAST_DATE: &str = "Pick a date in the future.";
 pub const BAD_DATE: &str = "Enter the date as YYYY-MM-DD HH:MM.";
-/// What the date field of desktop clients expects.
 pub const DATE_HINT: &str = "YYYY-MM-DD HH:MM";
 pub const PEOPLE_TAB: &str = "People";
 pub const LINK_TAB: &str = "Anyone with the link";
-/// [`LINK_TAB`] where there is little room.
 pub const LINK_TAB_SHORT: &str = "Link";
 pub const PEOPLE_WITH_ACCESS: &str = "People with access";
 pub const ADD_PEOPLE: &str = "Add people";
 pub const ADD_PEOPLE_PLACEHOLDER: &str = "Add people by name";
 pub const REMOVE_PERSON: &str = "Remove";
-/// The only permission for now; shown, not chosen.
 pub const CAN_VIEW: &str = "Can view";
 pub const OWNER: &str = "Owner";
 pub const NO_RECIPIENTS: &str = "Add at least one person.";
 pub const PEOPLE_NOTE: &str =
     "People you add can view and download these items. They can’t share them with anyone else.";
 
-/// When a link stops working.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Expiry {
     Day,
     Week,
     Month,
     Never,
-    /// At a time the owner picked.
     On(OffsetDateTime),
 }
 
 impl Expiry {
-    /// The chips offered before [`PICK_A_DATE`].
     pub const PRESETS: [Self; 4] = [Self::Day, Self::Week, Self::Month, Self::Never];
 
-    /// The chip of this expiry; a picked date shows as [`PICK_A_DATE`].
     pub fn label(self) -> &'static str {
         match self {
             Self::Day => DAY,
@@ -72,7 +58,6 @@ impl Expiry {
         }
     }
 
-    /// When the link stops working if saved at `now`; `None` for never.
     pub fn expires_at(self, now: OffsetDateTime) -> Option<OffsetDateTime> {
         match self {
             Self::Never => None,
@@ -90,7 +75,6 @@ impl Expiry {
         }
     }
 
-    /// The chip that most likely made a link created at `created_at` stop at `expires_at`.
     fn of_saved(created_at: OffsetDateTime, expires_at: Option<OffsetDateTime>) -> Self {
         let Some(at) = expires_at else {
             return Self::Never;
@@ -105,19 +89,15 @@ impl Expiry {
             .unwrap_or(Self::On(at))
     }
 
-    /// Whether this is the chip of `other`, a picked date matching any picked date.
     pub fn same_chip(self, other: Self) -> bool {
         matches!((self, other), (Self::On(_), Self::On(_))) || self == other
     }
 }
 
-/// Who a share is for: the tabs of the dialog.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Audience {
-    /// Named users, who read it once signed in.
     #[default]
     People,
-    /// Anyone holding the link.
     Link,
 }
 
@@ -139,7 +119,6 @@ impl Audience {
         }
     }
 
-    /// [`Self::label`] where there is little room.
     pub fn short_label(self) -> &'static str {
         match self {
             Self::People => PEOPLE_TAB,
@@ -148,7 +127,6 @@ impl Audience {
     }
 }
 
-/// Why the dialog cannot save yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DraftError {
     ShortPassword,
@@ -166,20 +144,15 @@ impl DraftError {
     }
 }
 
-/// What the owner has chosen in one tab of the dialog, for a new share or an existing one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShareDraft {
     pub audience: Audience,
-    /// The toggle.
     pub require_password: bool,
-    /// What is typed in the password field; unused while [`Self::editing_password`] is false.
     pub password: String,
     pub expiry: Expiry,
     had_password: bool,
     changing_password: bool,
-    /// The chip shown for the saved share, and when it stops working.
     saved: Option<(Expiry, Option<OffsetDateTime>)>,
-    /// Who a share with people is for, by username.
     recipients: Vec<UserRef>,
     saved_recipients: Option<Vec<UserId>>,
 }
@@ -201,12 +174,10 @@ impl Default for ShareDraft {
 }
 
 impl ShareDraft {
-    /// The draft of a new link: no password, 7 days.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The draft of a new share with people: no one yet, never expiring.
     pub fn for_people() -> Self {
         Self {
             audience: Audience::People,
@@ -215,7 +186,6 @@ impl ShareDraft {
         }
     }
 
-    /// The draft of a new share for `audience`.
     pub fn for_audience(audience: Audience) -> Self {
         match audience {
             Audience::People => Self::for_people(),
@@ -223,7 +193,6 @@ impl ShareDraft {
         }
     }
 
-    /// The draft of an existing share, as it is saved.
     pub fn of(share: &Share) -> Self {
         let recipients: Vec<UserRef> = share
             .recipients
@@ -246,12 +215,10 @@ impl ShareDraft {
         }
     }
 
-    /// Who the share is for, in the order they were added.
     pub fn recipients(&self) -> &[UserRef] {
         &self.recipients
     }
 
-    /// Adds `user`, unless they are in already.
     pub fn add_recipient(&mut self, user: UserRef) {
         if !self.has_recipient(user.id) {
             self.recipients.push(user);
@@ -266,7 +233,6 @@ impl ShareDraft {
         self.recipients.iter().any(|user| user.id == id)
     }
 
-    /// The `users` not added yet whose name contains `query`, ignoring case.
     pub fn candidates<'a>(&self, users: &'a [UserRef], query: &str) -> Vec<&'a UserRef> {
         let query = query.trim().to_lowercase();
         users
@@ -276,24 +242,19 @@ impl ShareDraft {
             .collect()
     }
 
-    /// Whether the password field takes a new password; otherwise it shows
-    /// [`HIDDEN_PASSWORD`] next to [`CHANGE_PASSWORD`].
     pub fn editing_password(&self) -> bool {
         self.require_password && (!self.had_password || self.changing_password)
     }
 
-    /// Whether to offer [`CHANGE_PASSWORD`].
     pub fn offers_change_password(&self) -> bool {
         self.require_password && !self.editing_password()
     }
 
-    /// Lets the owner type a new password in place of the saved one.
     pub fn change_password(&mut self) {
         self.changing_password = true;
         self.password.clear();
     }
 
-    /// Turns the toggle on or off.
     pub fn set_require_password(&mut self, require: bool) {
         self.require_password = require;
         if !require {
@@ -302,7 +263,6 @@ impl ShareDraft {
         }
     }
 
-    /// When the link stops working if saved at `now`.
     pub fn expires_at(&self, now: OffsetDateTime) -> Option<OffsetDateTime> {
         match self.saved {
             Some((chip, saved)) if chip == self.expiry => saved,
@@ -310,7 +270,6 @@ impl ShareDraft {
         }
     }
 
-    /// The first thing that keeps the draft from being saved at `now`.
     pub fn check(&self, now: OffsetDateTime) -> Result<(), DraftError> {
         let expiry_changed = !self.expiry_change(now).is_keep();
         if self.audience == Audience::People && self.recipients.is_empty() {
@@ -325,7 +284,6 @@ impl ShareDraft {
         }
     }
 
-    /// The request that shares `node_ids` as drafted.
     pub fn create_request(
         &self,
         node_ids: Vec<NodeId>,
@@ -348,7 +306,6 @@ impl ShareDraft {
         }
     }
 
-    /// The request that saves the draft of an existing share; empty when nothing changed.
     pub fn update_request(&self, now: OffsetDateTime) -> Result<UpdateShare, DraftError> {
         self.check(now)?;
         let password = if self.audience == Audience::People {
@@ -381,7 +338,6 @@ impl ShareDraft {
     }
 }
 
-/// The title of the dialog: `Share “report.pdf”` or `Share 3 items`.
 pub fn share_title(items: &[Node]) -> String {
     match items {
         [item] => format!("Share “{}”", item.name),
@@ -389,7 +345,6 @@ pub fn share_title(items: &[Node]) -> String {
     }
 }
 
-/// Asked before a link stops working: `Stop sharing “report.pdf”?` or `Stop sharing 3 items?`.
 pub fn stop_sharing_question(items: &[Node]) -> String {
     match items {
         [item] => format!("{STOP_SHARING} “{}”?", item.name),
@@ -397,12 +352,9 @@ pub fn stop_sharing_question(items: &[Node]) -> String {
     }
 }
 
-/// Said under [`stop_sharing_question`] for a link.
 pub const STOP_SHARING_NOTE: &str = "Anyone with the link loses access right away.";
-/// Said under [`stop_sharing_question`] for a share with people.
 pub const STOP_SHARING_PEOPLE_NOTE: &str = "The people it is shared with lose access right away.";
 
-/// Said under [`stop_sharing_question`] for a share for `audience`.
 pub fn stop_sharing_note(audience: Audience) -> &'static str {
     match audience {
         Audience::People => STOP_SHARING_PEOPLE_NOTE,
@@ -410,7 +362,6 @@ pub fn stop_sharing_note(audience: Audience) -> &'static str {
     }
 }
 
-/// What is shared, by kind: `Invoices and Photos (folders) · report.pdf (file)`.
 pub fn share_subtitle(items: &[Node]) -> String {
     [NodeKind::Folder, NodeKind::File]
         .into_iter()
@@ -433,7 +384,6 @@ pub fn share_subtitle(items: &[Node]) -> String {
         .join(" · ")
 }
 
-/// `a`, `a and b`, `a, b and c`, or `a, b, c and 2 more`.
 fn listed(names: &[&str]) -> String {
     match names {
         [] => String::new(),
@@ -450,8 +400,6 @@ fn listed(names: &[&str]) -> String {
     }
 }
 
-/// The share for `audience` among `shares` that shares exactly `items`, to edit instead of
-/// making another.
 pub fn matching_share<'a>(
     shares: &'a [Share],
     items: &[NodeId],
@@ -465,8 +413,6 @@ pub fn matching_share<'a>(
     })
 }
 
-/// Reads a picked date typed as `YYYY-MM-DD HH:MM` (or with a `T`, as HTML date inputs give
-/// it), in the local time of `offset`.
 pub fn parse_expiry_date(text: &str, offset: UtcOffset) -> Option<OffsetDateTime> {
     let (date, time) = text.trim().split_once([' ', 'T'])?;
     let mut date_parts = date.split('-').map(str::parse::<i32>);
@@ -485,7 +431,6 @@ pub fn parse_expiry_date(text: &str, offset: UtcOffset) -> Option<OffsetDateTime
     Some(PrimitiveDateTime::new(date, time).assume_offset(offset))
 }
 
-/// `at` as a desktop date field shows it, in the local time of `offset`.
 pub fn format_expiry_date(at: OffsetDateTime, offset: UtcOffset) -> String {
     let at = at.to_offset(offset);
     format!(
@@ -498,7 +443,6 @@ pub fn format_expiry_date(at: OffsetDateTime, offset: UtcOffset) -> String {
     )
 }
 
-/// The settings tab listing the owner's links.
 pub const SHARES_TAB: &str = "Shares";
 pub const NEVER_EXPIRES: &str = "Never expires";
 pub const EXPIRED: &str = "Expired";
@@ -507,15 +451,12 @@ pub const EDIT_SHARE: &str = "Edit…";
 pub const OPEN_LINK: &str = "Open link";
 pub const NO_SHARES: &str =
     "You have not shared anything yet. Share files and folders from their menu.";
-/// The name of a link whose items are all in the recycle bin.
 pub const NOTHING_SHARED: &str = "Items in the recycle bin";
 
-/// `sam (you)`, for the owner's row among the people with access.
 pub fn you(username: &str) -> String {
     format!("{username} (you)")
 }
 
-/// Who a share with people is for: `dana`, `dana and alex`, `dana, alex, kim and 2 more`.
 pub fn recipient_names(share: &Share) -> String {
     let names: Vec<&str> = share
         .recipients
@@ -525,7 +466,6 @@ pub fn recipient_names(share: &Share) -> String {
     listed(&names)
 }
 
-/// What a link goes by in a list: `report.pdf`, or `Invoices and 2 more`.
 pub fn share_name(items: &[Node]) -> String {
     match items {
         [] => NOTHING_SHARED.to_owned(),
@@ -534,13 +474,10 @@ pub fn share_name(items: &[Node]) -> String {
     }
 }
 
-/// Whether a link still works, as seen at `now`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShareExpiry {
     Never,
-    /// It works until then.
     Until(OffsetDateTime),
-    /// It stopped working then.
     Ended(OffsetDateTime),
 }
 

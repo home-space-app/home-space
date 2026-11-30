@@ -1,10 +1,3 @@
-//! Resumable chunked uploads.
-//!
-//! An upload is a database row plus a file under `<root>/uploads` that grows with every
-//! chunk; the file's length is the upload's offset. The SHA-256 of the received bytes is kept
-//! in memory as they arrive so completing a large upload does not reread it; after a restart
-//! or a failed write the hash is rebuilt from the file instead.
-
 use std::{collections::HashSet, time::Duration};
 
 use bytes::Bytes;
@@ -25,12 +18,10 @@ mod types;
 use slots::{Hashing, Uploads};
 pub use types::{ChunkOutcome, UploadRequest, UploadStatus, UploadTarget};
 
-/// Resumable uploads, of files of the user's tree and of transfers.
 #[derive(Clone, Debug)]
 pub struct UploadService {
     pub(crate) content: ContentStore,
     uploads: Uploads,
-    /// The chunk size resumable uploads ask clients for.
     chunk_bytes: u64,
 }
 
@@ -43,7 +34,6 @@ impl UploadService {
         }
     }
 
-    /// The same service, recording `device` as the maker of the changes made through it.
     pub(crate) fn acting(&self, device: Option<Uuid>) -> Self {
         Self {
             content: self.content.acting(device),
@@ -52,17 +42,14 @@ impl UploadService {
         }
     }
 
-    /// The chunk size resumable uploads ask clients for.
     pub fn chunk_bytes(&self) -> u64 {
         self.chunk_bytes
     }
 
-    /// Forgets the in-memory state of an upload that is gone.
     pub(crate) fn forget_slot(&self, id: Uuid) {
         self.uploads.remove(id);
     }
 
-    /// Reports how many bytes of an upload have arrived.
     pub async fn upload_status(&self, owner: UserId, id: Uuid) -> Result<UploadStatus, FilesError> {
         let upload = self.content.db.get_upload(owner, id).await?;
         let offset = self.content.store.partial_len(id).await?;
@@ -73,8 +60,6 @@ impl UploadService {
         })
     }
 
-    /// Appends a chunk that starts at `offset`; the chunk that completes the upload stores the
-    /// file and ends the upload, whether storing succeeds or not.
     pub async fn append_chunk<S>(
         &self,
         actor: Actor,
@@ -90,14 +75,12 @@ impl UploadService {
             .await
     }
 
-    /// Abandons an upload and the bytes it has received.
     pub async fn cancel_upload(&self, owner: UserId, id: Uuid) -> Result<(), FilesError> {
         self.content.db.get_upload(owner, id).await?;
         self.abandon_upload(id).await;
         Ok(())
     }
 
-    /// The unfinished uploads of `owner`, only those of `device` when given.
     pub async fn uploads(
         &self,
         owner: UserId,
@@ -106,7 +89,6 @@ impl UploadService {
         Ok(self.content.db.uploads(owner, device).await?)
     }
 
-    /// Cancels every unfinished upload `device` started; returns how many there were.
     pub async fn cancel_device_uploads(
         &self,
         owner: UserId,
@@ -122,9 +104,6 @@ impl UploadService {
         Ok(uploads.len())
     }
 
-    /// Ends the uploads untouched for `older_than` and removes upload leftovers on disk.
-    ///
-    /// Returns how many uploads and files were removed.
     pub async fn expire_uploads(&self, older_than: Duration) -> Result<usize, FilesError> {
         let before = OffsetDateTime::now_utc() - older_than;
         let expired = self.content.db.expire_uploads(before).await?;
@@ -145,7 +124,6 @@ impl UploadService {
         Ok(expired.len() + swept)
     }
 
-    /// Ends an upload once any chunk being written to it is done, whoever owns it.
     pub(crate) async fn abandon_upload(&self, id: Uuid) {
         let slot = self.uploads.slot(id);
         let _guard = slot.lock().await;
@@ -189,8 +167,6 @@ impl UploadService {
         stored
     }
 
-    /// Appends `body` at `offset`, hashing it on the way when the hash so far is known.
-    /// Returns how many bytes the upload holds now; a failed write leaves the hash unknown.
     async fn write_chunk<S>(
         &self,
         hashing: &mut Option<Hashing>,

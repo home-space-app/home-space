@@ -15,7 +15,6 @@ mod second_step;
 
 use second_step::SecondStep;
 
-/// The passkey request that waits in the username field's autofill while the form is open.
 #[derive(Clone, Copy)]
 struct QuietPasskey(StoredValue<Option<AbortController>, LocalStorage>);
 
@@ -24,7 +23,6 @@ impl QuietPasskey {
         Self(StoredValue::new_local(None))
     }
 
-    /// Offers the browser's passkeys in the autofill, where it can; picking one signs in.
     fn start(self, auth: Auth, error: RwSignal<Option<String>>) {
         spawn_local(async move {
             if !webauthn::conditional_available().await {
@@ -42,7 +40,6 @@ impl QuietPasskey {
         });
     }
 
-    /// Withdraws the autofill request, so another one (the passkey button's) can be made.
     fn stop(self) {
         if let Some(controller) = self.0.try_update_value(Option::take).flatten() {
             controller.abort();
@@ -56,15 +53,12 @@ pub fn Login(auth: Auth) -> impl IntoView {
     let password = RwSignal::new(String::new());
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
-    // Until the server answers, show the password form so a server without single sign-on works.
     let providers = RwSignal::new(None::<Providers>);
     let quiet = QuietPasskey::new();
     on_cleanup(move || quiet.stop());
     spawn_local(async move {
         match client().providers().await {
             Ok(found) => {
-                // The autofill offers passkeys in the username field, which only the password
-                // form has.
                 if found.passkeys && found.password && webauthn::available() {
                     quiet.start(auth, error);
                 }
@@ -118,7 +112,6 @@ pub fn Login(auth: Auth) -> impl IntoView {
         }
     };
 
-    // Set once the password was right and the account also needs a second factor.
     let second_step = RwSignal::new(None::<SecondFactorStep>);
     let submit = move |event: SubmitEvent| {
         event.prevent_default();

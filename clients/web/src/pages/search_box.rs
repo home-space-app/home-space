@@ -15,7 +15,6 @@ const KEY_ESCAPE: &str = "Escape";
 const HOME_PATH: &str = "/";
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
 
-/// Searches as the user types and opens the results page.
 #[component]
 pub fn SearchBox() -> impl IntoView {
     let navigate = use_navigate();

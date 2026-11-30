@@ -1,6 +1,3 @@
-//! Codes of authenticator apps (TOTP, RFC 6238): SHA-1, six digits, 30-second steps, which
-//! every app handles.
-
 use data_encoding::BASE32_NOPAD;
 use hmac::{Hmac, KeyInit, Mac};
 use sha1::Sha1;
@@ -10,22 +7,18 @@ const SECRET_BYTES: usize = 20;
 const STEP_SECONDS: i64 = 30;
 const DIGITS: usize = 6;
 const MODULUS: u32 = 1_000_000;
-/// Steps on each side of the current one whose codes still count, for clocks that are off.
 const DRIFT_STEPS: i64 = 1;
 
-/// A new random secret of 160 bits.
 pub(crate) fn new_secret() -> Vec<u8> {
     let mut secret = vec![0u8; SECRET_BYTES];
     rand::fill(secret.as_mut_slice());
     secret
 }
 
-/// The secret as people type it into an app: base32 without padding.
 pub(crate) fn encode_secret(secret: &[u8]) -> String {
     BASE32_NOPAD.encode(secret)
 }
 
-/// The `otpauth://` address a QR code carries, labelled `issuer: account`.
 pub(crate) fn otpauth_uri(issuer: &str, account: &str, secret: &[u8]) -> String {
     let issuer = percent_encode(issuer);
     format!(
@@ -35,13 +28,10 @@ pub(crate) fn otpauth_uri(issuer: &str, account: &str, secret: &[u8]) -> String 
     )
 }
 
-/// The time step `at` falls in.
 pub(crate) fn step_at(at: OffsetDateTime) -> i64 {
     at.unix_timestamp().div_euclid(STEP_SECONDS)
 }
 
-/// The code of `secret` for `step` (HOTP, RFC 4226); `None` for a secret HMAC does not
-/// take, which no secret of ours is.
 fn code(secret: &[u8], step: i64) -> Option<u32> {
     let mut mac = Hmac::<Sha1>::new_from_slice(secret).ok()?;
     mac.update(&step.to_be_bytes());
@@ -51,9 +41,6 @@ fn code(secret: &[u8], step: i64) -> Option<u32> {
     Some((u32::from_be_bytes(bytes) & 0x7fff_ffff) % MODULUS)
 }
 
-/// The step whose code `given` is, among the current step at `now` and one on each side;
-/// `None` if it is none of them. Spaces in `given` are ignored, as apps show the code in two
-/// groups. Every step is compared, so the time taken does not tell which one matched.
 pub(crate) fn matching_step(secret: &[u8], given: &str, now: OffsetDateTime) -> Option<i64> {
     let digits: String = given.chars().filter(|c| !c.is_whitespace()).collect();
     if digits.len() != DIGITS || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -70,7 +57,6 @@ pub(crate) fn matching_step(secret: &[u8], given: &str, now: OffsetDateTime) -> 
     found
 }
 
-/// Percent-encodes everything but unreserved characters (RFC 3986).
 fn percent_encode(text: &str) -> String {
     let mut encoded = String::with_capacity(text.len());
     for byte in text.bytes() {
@@ -87,7 +73,6 @@ fn percent_encode(text: &str) -> String {
 mod tests {
     use super::*;
 
-    /// The SHA-1 secret of RFC 6238's test vectors.
     const RFC_SECRET: &[u8] = b"12345678901234567890";
 
     fn at(seconds: i64) -> OffsetDateTime {
@@ -96,7 +81,6 @@ mod tests {
 
     #[test]
     fn codes_match_the_rfc_vectors() {
-        // RFC 6238, appendix B, cut to six digits.
         for (seconds, expected) in [
             (59, 287_082),
             (1_111_111_109, 81_804),

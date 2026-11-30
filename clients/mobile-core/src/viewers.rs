@@ -1,7 +1,3 @@
-//! The built-in viewers of [`client_core::viewers`] for the apps, reading the content the text,
-//! image and PDF viewers show, saving text, listing the images the image viewer steps through,
-//! and the URLs the video player streams from.
-
 use std::sync::{LazyLock, PoisonError, RwLock};
 
 use client_core::protected::ENCRYPTED_MIME;
@@ -15,22 +11,16 @@ use protocol::{CreateUpload, Node, NodeKind, TicketRequest};
 
 use crate::{CoreClient, CoreError, Entry, files, off_ui_thread, parse_id, protected};
 
-/// The viewers of the app: the shared ones and video, which the phone's player plays, plus the
-/// types the phone decodes, which the app adds with [`add_viewer_types`] when it starts.
-/// The code of [`CoreClient::create_text_file`]'s refusal of a name that is taken.
 const NAME_TAKEN: &str = "name-taken";
 
 static VIEWERS: LazyLock<RwLock<Viewers>> =
     LazyLock::new(|| RwLock::new(Viewers::shared().with_video()));
 
-/// Which built-in viewer shows a file; the apps have one screen for each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ViewerKind {
     Text,
     Image,
-    /// Shown with the platform's PDF renderer.
     Pdf,
-    /// Played with the platform's player, from [`CoreClient::stream_url`].
     Video,
 }
 
@@ -56,69 +46,50 @@ impl From<ViewerKind> for viewers::ViewerKind {
     }
 }
 
-/// The built-in viewer for a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct ViewerInfo {
     pub kind: ViewerKind,
-    /// Whether the viewer offers Edit.
     pub editable: bool,
 }
 
-/// How a text file is written, so saving it keeps that.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct TextFormat {
     pub crlf: bool,
     pub bom: bool,
 }
 
-/// A text file to show in the text viewer.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct TextFile {
-    /// The file as it was when its content was read.
     pub entry: Entry,
-    /// The content, with `\n` line breaks.
     pub text: String,
-    /// False for content that is not UTF-8, which is shown with replacement characters.
     pub editable: bool,
     pub format: TextFormat,
 }
 
-/// An image file to show in the image viewer.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ImageFile {
-    /// The file as it was when its content was read.
     pub entry: Entry,
-    /// The encoded picture, as stored.
     pub bytes: Vec<u8>,
 }
 
-/// A PDF file to show in the PDF viewer.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct PdfFile {
-    /// The file as it was when its content was read.
     pub entry: Entry,
-    /// The document, as stored.
     pub bytes: Vec<u8>,
 }
 
-/// The files of a folder the image viewer steps through.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Gallery {
-    /// The files, in the order the folder lists them.
     pub entries: Vec<Entry>,
-    /// Where the file asked for is in `entries`; `None` when it is not there.
     pub index: Option<u32>,
 }
 
-/// Shows files of `types` in the viewer of `kind` too, for types the phone can decode beyond
-/// the ones every client shows (e.g. `image/heic`). Applies to every client of the app.
 #[uniffi::export]
 pub fn add_viewer_types(kind: ViewerKind, types: Vec<String>) {
     let mut viewers = VIEWERS.write().unwrap_or_else(PoisonError::into_inner);
     *viewers = viewers.clone().with_types(kind.into(), types);
 }
 
-/// The built-in viewer for a file of type `mime` that is `size` bytes, if it has one.
 #[uniffi::export]
 pub fn viewer_for(mime: String, size: i64) -> Option<ViewerInfo> {
     app_viewers()
@@ -138,14 +109,11 @@ pub(crate) fn app_viewers() -> Viewers {
 
 #[uniffi::export]
 impl CoreClient {
-    /// The current content of text file `id`, from the offline copy when it is that version and
-    /// otherwise from the server. Reading it does not keep the file on the phone.
     pub async fn read_text(&self, id: String) -> Result<TextFile, CoreError> {
         let (node, bytes) = self.read_content(&id).await?;
         Ok(text_file(node, &bytes))
     }
 
-    /// The current content of image file `id`, read like [`CoreClient::read_text`].
     pub async fn read_image(&self, id: String) -> Result<ImageFile, CoreError> {
         let (node, bytes) = self.read_content(&id).await?;
         Ok(ImageFile {
@@ -154,7 +122,6 @@ impl CoreClient {
         })
     }
 
-    /// The current content of PDF file `id`, read like [`CoreClient::read_text`].
     pub async fn read_pdf(&self, id: String) -> Result<PdfFile, CoreError> {
         let (node, bytes) = self.read_content(&id).await?;
         Ok(PdfFile {
@@ -163,8 +130,6 @@ impl CoreClient {
         })
     }
 
-    /// A URL the video player can stream file `id` from, in as many range requests as it needs,
-    /// for an hour. When the player fails after that, it asks for a new URL and resumes.
     pub async fn stream_url(&self, id: String) -> Result<String, CoreError> {
         let id = parse_id(&id)?;
         let client = self.inner.clone();
@@ -177,8 +142,6 @@ impl CoreClient {
         .await
     }
 
-    /// The files of the folder holding file `id` that its viewer steps through, by name. Empty
-    /// when its viewer does not step between files.
     pub async fn gallery(&self, id: String) -> Result<Gallery, CoreError> {
         let id = parse_id(&id)?;
         let client = self.inner.clone();
@@ -199,8 +162,6 @@ impl CoreClient {
         .await
     }
 
-    /// Stores `text` as the content of file `id`, written in `format`. The previous content
-    /// becomes a version of the file; the returned entry is the new current one.
     pub async fn save_text(
         &self,
         id: String,
@@ -233,10 +194,6 @@ impl CoreClient {
         .await
     }
 
-    /// Creates an empty file called `name` in `parent_id`, or Home when `None`, for the text
-    /// editor to fill, and returns it. Refused when the folder has a file of that name already,
-    /// which would otherwise get an empty new version. Inside a protected folder it is encrypted
-    /// like any file added there.
     pub async fn create_text_file(
         &self,
         parent_id: Option<String>,
@@ -267,7 +224,6 @@ impl CoreClient {
                     inside.encrypt(&[])?,
                     Some(ENCRYPTED_MIME.to_owned()),
                 ),
-                // The server tells the type from the name.
                 None => (name.clone(), Vec::new(), None),
             };
             let request = CreateUpload {
@@ -290,8 +246,6 @@ impl CoreClient {
 }
 
 impl CoreClient {
-    /// The current content of file `id`, from the offline copy when it is that version and
-    /// otherwise from the server, refused when it has no viewer or is over the viewer's limit.
     async fn read_content(&self, id: &str) -> Result<(Node, Vec<u8>), CoreError> {
         let id = parse_id(id)?;
         let client = self.inner.clone();
@@ -299,7 +253,6 @@ impl CoreClient {
         let protection = self.protection.clone();
         off_ui_thread(async move {
             let node = client.get(id).await?;
-            // Inside a protected folder: the name and type open, and the content is decrypted.
             if let Some(inside) = protected::inside_of(&client, &protection, &node).await? {
                 let node = inside.open_node(node);
                 let limit = app_viewers()

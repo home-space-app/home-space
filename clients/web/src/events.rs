@@ -19,20 +19,16 @@ use crate::session;
 
 const MIN_RETRY_MS: u32 = 1_000;
 const MAX_RETRY_MS: u32 = 30_000;
-/// A page hidden this long gets a new socket when shown again: the old one may have died
-/// unnoticed meanwhile, as when the laptop slept.
 const HIDDEN_RECONNECT_MS: f64 = 45_000.0;
 
 type Handler = Rc<dyn Fn(Event)>;
 
-/// Handle to the live-events connection; stop it when the page goes away.
 pub struct Connection {
     stopped: Rc<Cell<bool>>,
     socket: Rc<RefCell<Option<WebSocket>>>,
 }
 
 impl Connection {
-    /// Closes the socket and ends reconnecting.
     pub fn stop(&self) {
         self.stopped.set(true);
         if let Some(socket) = self.socket.borrow().as_ref() {
@@ -48,13 +44,10 @@ struct HubState {
     next_id: Cell<u64>,
 }
 
-/// One live-events connection shared by every page; pages come and go via
-/// [`Hub::subscribe`] without reconnecting.
 #[derive(Clone, Default)]
 pub struct Hub(Rc<HubState>);
 
 impl Hub {
-    /// Opens the connection unless it is already open.
     pub fn start(&self) {
         if self.0.connection.borrow().is_some() {
             return;
@@ -77,14 +70,12 @@ impl Hub {
         *self.0.connection.borrow_mut() = Some(connection);
     }
 
-    /// Closes the connection; subscribers stay registered.
     pub fn stop(&self) {
         if let Some(connection) = self.0.connection.borrow_mut().take() {
             connection.stop();
         }
     }
 
-    /// Passes every event to `on_event` until the returned handle is dropped.
     pub fn subscribe(&self, on_event: impl Fn(Event) + 'static) -> Subscription {
         let id = self.0.next_id.get();
         self.0.next_id.set(id + 1);
@@ -99,21 +90,18 @@ impl Hub {
     }
 }
 
-/// Shares one [`Hub`] with every component below the caller.
 pub fn provide_hub() -> StoredValue<Hub, LocalStorage> {
     let hub = StoredValue::new_local(Hub::default());
     provide_context(hub);
     hub
 }
 
-/// Passes every live event to `on_event` until the calling component unmounts.
 pub fn use_events(on_event: impl Fn(Event) + 'static) {
     let hub = expect_context::<StoredValue<Hub, LocalStorage>>();
     let subscription = StoredValue::new_local(Some(hub.with_value(|hub| hub.subscribe(on_event))));
     on_cleanup(move || subscription.set_value(None));
 }
 
-/// Keeps a handler registered with a [`Hub`]; dropping it unsubscribes.
 pub struct Subscription {
     state: Weak<HubState>,
     id: u64,
@@ -132,16 +120,12 @@ impl Drop for Subscription {
 
 struct Open {
     closed: oneshot::Receiver<()>,
-    /// Whether the socket ever opened; one refused at the upgrade never does.
     opened: Rc<Cell<bool>>,
     _on_message: Closure<dyn FnMut(MessageEvent)>,
     _on_close: Closure<dyn FnMut()>,
     _on_open: Closure<dyn FnMut()>,
 }
 
-/// Keeps a websocket to the server open, reconnecting with backoff, and passes every
-/// event to `on_event`. Once a reconnected socket opens it sends [`Event::Resync`], since
-/// events may have been missed meanwhile.
 pub fn connect(on_event: impl Fn(Event) + 'static) -> Connection {
     let connection = Connection {
         stopped: Rc::new(Cell::new(false)),
@@ -168,8 +152,6 @@ async fn run(stopped: Rc<Cell<bool>>, socket: Rc<RefCell<Option<WebSocket>>>, ha
                 let url = client.events_url(&ticket.ticket);
                 if let Some(open) = open(&url, client.hello(), &handler, &socket, reconnecting) {
                     let _ = open.closed.await;
-                    // Only a socket that got through the upgrade counts: one refused there,
-                    // such as by a proxy that doesn't pass websockets on, keeps backing off.
                     if open.opened.get() {
                         reconnecting = true;
                         delay = MIN_RETRY_MS;
@@ -182,7 +164,6 @@ async fn run(stopped: Rc<Cell<bool>>, socket: Rc<RefCell<Option<WebSocket>>>, ha
         if stopped.get() {
             break;
         }
-        // The network coming back or the page being shown again cuts the wait short.
         let _ = select(TimeoutFuture::new(delay), Box::pin(wake.notified())).await;
         delay = (delay * 2).min(MAX_RETRY_MS);
     }
@@ -239,10 +220,6 @@ fn open(
     })
 }
 
-/// Reconnects at once when the network comes back, or when the page is shown after being
-/// hidden a while. Browsers keep websocket pings from pages, so a socket that died with the
-/// network, or while the laptop slept, can look open for minutes; these are the moments that
-/// happens. Listens until dropped.
 struct Watchdog {
     on_online: Closure<dyn FnMut()>,
     on_visibility: Closure<dyn FnMut()>,
@@ -256,7 +233,6 @@ impl Watchdog {
             let socket = Rc::clone(socket);
             let wake = Rc::clone(wake);
             Rc::new(move || {
-                // Closing ends the current socket's wait; waking ends a backoff's.
                 if let Some(socket) = socket.borrow().as_ref() {
                     let _ = socket.close();
                 }

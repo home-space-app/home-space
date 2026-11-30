@@ -1,11 +1,8 @@
-//! The domain events each kind of change publishes.
-
 use db::{Node, NodeKind};
 
 use crate::{MoveBatch, MoveOutcome, StoreOutcome};
 use events::DomainEvent;
 
-/// What storing a file changed: a new file, new content, or only an older version kept.
 pub(crate) fn stored(outcome: &StoreOutcome) -> Vec<DomainEvent> {
     match outcome {
         StoreOutcome::Created(node) => vec![DomainEvent::NodeCreated(node.clone())],
@@ -21,7 +18,6 @@ pub(crate) fn stored(outcome: &StoreOutcome) -> Vec<DomainEvent> {
     }
 }
 
-/// What a rename or move of one node changed.
 pub(crate) fn moved(outcome: &MoveOutcome) -> Vec<DomainEvent> {
     relocated(
         &outcome.updated,
@@ -31,7 +27,6 @@ pub(crate) fn moved(outcome: &MoveOutcome) -> Vec<DomainEvent> {
     )
 }
 
-/// What a move or restore of several nodes changed, the recycle bin included.
 pub(crate) fn moved_batch(
     owner: db::UserId,
     batch: &MoveBatch,
@@ -49,7 +44,6 @@ pub(crate) fn moved_batch(
     events
 }
 
-/// Folders and files saved into a tree, folders first as the handlers always announced them.
 pub(crate) fn saved(folders: &[Node], files: &[StoreOutcome]) -> Vec<DomainEvent> {
     let mut events: Vec<DomainEvent> = folders
         .iter()
@@ -82,7 +76,6 @@ fn relocated(
     events
 }
 
-/// Restored files were not indexed while binned, so their content is extracted again.
 pub(crate) fn restored_content(batch: &MoveBatch, owner: db::UserId) -> Vec<DomainEvent> {
     batch
         .updated

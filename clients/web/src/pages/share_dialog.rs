@@ -1,5 +1,3 @@
-//! Sharing files and folders, read-only, with people on the server or through a link.
-
 use leptos::{prelude::*, task::spawn_local};
 use time::Duration;
 
@@ -31,10 +29,8 @@ const ICON_PEOPLE: &str = "group";
 const ICON_LINK: &str = "link";
 const ICON_STOP_LINK: &str = "link_off";
 const ICON_STOP_PEOPLE: &str = "person_remove";
-/// How far ahead the date field starts when the owner first picks a date.
 const PICKED_DATE_AHEAD: Duration = Duration::days(7);
 
-/// One tab of the dialog: what is drafted there, and the share it edits once there is one.
 #[derive(Clone, Copy)]
 struct Tab {
     draft: RwSignal<ShareDraft>,
@@ -72,9 +68,6 @@ fn stop_icon(audience: Audience) -> &'static str {
     }
 }
 
-/// Shares `nodes` with people or through a link, each in its own tab: makes a share, or
-/// edits the one that shares exactly them. Given `existing`, it edits only that share, and
-/// with `stopping` it first asks to stop sharing it; declining then closes the dialog.
 #[component]
 pub fn ShareDialog(
     nodes: Vec<Node>,
@@ -379,7 +372,6 @@ pub fn ShareDialog(
     }
 }
 
-/// Who the share is for: a drop-down that picks people, the owner, and everyone added.
 #[component]
 fn PeopleSection(
     draft: RwSignal<ShareDraft>,
@@ -469,7 +461,6 @@ fn PeopleSection(
     }
 }
 
-/// The password toggle, and the field for a new password or the saved one.
 #[component]
 fn PasswordSection(draft: RwSignal<ShareDraft>, reveal: RwSignal<bool>) -> impl IntoView {
     let required = Signal::derive(move || draft.read().require_password);
@@ -545,7 +536,6 @@ fn PasswordSection(draft: RwSignal<ShareDraft>, reveal: RwSignal<bool>) -> impl 
     }
 }
 
-/// The expiry chips, the date they come to, and the field of a picked date.
 #[component]
 fn ExpirySection(draft: RwSignal<ShareDraft>) -> impl IntoView {
     let expiry = Signal::derive(move || draft.read().expiry);
@@ -628,7 +618,6 @@ fn ExpirySection(draft: RwSignal<ShareDraft>) -> impl IntoView {
     }
 }
 
-/// Asks before the share stops working.
 #[component]
 fn StopSharing(
     question: String,

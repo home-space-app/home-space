@@ -1,6 +1,3 @@
-//! The installation `homespace-ctl install` made on this machine, and running commands inside
-//! its app container, where the database and the storage root are reachable.
-
 use std::{
     ffi::OsString,
     io::IsTerminal,
@@ -39,9 +36,6 @@ pub struct Installation {
     pub engine: Engine,
 }
 
-/// Where the installation is recorded: `HOMESPACE_CTL_CONFIG`, or
-/// `$XDG_CONFIG_HOME/home-space/installation.toml` (`~/.config/...`) of the user who installed
-/// it, who is also the one running its compose project.
 pub fn config_path() -> Result<PathBuf> {
     let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
     if let Some(path) = set(CONFIG_VAR) {
@@ -56,7 +50,6 @@ pub fn config_path() -> Result<PathBuf> {
 }
 
 impl Installation {
-    /// The installation recorded in `path`, `None` when there is none.
     pub fn load(path: &Path) -> Result<Option<Self>> {
         match std::fs::read_to_string(path) {
             Ok(text) => toml::from_str(&text)
@@ -74,8 +67,6 @@ impl Installation {
         ))
     }
 
-    /// `<engine> compose <args>`, run in the installation's directory, so compose reads the
-    /// `.env` there.
     pub fn compose<I, S>(&self, args: I) -> Command
     where
         I: IntoIterator<Item = S>,

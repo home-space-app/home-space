@@ -1,5 +1,3 @@
-//! The sync queue: what the sync still has to do, with the progress of the transfers.
-
 use std::path::Path;
 
 use iced::{
@@ -22,7 +20,6 @@ use crate::{
     theme,
 };
 
-/// Rows shown before the rest is only counted; a queue can hold thousands of files.
 const MAX_ROWS: usize = 500;
 const SPACING: f32 = 12.0;
 const ROW_PADDING: [f32; 2] = [10.0, 16.0];
@@ -45,7 +42,6 @@ const TIP_SIZE: f32 = 12.0;
 const RETRY: &str = "Retry";
 pub const RETRY_ALL: &str = "Retry all";
 
-/// A titled group of the queue and which states belong to it.
 struct Section {
     title: &'static str,
     icon: Icon,
@@ -53,7 +49,6 @@ struct Section {
     wanted: fn(&ItemState) -> bool,
 }
 
-/// What the page's top line offers: trying everything that failed again.
 pub fn action(status: &Status) -> Element<'_, Message> {
     if status.summary().failed > 0 {
         outlined(Some(Icon::Refresh), RETRY_ALL, Some(retry(None)))
@@ -138,7 +133,6 @@ pub fn view(status: &Status) -> Element<'_, Message> {
         .into()
 }
 
-/// The heading of a group, which follows the box's corners when it comes `first`.
 fn section_heading<'a>(section: &Section, count: usize, first: bool) -> Element<'a, Message> {
     let heading = container(
         row![
@@ -158,7 +152,6 @@ fn section_heading<'a>(section: &Section, count: usize, first: bool) -> Element<
     column![heading, divider()].into()
 }
 
-/// "Uploading 12 · Downloading 3 · 4.0 MB left", or `None` with nothing to do.
 fn summary_line(summary: Summary) -> Option<String> {
     let counts = [
         ("Uploading", summary.uploads),
@@ -179,7 +172,6 @@ fn summary_line(summary: Summary) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// The name of a queued path over where it is.
 fn name_cell<'a>(name: impl Into<String>, path: &Path) -> Element<'a, Message> {
     column![
         ellipsized(name, ROW_SIZE, Alignment::Start).width(Length::Fill),
@@ -192,8 +184,6 @@ fn name_cell<'a>(name: impl Into<String>, path: &Path) -> Element<'a, Message> {
     .into()
 }
 
-/// A path that could not be synced: what went wrong, with the whole story in a tooltip, and a
-/// button that tries it again.
 fn problem_row<'a>(path: &'a Path, fault: &'a Fault) -> Element<'a, Message> {
     let name = path
         .file_name()
@@ -224,8 +214,6 @@ fn problem_row<'a>(path: &'a Path, fault: &'a Fault) -> Element<'a, Message> {
         .into()
 }
 
-/// "Error 502 · 3 Nov 2026, 03:05"; a code that is not a number says nothing, so the reason
-/// takes its place.
 fn fault_label(fault: &Fault) -> String {
     let what = if fault.code.chars().all(|c| c.is_ascii_digit()) {
         format!("Error {}", fault.code)
@@ -235,7 +223,6 @@ fn fault_label(fault: &Fault) -> String {
     format!("{what} · {}", short_date(fault.at))
 }
 
-/// "Error 502 · 2026-11-03 03:05" over the full reason.
 fn fault_hint(fault: &Fault) -> String {
     format!(
         "Error {} · {}\n{}",
@@ -282,7 +269,6 @@ fn item_row(item: &Item) -> Element<'_, Message> {
         .into()
 }
 
-/// "Uploading · 72%" while it moves, otherwise that it waits.
 fn state_label(item: &Item) -> String {
     if item.state != ItemState::Active {
         return "Waiting".to_owned();

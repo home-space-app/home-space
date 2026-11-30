@@ -1,9 +1,3 @@
-//! The share dialog: some files and folders shared read-only with people on the server, or
-//! through a link with its password and expiry.
-//!
-//! The dialog's rules live in `client_core::share`; [`ShareForm`] holds what the user has
-//! chosen so far in each tab and the shares they edit, and the apps draw [`ShareFormState`].
-
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
@@ -16,23 +10,18 @@ use time::{Duration, OffsetDateTime};
 
 use crate::{CoreClient, CoreError, Entry, EntryKind, off_ui_thread, parse_id};
 
-/// How far ahead a picked date starts when nothing else suggests one.
 const PICKED_DATE_AHEAD: Duration = Duration::days(7);
-/// The `code` of a [`CoreError::Failed`] for a choice the dialog cannot save.
 const INVALID_CODE: &str = "invalid";
 
-/// The expiry chips.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ShareExpiry {
     Day,
     Week,
     Month,
     Never,
-    /// A date the user picked; see [`ShareFormState::picked_date`].
     Date,
 }
 
-/// Who a share is for: the tabs of the dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ShareAudience {
     People,
@@ -57,58 +46,37 @@ impl From<ShareAudience> for Audience {
     }
 }
 
-/// Another user, among those a share is for or offered to add.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SharePerson {
     pub id: String,
     pub username: String,
-    /// When they were added to the saved share; `None` until it is saved with them.
     pub added_at: Option<SystemTime>,
 }
 
-/// How a save ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ShareSaved {
-    /// A new link: the dialog stays open to show it.
     Created,
-    /// A share changed or was made with people, or there was nothing to change; the dialog
-    /// closes.
     Updated,
 }
 
-/// What the share dialog shows.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ShareFormState {
-    /// `Share “report.pdf”` or `Share 3 items`.
     pub title: String,
-    /// `Invoices and Photos (folders) · report.pdf (file)`.
     pub subtitle: String,
-    /// The open tab.
     pub audience: ShareAudience,
-    /// `sam (you)`, the owner's line among the people with access.
     pub owner: String,
-    /// Who the share with people is for.
     pub people: Vec<SharePerson>,
-    /// Whether the open tab edits a saved share, which can stop.
     pub has_share: bool,
-    /// Asked before the share of the open tab stops working.
     pub stop_question: String,
-    /// Said under [`Self::stop_question`].
     pub stop_note: String,
-    /// The link to copy, once it is saved.
     pub url: Option<String>,
     pub require_password: bool,
-    /// Whether the password field takes a new password, rather than standing for the saved one.
     pub editing_password: bool,
-    /// Whether to offer changing the saved password.
     pub offers_change_password: bool,
-    /// The expiry chip of the open tab.
     pub expiry: ShareExpiry,
-    /// When the share of the open tab stops working if saved now; `None` for never.
     pub expires_at: Option<SystemTime>,
 }
 
-/// One tab: what is drafted there, and the share it edits once there is one.
 struct Tab {
     share: Option<Share>,
     draft: ShareDraft,
@@ -132,7 +100,6 @@ struct Inner {
     audience: Audience,
     people: Tab,
     link: Tab,
-    /// The other users of the server.
     users: Vec<UserRef>,
 }
 
@@ -152,7 +119,6 @@ impl Inner {
     }
 }
 
-/// The share dialog's choices for some files and folders, and the shares of exactly them.
 #[derive(uniffi::Object)]
 pub struct ShareForm {
     client: api_client::Client,
@@ -225,12 +191,10 @@ impl ShareForm {
         }
     }
 
-    /// Opens the tab for `audience`.
     pub fn set_audience(&self, audience: ShareAudience) {
         self.lock().audience = audience.into();
     }
 
-    /// The users not added yet whose name contains `query`, ignoring case.
     pub fn candidates(&self, query: String) -> Vec<SharePerson> {
         let inner = self.lock();
         inner
@@ -242,7 +206,6 @@ impl ShareForm {
             .collect()
     }
 
-    /// Adds the user with `id` to the people the share is for.
     pub fn add_person(&self, id: String) {
         let mut inner = self.lock();
         if let Some(user) = inner
@@ -269,13 +232,10 @@ impl ShareForm {
         self.lock().link.draft.password = password;
     }
 
-    /// Lets the user type a new password in place of the saved one.
     pub fn change_password(&self) {
         self.lock().link.draft.change_password();
     }
 
-    /// Picks one of the preset chips; [`ShareExpiry::Date`] keeps a date already picked or
-    /// starts one from the current expiry.
     pub fn set_expiry(&self, expiry: ShareExpiry) {
         let mut inner = self.lock();
         let now = OffsetDateTime::now_utc();
@@ -292,14 +252,10 @@ impl ShareForm {
         };
     }
 
-    /// Makes the share of the open tab stop working at `at`.
     pub fn pick_date(&self, at: SystemTime) {
         self.lock().tab_mut().draft.expiry = Expiry::On(OffsetDateTime::from(at));
     }
 
-    /// Saves the open tab: makes its share, or changes the saved one. A choice that cannot be
-    /// saved, such as a short password or no one to share with, fails with code `invalid` and
-    /// a message to show.
     pub async fn save(&self) -> Result<ShareSaved, CoreError> {
         let now = OffsetDateTime::now_utc();
         let (saved, draft) = {
@@ -335,7 +291,6 @@ impl ShareForm {
         }
     }
 
-    /// Stops sharing the open tab's share: the link or the people lose access at once.
     pub async fn stop(&self) -> Result<(), CoreError> {
         let Some(id) = self.lock().tab().share.as_ref().map(|share| share.id) else {
             return Ok(());
@@ -351,8 +306,6 @@ impl ShareForm {
 
 #[uniffi::export]
 impl CoreClient {
-    /// The share dialog of `owner` for `entries`, editing the shares of exactly them if there
-    /// are any. It opens on the people tab, unless only a link shares them.
     pub async fn share_form(
         &self,
         entries: Vec<Entry>,
@@ -408,7 +361,6 @@ fn invalid(problem: client_core::share::DraftError) -> CoreError {
     }
 }
 
-/// What the dialog's words need of an entry.
 fn node_of(entry: &Entry) -> Result<Node, CoreError> {
     let updated_at = OffsetDateTime::from(entry.updated_at);
     Ok(Node {

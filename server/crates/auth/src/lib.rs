@@ -1,6 +1,3 @@
-//! Authentication for home-space: password hashing, JWT access tokens and
-//! rotating refresh tokens.
-
 mod browser_login;
 mod error;
 mod hasher;

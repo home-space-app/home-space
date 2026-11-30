@@ -12,7 +12,6 @@ macro_rules! prefixed_node_columns {
     };
 }
 
-/// A search match with its relevance.
 #[derive(Clone, Debug, FromRow)]
 pub struct RankedNode {
     #[sqlx(flatten)]
@@ -20,7 +19,6 @@ pub struct RankedNode {
     pub rank: f32,
 }
 
-/// A file together with the content-index state recorded for it.
 #[derive(Clone, Debug, FromRow)]
 pub struct ContentState {
     #[sqlx(flatten)]
@@ -30,7 +28,6 @@ pub struct ContentState {
 }
 
 impl Db {
-    /// Inserts or replaces the name terms of a node's index entry.
     pub async fn upsert_name_entry(
         &self,
         owner: UserId,
@@ -55,9 +52,6 @@ impl Db {
         Ok(())
     }
 
-    /// Records the extracted content terms of a file; `None` terms clear the content.
-    ///
-    /// `NotFound` when the node has no index entry.
     pub async fn set_content_entry(
         &self,
         owner: UserId,
@@ -86,7 +80,6 @@ impl Db {
         }
     }
 
-    /// Finds the owner's nodes matching a `tsquery` expression, best matches first.
     pub async fn search_nodes(
         &self,
         owner: UserId,
@@ -115,7 +108,6 @@ impl Db {
         Ok(hits)
     }
 
-    /// Names of the ancestors of each node, root first; root-level nodes map to nothing.
     pub async fn list_locations(
         &self,
         owner: UserId,
@@ -144,7 +136,6 @@ impl Db {
             }))
     }
 
-    /// Nodes of any owner that have no index entry yet.
     pub async fn nodes_missing_entries(&self, limit: i64) -> Result<Vec<Node>, DbError> {
         let nodes = sqlx::query_as::<_, Node>(concat!(
             "SELECT ",
@@ -163,7 +154,6 @@ impl Db {
         Ok(nodes)
     }
 
-    /// Pages through indexed files in id order with their content-index state.
     pub async fn list_content_states(
         &self,
         after: Option<NodeId>,
@@ -189,7 +179,6 @@ impl Db {
         Ok(states)
     }
 
-    /// Whether the user's node `id` is inside a protected folder, which is never indexed.
     pub async fn in_protected_folder(&self, owner: UserId, id: NodeId) -> Result<bool, DbError> {
         let inside = sqlx::query_scalar(
             "SELECT in_protected_folder(id) FROM nodes WHERE id = $1 AND owner_id = $2",
@@ -201,7 +190,6 @@ impl Db {
         Ok(inside.unwrap_or(false))
     }
 
-    /// Removes every index entry so the index can be rebuilt.
     pub async fn clear_search_entries(&self) -> Result<(), DbError> {
         sqlx::query("TRUNCATE search_entries")
             .execute(self.pool())
@@ -354,7 +342,6 @@ mod tests {
             .map(|node| node.name.as_str())
             .collect::<Vec<_>>();
         names.sort_unstable();
-        // The recycle bin folder is never indexed.
         assert_eq!(names, ["Lost & Found", pending.name.as_str()]);
     }
 }

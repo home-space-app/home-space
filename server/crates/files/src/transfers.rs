@@ -1,10 +1,3 @@
-//! Files and folders sent to a device.
-//!
-//! A transfer holds its own copy of the bytes under `<root>/transfers/<id>`: files from the
-//! sender's tree are linked in when the transfer is made, the others arrive through resumable
-//! uploads. The copy is removed once the recipient has downloaded, saved or declined it, or the
-//! sender cancels it; the row stays until it expires, so both sides can see what happened.
-
 use std::{collections::HashSet, path::PathBuf, time::Duration};
 
 use time::OffsetDateTime;
@@ -25,30 +18,21 @@ mod save;
 
 use manifest::{check_manifest, invalid};
 
-/// How long a transfer is kept when nothing else is configured.
 pub const DEFAULT_TRANSFER_TTL: Duration = Duration::from_secs(24 * 60 * 60);
-/// The most items one transfer may hold.
 pub const MAX_TRANSFER_ITEMS: usize = 10_000;
 const MAX_MESSAGE_CHARS: usize = 1000;
-/// How long a transfer directory without a row is left alone, so a transfer still being made
-/// is never swept.
 const SWEEP_AFTER: Duration = Duration::from_secs(60 * 60);
 
-/// A transfer saved into the recipient's tree.
 #[derive(Debug)]
 pub struct SavedTransfer {
     pub transfer: Transfer,
-    /// The folders that were created, parents first.
     pub folders: Vec<Node>,
-    /// What storing each file did.
     pub files: Vec<StoreOutcome>,
 }
 
-/// Files and folders sent to a device.
 #[derive(Clone, Debug)]
 pub struct TransferService {
     pub(crate) content: ContentStore,
-    /// Ends the uploads of a transfer that is over.
     uploads: UploadService,
     transfer_ttl: Duration,
     max_transfer_bytes: Option<u64>,
@@ -69,7 +53,6 @@ impl TransferService {
         }
     }
 
-    /// The same service, recording `device` as the maker of the changes made through it.
     pub(crate) fn acting(&self, device: Option<Uuid>) -> Self {
         Self {
             content: self.content.acting(device),
@@ -79,13 +62,10 @@ impl TransferService {
         }
     }
 
-    /// How long transfers are kept.
     pub fn transfer_ttl(&self) -> Duration {
         self.transfer_ttl
     }
 
-    /// Makes a transfer from `sender` (on `device`, when named). Files of the sender's tree
-    /// are copied at once; the others wait for their uploads.
     pub async fn create_transfer(
         &self,
         sender: UserId,
@@ -164,7 +144,6 @@ impl TransferService {
                 self.content.remove_transfer_files(id).await;
                 Err(match err {
                     db::DbError::Invalid => invalid("the transfer is not valid".to_owned()),
-                    // The sender or the recipient is disabled or marked for deletion.
                     db::DbError::NotFound => FilesError::Forbidden,
                     other => other.into(),
                 })
@@ -172,7 +151,6 @@ impl TransferService {
         }
     }
 
-    /// A transfer `caller` sent or receives, with its items.
     pub async fn transfer(
         &self,
         caller: UserId,
@@ -183,7 +161,6 @@ impl TransferService {
         Ok((transfer, items))
     }
 
-    /// The transfers waiting for `recipient`, within `scope`.
     pub async fn incoming_transfers(
         &self,
         recipient: UserId,
@@ -195,7 +172,6 @@ impl TransferService {
         Ok(transfers)
     }
 
-    /// The transfers `sender` sent from `device`; see [`db::Db::outgoing_transfers`].
     pub async fn outgoing_transfers(
         &self,
         sender: UserId,
@@ -207,7 +183,6 @@ impl TransferService {
         Ok(transfers)
     }
 
-    /// Opens a file of a ready transfer for its recipient.
     pub async fn open_transfer_item(
         &self,
         caller: UserId,
@@ -231,8 +206,6 @@ impl TransferService {
         Ok((item, file))
     }
 
-    /// The items of a ready transfer for its recipient, each file with where its bytes are, to
-    /// be sent as one archive.
     pub async fn transfer_archive(
         &self,
         caller: UserId,
@@ -254,7 +227,6 @@ impl TransferService {
         Ok((transfer, items))
     }
 
-    /// The recipient confirms a download; the bytes are removed.
     pub async fn confirm_transfer(&self, caller: UserId, id: Uuid) -> Result<Transfer, FilesError> {
         let transfer = self.received_transfer(caller, id).await?;
         require_ready(&transfer)?;
@@ -262,7 +234,6 @@ impl TransferService {
             .await
     }
 
-    /// The recipient declines a transfer; the bytes are removed.
     pub async fn decline_transfer(&self, caller: UserId, id: Uuid) -> Result<Transfer, FilesError> {
         let transfer = self.received_transfer(caller, id).await?;
         self.finish(
@@ -273,7 +244,6 @@ impl TransferService {
         .await
     }
 
-    /// The sender cancels a transfer; the bytes and unfinished uploads are removed.
     pub async fn cancel_transfer(&self, caller: UserId, id: Uuid) -> Result<Transfer, FilesError> {
         let transfer = self.live_transfer(caller, id).await?;
         if transfer.sender_id != caller {
@@ -287,8 +257,6 @@ impl TransferService {
         .await
     }
 
-    /// Removes the transfers whose time ran out, their bytes and their unfinished uploads,
-    /// and transfer leftovers on disk.
     pub async fn expire_transfers(&self) -> Result<Vec<ExpiredTransfer>, FilesError> {
         let (expired, uploads) = self
             .content
@@ -327,7 +295,6 @@ impl TransferService {
         Ok(expired)
     }
 
-    /// A transfer `caller` can see that has not expired.
     async fn live_transfer(&self, caller: UserId, id: Uuid) -> Result<Transfer, FilesError> {
         let transfer = self.content.db.transfer(caller, id).await?;
         if transfer.expires_at <= OffsetDateTime::now_utc() {
@@ -336,7 +303,6 @@ impl TransferService {
         Ok(transfer)
     }
 
-    /// A transfer sent to `caller` that has not expired.
     async fn received_transfer(&self, caller: UserId, id: Uuid) -> Result<Transfer, FilesError> {
         let transfer = self.live_transfer(caller, id).await?;
         if transfer.recipient_id != caller {

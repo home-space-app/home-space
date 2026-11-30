@@ -1,6 +1,3 @@
-//! A pass against a fake of the server's upload API. How the server itself treats the flags is
-//! tested in `server/crates/api/tests/uploads.rs`.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,7 +14,6 @@ const TARGET: &str = "0193a4a0-0000-7000-8000-00000000000a";
 const UPLOAD: &str = "0193a4a0-0000-7000-8000-0000000000bb";
 const CHUNK: usize = 4;
 
-/// One upload the fake was asked to start.
 #[derive(Clone, Debug)]
 struct Started {
     body: Value,
@@ -28,12 +24,9 @@ struct Started {
 #[derive(Default)]
 struct Fake {
     uploads: Vec<Started>,
-    /// Folders made, as (parent, name).
     made: Vec<(Option<String>, String)>,
-    /// The name to give the next stored file, as `keep_both` might.
     rename_to: Option<String>,
     target_gone: bool,
-    /// Answer everything with this, like a gateway whose server is down.
     down: bool,
     requests: usize,
 }
@@ -144,12 +137,9 @@ type ReadHook = Box<dyn Fn(usize, &Sources) + Send + Sync>;
 struct Sources {
     files: Mutex<HashMap<String, (LocalItem, Vec<u8>)>>,
     reads: AtomicUsize,
-    /// Called before each read with how many came before it.
     on_read: Mutex<Option<ReadHook>>,
     list_error: Mutex<Option<String>>,
-    /// Full listings asked for.
     listings: AtomicUsize,
-    /// Called while listing.
     on_list: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     changes: Mutex<ChangeFeed>,
 }
@@ -171,7 +161,6 @@ impl Sources {
         self.changes.lock().unwrap().touch(key);
     }
 
-    /// Changes a file behind the platform's back: its change feed doesn't mention it.
     fn put_unreported(&self, key: &str, content: &[u8]) {
         let before = self.changes.lock().unwrap().touched.clone();
         self.put(key, "", content, OLD);
@@ -179,7 +168,6 @@ impl Sources {
     }
 }
 
-/// What the fake platform reports about changes.
 #[derive(Default)]
 struct ChangeFeed {
     enabled: bool,
@@ -345,7 +333,6 @@ async fn world() -> World {
     }
 }
 
-/// What [`AutoUpload::current`] said each time the listener heard of a change.
 #[derive(Default)]
 struct Seen {
     auto: std::sync::OnceLock<std::sync::Weak<AutoUpload>>,
@@ -452,7 +439,6 @@ async fn an_edit_goes_to_the_name_the_server_gave_and_may_become_a_version() {
     let edit = &w.uploads()[1];
     assert_eq!(edit.body["name"], "a (1).jpg");
     assert_eq!(edit.received, b"edited");
-    // The server decides: a new version only if that file still has the name.
     assert_eq!(edit.body["keep_both"], true);
     assert_eq!(
         edit.body["version_of"],
@@ -525,7 +511,6 @@ async fn stopping_takes_effect_between_chunks_and_the_next_pass_continues() {
         }
     }));
 
-    // The read that was under way when told to stop still goes; the next one doesn't.
     let stopped = w.auto.run_pass(false).await.expect("stopped");
     assert!(stopped.stopped);
     assert_eq!(stopped.uploaded, 0);
@@ -781,7 +766,6 @@ async fn a_file_held_back_comes_again_without_a_new_change() {
     w.add(true);
     w.pass().await;
 
-    // Still being written, so it waits. Nothing changes after that, and it must not be forgotten.
     w.sources.put("a", "", b"aaa", Duration::ZERO);
     assert_eq!(w.pass().await.uploaded, 0);
     let token = w

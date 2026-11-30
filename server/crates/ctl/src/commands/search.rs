@@ -1,5 +1,3 @@
-//! `homespace-ctl search`: maintaining the search index.
-
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -16,7 +14,6 @@ pub async fn run(command: SearchCommand, db: Db) -> Result<()> {
     }
 }
 
-/// Indexes what is missing or outdated; with `all`, drops the index and indexes everything.
 async fn reindex(db: Db, storage_root: &Path, all: bool) -> Result<()> {
     let store = BlobStore::open(storage_root)
         .await

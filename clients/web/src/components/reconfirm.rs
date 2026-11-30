@@ -1,9 +1,3 @@
-//! Confirming it is the user before a sensitive change: when the server answers
-//! `reauthentication-required`, a dialog asks for the password, a code from the authenticator
-//! app, or a passkey or security key, and the change is sent again. When the server names no
-//! way (the identity provider manages the account), the dialog offers to sign in again there
-//! and come back to the page.
-
 use std::future::Future;
 
 use futures::channel::oneshot;
@@ -15,36 +9,26 @@ use protocol::AuthMethod;
 use super::ErrorAlert;
 use crate::{session, webauthn};
 
-/// Where to sign in when the identity provider cannot be reached from here.
 const LOGIN_PATH: &str = "/login";
 
-/// What the dialog asks for, and where its answer goes.
 struct Question {
     message: String,
     methods: Vec<AuthMethod>,
     answer: oneshot::Sender<bool>,
 }
 
-/// The dialog's state, shared through the context; see [`provide`] and
-/// [`confirmed`](Self::confirmed).
 #[derive(Clone, Copy)]
 pub struct Reconfirm(RwSignal<Option<Question>, LocalStorage>);
 
-/// Makes the dialog available to every page; [`ReconfirmDialog`] must be rendered once.
 pub fn provide() {
     provide_context(Reconfirm(RwSignal::new_local(None)));
 }
 
 impl Reconfirm {
-    /// The dialog's state, taken while a component is built: a task spawned later has no
-    /// owner to find it through.
     pub fn get() -> Self {
         expect_context::<Self>()
     }
 
-    /// Runs `call`, and when the server wants the user to confirm it is them first, asks them
-    /// and runs it once more. `Ok(None)` when they cancelled. When they can only confirm by
-    /// signing in again, the page goes to the sign-in and `call` is not run again.
     pub async fn confirmed<T, F, Fut>(self, call: F) -> Result<Option<T>, ApiError>
     where
         F: Fn() -> Fut,
@@ -68,8 +52,6 @@ impl Reconfirm {
     }
 }
 
-/// Confirms it is the user with one of their passkeys or security keys: `Ok(false)` when they
-/// cancelled the browser's dialog.
 async fn confirm_with_key() -> Result<bool, String> {
     let client = session::client();
     let challenge = client
@@ -93,8 +75,6 @@ async fn confirm_with_key() -> Result<bool, String> {
         .map_err(|err| err.to_string())
 }
 
-/// Signs out and signs in again with the identity provider, coming back to this page: the
-/// only way to confirm it is them for a user whose account the provider manages.
 async fn sign_in_again() -> Result<(), String> {
     let window = web_sys::window().ok_or("No browser window")?;
     let location = window.location();
@@ -106,7 +86,6 @@ async fn sign_in_again() -> Result<(), String> {
     session::return_after_sign_in(&here);
     let _ = session::client().logout().await;
     if session::Auth::start_oidc().is_err() {
-        // Signed out already: the sign-in page offers every way in, and comes back here.
         location
             .set_href(LOGIN_PATH)
             .map_err(|_| "Could not open the sign-in page".to_owned())?;
@@ -114,7 +93,6 @@ async fn sign_in_again() -> Result<(), String> {
     Ok(())
 }
 
-/// The dialog, shown while a change waits for the user to confirm.
 #[component]
 pub fn ReconfirmDialog() -> impl IntoView {
     let Reconfirm(question) = expect_context::<Reconfirm>();
@@ -131,7 +109,6 @@ pub fn ReconfirmDialog() -> impl IntoView {
         })
     };
     let offers = move |method: AuthMethod| methods().contains(&method);
-    // Changing how the account signs in may take a second factor only, without the password.
     let typed = move || offers(AuthMethod::Password) || offers(AuthMethod::Totp);
     let only_sign_in = move || methods().is_empty();
     let use_sign_in = move |_| {

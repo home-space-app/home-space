@@ -1,5 +1,3 @@
-//! What a transfer holds: its items, checked, and the sender's files linked into it.
-
 use std::collections::HashMap;
 
 use uuid::Uuid;
@@ -11,12 +9,9 @@ use crate::{FilesError, MAX_TRANSFER_ITEMS};
 
 const MAX_PATH_LEN: usize = 4096;
 const MAX_NAME_CHARS: usize = 255;
-/// How often a file of the sender's tree is linked again when it changes while being linked.
 const LINK_ATTEMPTS: usize = 3;
 
 impl TransferService {
-    /// Turns the requested items into the transfer's items, expanding folders of the
-    /// sender's tree into everything in them.
     pub(super) async fn manifest(
         &self,
         sender: UserId,
@@ -73,8 +68,6 @@ impl TransferService {
         Ok(items)
     }
 
-    /// Links the files taken from the sender's tree into the transfer and records their
-    /// hashes. A file replaced while it is linked is linked again.
     pub(super) async fn link_items(
         &self,
         sender: UserId,
@@ -113,7 +106,6 @@ pub(super) fn invalid(message: String) -> FilesError {
     FilesError::InvalidTransfer(message)
 }
 
-/// Checks that paths are unique and every folder in a path is an item of the transfer.
 pub(super) fn check_manifest(items: &[TransferItem]) -> Result<(), FilesError> {
     let mut kinds = HashMap::with_capacity(items.len());
     for item in items {
@@ -137,7 +129,6 @@ pub(super) fn check_manifest(items: &[TransferItem]) -> Result<(), FilesError> {
     Ok(())
 }
 
-/// Whether `path` is relative, `/`-separated and every part of it is a valid node name.
 pub(crate) fn valid_path(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= MAX_PATH_LEN
@@ -151,7 +142,6 @@ pub(crate) fn valid_path(path: &str) -> bool {
         })
 }
 
-/// The folder part and the name of a path.
 pub(super) fn split_path(path: &str) -> (Option<&str>, &str) {
     match path.rsplit_once('/') {
         Some((dir, name)) => (Some(dir), name),

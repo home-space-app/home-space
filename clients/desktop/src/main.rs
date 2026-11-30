@@ -27,11 +27,8 @@ mod update_prefs;
 mod viewers;
 
 const APP_TITLE: &str = "Home Space";
-/// Window class (X11) and app id (Wayland) that desktop environments match against the `.desktop`
-/// file. Inside Flatpak the desktop file is named after the Flatpak app id, so that wins.
 const APP_ID: &str = "home-space";
 const FLATPAK_ID_VAR: &str = "FLATPAK_ID";
-/// Present in every Flatpak sandbox.
 const FLATPAK_INFO: &str = "/.flatpak-info";
 const WINDOW: iced::Size = iced::Size::new(1280.0, 800.0);
 const MIN_WINDOW: iced::Size = iced::Size::new(480.0, 360.0);
@@ -45,7 +42,6 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 fn main() -> iced::Result {
     locale::init_local_offset();
     let link = app_link::from_args();
-    // A start at login, in the tray; a link still opens the window.
     let background = link.is_none()
         && std::env::args()
             .skip(1)
@@ -59,11 +55,9 @@ fn main() -> iced::Result {
         return Ok(());
     }
     app_link::register();
-    // What a crash left of decrypted copies goes before anything else.
     protected::files::sweep();
     #[cfg(target_os = "macos")]
     set_dock_icon();
-    // A daemon, so that the app goes on in the tray once its window is closed.
     iced::daemon(
         move || app::App::new(link.clone(), background),
         app::App::update,
@@ -82,31 +76,25 @@ fn main() -> iced::Result {
     .run()
 }
 
-/// The id desktops know the app by: its Flatpak app id inside Flatpak, `home-space` elsewhere.
 pub fn app_id() -> String {
     std::env::var(FLATPAK_ID_VAR).unwrap_or_else(|_| APP_ID.to_owned())
 }
 
-/// Whether the app runs inside a Flatpak sandbox.
 pub fn in_flatpak() -> bool {
     std::path::Path::new(FLATPAK_INFO).exists()
 }
 
-/// The settings of the app's window, opened at `size`.
 pub fn window_settings(size: iced::Size) -> iced::window::Settings {
     iced::window::Settings {
         size,
         icon: window_icon(),
         min_size: Some(MIN_WINDOW),
         platform_specific: platform_specific(app_id()),
-        // The app decides: it goes on in the tray, or it locks the protected folders and deletes
-        // their decrypted copies before it quits.
         exit_on_close_request: false,
         ..iced::window::Settings::default()
     }
 }
 
-/// iced reads the Linux window class and Wayland app id from here, not from `Settings::id`.
 #[cfg(target_os = "linux")]
 fn platform_specific(app_id: String) -> iced::window::settings::PlatformSpecific {
     iced::window::settings::PlatformSpecific {
@@ -120,15 +108,11 @@ fn platform_specific(_app_id: String) -> iced::window::settings::PlatformSpecifi
     iced::window::settings::PlatformSpecific::default()
 }
 
-/// Taskbar/title-bar icon for Windows and Linux. macOS ignores it and takes
-/// the Dock icon from the `.app` bundle (see `[package.metadata.bundle]`) or
-/// from [`set_dock_icon`].
 fn window_icon() -> Option<iced::window::Icon> {
     let (rgba, width, height) = decode_png(APP_ICON)?;
     iced::window::icon::from_rgba(rgba, width, height).ok()
 }
 
-/// The RGBA pixels of an 8-bit RGBA PNG, with its width and height.
 pub fn decode_png(png: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     let mut reader = png::Decoder::new(std::io::Cursor::new(png))
         .read_info()
@@ -142,9 +126,6 @@ pub fn decode_png(png: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     Some((rgba, info.width, info.height))
 }
 
-/// Dock icon for the unbundled binary (`cargo run`), which macOS would
-/// otherwise show as a generic "exec" icon. The icon is set once launching is
-/// done, when the app gets its Dock tile. A `.app` bundle's icon wins anyway.
 #[cfg(target_os = "macos")]
 fn set_dock_icon() {
     use std::ptr::NonNull;
@@ -162,15 +143,12 @@ fn set_dock_icon() {
             return;
         };
         let app = NSApplication::sharedApplication(mtm);
-        // The Dock tile only exists once the app is a regular app; winit makes
-        // it one in this same notification, possibly after this observer runs.
         app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
         let data = NSData::with_bytes(APP_ICNS);
         if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
             unsafe { app.setApplicationIconImage(Some(&image)) };
         }
     });
-    // The observer lives for the whole process, so its token is leaked.
     std::mem::forget(unsafe {
         NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
             Some(NSApplicationDidFinishLaunchingNotification),

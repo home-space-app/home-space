@@ -1,20 +1,3 @@
-//! Two-way sync of mapped remote folders with local folders, shared by the desktop and mobile
-//! clients. What differs between them is behind [`Platform`].
-//!
-//! Every pass compares three states per path: the remote tree (kept current from the
-//! server's change journal), a scan of the local folders and the bases recorded when both
-//! last agreed (see [`plan`]). Passes run on start, after local file changes, after server
-//! events and every few minutes.
-//!
-//! A path that fails is tried again later, waiting longer after each failure. When the
-//! server cannot be reached at all, such as behind a gateway answering 502, the failures
-//! are not the paths' fault: after a few in a row the pass stops starting transfers and the
-//! sync reports one [`Outage`], trying again with a growing delay.
-//!
-//! A chunked upload's session is saved in the [`store`], so that after a restart it
-//! continues from what the server already has, as long as the file is unchanged. Sessions of
-//! files changed, deleted or no longer to be uploaded are cancelled on the server.
-
 mod apply;
 #[cfg(test)]
 mod e2e;
@@ -70,54 +53,36 @@ use self::{
 };
 
 const TRANSFERS: usize = 4;
-/// Local changes come in bursts; a pass waits for the burst to settle.
 const SETTLE: Duration = Duration::from_secs(1);
-/// Catches what neither the file watcher nor the server events reported.
 const RESCAN: Duration = Duration::from_secs(300);
 const RETRY: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_secs(10 * 60);
-/// Unreachable-server failures in a row that make a pass stop as an outage.
 const OUTAGE_FAILURES: u32 = 3;
 const MAX_OUTAGE_BACKOFF: Duration = Duration::from_secs(5 * 60);
-/// Code of a file the scan could not read.
 const UNREADABLE_CODE: &str = "unreadable";
-/// How often badges are refreshed while a pass is transferring.
 const PROGRESS: Duration = Duration::from_millis(500);
 
-/// What the engine needs from the platform it runs on. The defaults suit an app that keeps its
-/// synced files to itself: the user can't reach them to delete or move them, and there is no
-/// system trash to use.
 pub trait Platform: Send + Sync + 'static {
-    /// Whether the local copies belong to the app, not the user. A path that goes missing was
-    /// then not deleted by anyone, so it is brought back rather than deleted on the server. A
-    /// mapping whose node is gone from the server goes too, along with its local folder.
     fn app_owned_copies(&self) -> bool {
         true
     }
 
-    /// Where edits go whose file is gone from the server, along with the mapping that held them,
-    /// so that they aren't lost. Without it the mapping stays.
     fn rescue_folder(&self) -> Option<NodeId> {
         None
     }
 
-    /// The app's own data, which no local folder of a mapping may overlap.
     fn protected_dir(&self) -> Option<PathBuf> {
         None
     }
 
-    /// Takes away a local file whose node is gone from the server. May block.
     fn remove_file(&self, path: &Path) -> io::Result<()> {
         std::fs::remove_file(path)
     }
 
-    /// Takes away a local folder that is no longer synced, with everything in it. May block.
     fn remove_folder(&self, path: &Path) -> io::Result<()> {
         std::fs::remove_dir_all(path)
     }
 
-    /// Starts reporting changes under `roots` as `()` on `changed`, for as long as the returned
-    /// value is kept.
     fn watch(
         &self,
         _roots: &[&Path],
@@ -127,7 +92,6 @@ pub trait Platform: Send + Sync + 'static {
     }
 }
 
-/// A [`Platform`] that relies on all the defaults.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PrivateFiles {
     pub rescue: Option<NodeId>,
@@ -139,58 +103,37 @@ impl Platform for PrivateFiles {
     }
 }
 
-/// What the sync reports to the app.
 #[derive(Debug, Clone)]
 pub enum Update {
-    /// The engine started; send it commands through this.
     Ready(Commands),
     Status(Arc<Status>),
-    /// A requested mapping was not made.
     Rejected(String),
-    /// Work is done for now, for a pass that started after [`Command::Wake`] with this ticket:
-    /// everything is in sync, waiting to be tried again, or held back by the [`Gate`].
     Settled(u64),
 }
 
-/// What the engine is busy with.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Activity {
     #[default]
     Idle,
-    /// Reading what changed on the server.
     Checking,
-    /// Looking through the local folders, hashing new and changed files.
     Scanning,
-    /// Moving, transferring and deleting.
     Syncing,
 }
 
-/// A snapshot of the sync for the interface.
 #[derive(Debug, Clone, Default)]
 pub struct Status {
-    /// Badge of every synced node; Home is under `None`.
     pub badges: Badges,
     pub mappings: Vec<Mapping>,
-    /// Names of the mapped remote folders, as far as they are known.
     pub names: HashMap<NodeId, String>,
-    /// Where each synced folder is on disk, Home under `None`.
     pub locations: HashMap<Option<NodeId>, PathBuf>,
-    /// Where each synced file is on disk.
     pub files: HashMap<NodeId, PathBuf>,
-    /// What was last agreed with the server about each synced node.
     pub bases: HashMap<NodeId, Base>,
-    /// Paths with work ahead.
     pub pending: usize,
-    /// Paths that failed, with why.
     pub problems: Vec<(PathBuf, Fault)>,
-    /// Why the last pass could not run.
     pub error: Option<String>,
-    /// Set while the server cannot be reached.
     pub outage: Option<Outage>,
     pub activity: Activity,
-    /// Everything with work ahead, then what failed.
     pub queue: Vec<Item>,
-    /// Synced folders whose next pass reads everything again, trusting no cache.
     pub verifying: HashSet<Option<NodeId>>,
 }
 
@@ -199,44 +142,34 @@ impl Status {
         self.badges.get(&node).copied()
     }
 
-    /// Where the folder `node` syncs to, if it does.
     pub fn location(&self, node: Option<NodeId>) -> Option<&Path> {
         self.locations.get(&node).map(PathBuf::as_path)
     }
 
-    /// Where the file `node` syncs to, if it does; it may not be on disk yet.
     pub fn file_path(&self, node: NodeId) -> Option<&Path> {
         self.files.get(&node).map(PathBuf::as_path)
     }
 
-    /// What was last agreed with the server about `node`, if anything.
     pub fn base(&self, node: NodeId) -> Option<&Base> {
         self.bases.get(&node)
     }
 
-    /// The new files and folders waiting to be uploaded into `folder` (`None` for Home),
-    /// which the server's listing of it cannot show yet.
     pub fn new_uploads_in(&self, folder: Option<NodeId>) -> impl Iterator<Item = &Item> {
         self.queue.iter().filter(move |item| item.is_new_in(folder))
     }
 
-    /// The queue in numbers.
     pub fn summary(&self) -> Summary {
         queue::summarize(&self.queue)
     }
 
-    /// Whether the folder `node` waits for, or is in, a verifying pass.
     pub fn is_verifying(&self, node: Option<NodeId>) -> bool {
         self.verifying.contains(&node)
     }
 
-    /// The mapping set on `node` itself, if any.
     pub fn mapping(&self, node: Option<NodeId>) -> Option<&Mapping> {
         self.mappings.iter().find(|mapping| mapping.remote == node)
     }
 
-    /// The state of the sync as a whole: the worst of all synced nodes, `None` while
-    /// nothing is synced.
     pub fn overall(&self) -> Option<Badge> {
         if self.error.is_some() || self.outage.is_some() || !self.problems.is_empty() {
             return Some(Badge::Problem);
@@ -251,60 +184,41 @@ impl Status {
     }
 }
 
-/// The server cannot be reached; the sync waits and tries again on its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outage {
     pub reason: String,
     pub since: OffsetDateTime,
-    /// When the sync tries again.
     pub retry_at: OffsetDateTime,
     attempts: u32,
 }
 
 #[derive(Debug, Clone)]
 pub enum Command {
-    /// Syncs a remote folder to a local folder, or sets it to not sync.
     Map(Mapping),
-    /// Removes the mapping of a remote folder; its local files stay.
     Unmap(Option<NodeId>),
-    /// The server reported a change.
     RemoteChanged(Event),
-    /// Tries the failed paths again now: these ones, or all of them with `None`.
     Retry(Option<Vec<PathBuf>>),
-    /// Like [`Command::Map`], without reading everything mapped again: `known` holds what is
-    /// already known of the node, and only a folder not told about here is read.
     Pin {
         mapping: Mapping,
         known: Option<RemoteNode>,
     },
-    /// Removes a mapping along with its local folder and what was recorded about it.
     Purge(NodeId),
-    /// Runs a pass now, unless the [`Gate`] is closed.
     Wake(u64),
-    /// Ends the engine.
     Shutdown,
-    /// Reads the synced folder `node` (`None` for Home) from scratch on both sides: the
-    /// server's tree again, and every local file hashed again, catching what the caches
-    /// missed.
     Verify(Option<NodeId>),
-    /// Sets the folder `remote` to not sync, doing with its local copy as `files` says.
-    Exclude { remote: NodeId, files: LocalFiles },
+    Exclude {
+        remote: NodeId,
+        files: LocalFiles,
+    },
 }
 
-/// What becomes of the local copy of a folder that stops syncing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalFiles {
-    /// It stays as it is, no longer followed.
     Keep,
-    /// It goes, through [`Platform::remove_folder`], along with what was recorded about it.
     Remove,
 }
 
 impl Command {
-    /// Whether the command changes what is synced, so that a pass running ends early: nothing
-    /// more starts, and the work planned with the old setting is not carried on.
-    ///
-    /// Every variant is listed, so that a new one has to decide.
     fn ends_pass(&self) -> bool {
         match self {
             Self::Map(_)
@@ -317,7 +231,6 @@ impl Command {
         }
     }
 
-    /// The remote folder (`None` for Home) whose local folder the command changes, if any.
     fn changed_folder(&self) -> Option<Option<NodeId>> {
         match self {
             Self::Map(mapping) | Self::Pin { mapping, .. } => Some(mapping.remote),
@@ -332,7 +245,6 @@ impl Command {
     }
 }
 
-/// Sends commands to the running engine.
 #[derive(Debug, Clone)]
 pub struct Commands(mpsc::UnboundedSender<Command>);
 
@@ -342,7 +254,6 @@ impl Commands {
     }
 }
 
-/// Runs the sync until the session ends or the app stops listening. Reports to `output`.
 pub async fn run(
     client: Client,
     store: impl Into<Arc<Store>>,
@@ -376,7 +287,6 @@ pub async fn run(
     loop {
         let wake = due.unwrap_or_else(|| Instant::now() + RESCAN);
         tokio::select! {
-            // Commands first: one held back by a pass is handled before the next pass starts.
             biased;
             command = async {
                 match engine.held.pop_front() {
@@ -405,7 +315,6 @@ pub async fn run(
             }
             () = tokio::time::sleep_until(wake) => {
                 if gate.is_closed() {
-                    // [`Command::Wake`] brings it back once the gate opens.
                     due = None;
                     let _ = output.send(Update::Settled(ticket)).await;
                     continue;
@@ -420,7 +329,6 @@ pub async fn run(
                     }
                     Err(SignedOut) => break,
                 }
-                // Our own writes during the pass were reported too; they need no pass.
                 while local_changes.try_recv().is_ok() {}
             }
         }
@@ -428,7 +336,6 @@ pub async fn run(
     drop(watcher);
 }
 
-/// The state to report when the sync cannot start.
 pub fn unavailable(error: &impl std::fmt::Display) -> Status {
     Status {
         error: Some(format!("sync is unavailable: {error}")),
@@ -436,16 +343,13 @@ pub fn unavailable(error: &impl std::fmt::Display) -> Status {
     }
 }
 
-/// The session ended; the engine stops.
 struct SignedOut;
 
-/// A path that failed and when it may be tried again.
 #[derive(Debug, Clone)]
 struct Problem {
     fault: Fault,
     attempts: u32,
     retry_at: Instant,
-    /// What was being done, when it is known.
     item: Option<QueueItem>,
 }
 
@@ -455,27 +359,17 @@ struct Engine {
     store: Arc<Store>,
     mirror: Mirror,
     mappings: Vec<Mapping>,
-    /// Set when the mapped folders must be read from scratch.
     reload: bool,
-    /// Mapped nodes still to be read, while the rest of what is mapped is known.
     unread: HashSet<NodeId>,
     gate: Gate,
-    /// Synced folders whose local files are hashed again on the next scan.
     verify: HashSet<Option<NodeId>>,
     problems: HashMap<PathBuf, Problem>,
-    /// Set while the server cannot be reached.
     outage: Option<Outage>,
-    /// Local paths the last scan could not read, with why.
     unreadable: Vec<(PathBuf, Fault)>,
     activity: Activity,
-    /// The work ahead as of the last plan, less what has finished since.
     queue: Vec<QueueItem>,
-    /// Bytes moved so far by the transfers running.
     progress: Progress,
-    /// Set when the engine goes away, so a scan on a blocking thread stops with it; the
-    /// app cannot quit while one runs.
     stop: Arc<AtomicBool>,
-    /// Commands that arrived during a pass, to be handled once it ends.
     held: VecDeque<Command>,
 }
 
@@ -501,7 +395,6 @@ impl Engine {
             cursor: store.cursor()?,
         };
         let mappings = store.mappings()?;
-        // Mapped just before the app last stopped, so never read.
         let unread = if platform.app_owned_copies() {
             mappings
                 .iter()
@@ -538,7 +431,6 @@ impl Engine {
         self.gate = gate;
     }
 
-    /// Watches the mapped local folders; changes are reported as `()` on `changed`.
     fn watch(&self, changed: &mpsc::UnboundedSender<()>) -> Option<Box<dyn Any + Send>> {
         let roots: Vec<&Path> = self
             .mappings
@@ -548,7 +440,6 @@ impl Engine {
         self.platform.watch(&roots, changed.clone())
     }
 
-    /// Applies a command; returns whether the watched folders changed.
     async fn handle(&mut self, command: Command, output: &mut Sender<Update>) -> bool {
         match command {
             Command::RemoteChanged(_) | Command::Wake(_) | Command::Shutdown => false,
@@ -588,7 +479,6 @@ impl Engine {
             }
             Command::Map(mapping) => self.set_mapping(mapping, output).await,
             Command::Exclude { remote, files } => {
-                // Where its local copy is, before the setting moves it out of the layout.
                 let local = Layout::new(&self.mirror.nodes, &self.mappings)
                     .folder_of(Some(remote))
                     .map(Path::to_path_buf);
@@ -613,8 +503,6 @@ impl Engine {
                 }
                 self.mappings.retain(|m| m.remote != remote);
                 self.verify.remove(&remote);
-                // Synced through a folder above it now: what is in it was not read while it
-                // had a setting of its own.
                 if let Some(id) = remote
                     && self.synced_through_parent(id)
                 {
@@ -625,8 +513,6 @@ impl Engine {
         }
     }
 
-    /// Records `mapping`, unless its local folder overlaps another one; returns whether it
-    /// was recorded. Only what the new setting syncs is read again.
     async fn set_mapping(&mut self, mapping: Mapping, output: &mut Sender<Update>) -> bool {
         if let Some(local) = &mapping.local {
             let others: Vec<&Path> = self
@@ -646,12 +532,10 @@ impl Engine {
             return false;
         }
         match (mapping.remote, &mapping.local) {
-            // Home holds everything; it is read from scratch.
             (None, Some(_)) => self.reload = true,
             (Some(id), Some(_)) => {
                 self.unread.insert(id);
             }
-            // Nothing under a folder set to not sync is followed.
             (_, None) => {}
         }
         self.mappings.retain(|m| m.remote != mapping.remote);
@@ -659,8 +543,6 @@ impl Engine {
         true
     }
 
-    /// Whether the folder `id` would sync through the nearest folder above it that has a
-    /// setting of its own.
     fn synced_through_parent(&self, id: NodeId) -> bool {
         let mut parent = self.mirror.nodes.get(&id).map(|node| node.parent);
         while let Some(at) = parent {
@@ -686,7 +568,6 @@ impl Engine {
         self.store.set_mapping(mapping)
     }
 
-    /// Forgets the mapping of `remote` and removes its local folder.
     async fn purge(&mut self, remote: NodeId) -> Result<(), String> {
         let Some(root) = self
             .mappings
@@ -705,7 +586,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Removes a local folder no mapping uses any more, and what was recorded under it.
     async fn forget_folder(&mut self, root: &Path) {
         for upload in self.store.saved_uploads().unwrap_or_default() {
             if upload.path.starts_with(root) {
@@ -730,7 +610,6 @@ impl Engine {
         }
     }
 
-    /// Reads the mapped nodes that are still unread.
     async fn read_unread(&mut self) -> Result<(), ApiError> {
         let mapped: HashSet<Option<NodeId>> = self.mappings.iter().map(|m| m.remote).collect();
         for id in self.unread.clone() {
@@ -741,8 +620,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Lets go of the mappings whose node is gone from the server, sending edits still in them
-    /// to the rescue folder first. One whose edits can't be sent now stays for a later pass.
     async fn drop_gone_mappings(&mut self) -> Result<(), SignedOut> {
         let gone: Vec<(NodeId, PathBuf)> = self
             .mappings
@@ -765,8 +642,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Sends the files under `root` that differ from their base to the rescue folder. Returns
-    /// whether nothing is left to lose.
     async fn rescue_edits(&self, root: &Path) -> Result<bool, ApiError> {
         let bases = self.store.bases().unwrap_or_default();
         let edited: Vec<Base> = bases
@@ -795,7 +670,6 @@ impl Engine {
         Ok(true)
     }
 
-    /// Where the folder `remote` syncs to, if it does.
     fn synced_root(&self, remote: Option<NodeId>) -> Option<&Path> {
         self.mappings
             .iter()
@@ -803,8 +677,6 @@ impl Engine {
             .and_then(|m| m.local.as_deref())
     }
 
-    /// Brings everything mapped in sync once; returns when the next pass is due unless
-    /// local or remote changes call for one earlier.
     async fn pass(
         &mut self,
         output: &mut Sender<Update>,
@@ -864,7 +736,6 @@ impl Engine {
         self.activity = Activity::Scanning;
         self.report(output, &layout, &[], None).await;
         let Some(scan) = self.scan(&layout, &bases, commands).await else {
-            // A command cut the scan short; it is handled first, then the pass starts over.
             return Ok(Some(Duration::ZERO));
         };
         self.verify.clear();
@@ -872,7 +743,6 @@ impl Engine {
         let now = Instant::now();
         let planned = plan::plan_with(&layout, &scan, &bases, private);
         self.discard_uploads(&planned).await;
-        // A path with nothing left to do was resolved meanwhile, perhaps by the user.
         self.problems.retain(|path, _| {
             planned
                 .iter()
@@ -890,7 +760,6 @@ impl Engine {
             .collect();
         self.queue = queue::items(&actions, &layout.folders);
         if actions.is_empty() {
-            // The server answered and nothing is left to send it.
             self.outage = None;
             self.activity = Activity::Idle;
             self.report(output, &layout, &[], None).await;
@@ -905,8 +774,6 @@ impl Engine {
         Ok(Some(outage.unwrap_or(SETTLE)))
     }
 
-    /// Scans the local folders, or gives up with `None` when a command arrives meanwhile
-    /// (held for after the pass), since the scan of a big folder takes long.
     async fn scan(
         &mut self,
         layout: &Layout,
@@ -945,23 +812,17 @@ impl Engine {
                 }
             }
         };
-        // The scan gives up at its next folder or file chunk; wait for it to let go.
         self.stop.store(true, Ordering::Relaxed);
         let _ = task.await;
         self.stop.store(false, Ordering::Relaxed);
-        // Without a command the app is going away, which ends the loop.
         self.held.extend(command);
         None
     }
 
-    /// Whether `command` reports a server change the mirror already holds, mostly the
-    /// engine's own changes coming back, which need no pass.
     fn is_echo(&self, command: &Command) -> bool {
         matches!(command, Command::RemoteChanged(event) if self.mirror.already_has(event))
     }
 
-    /// Cancels the saved chunked uploads of paths with no upload planned any more, such as
-    /// files deleted, or synced some other way, since the upload began.
     async fn discard_uploads(&self, planned: &[Action]) {
         let uploading: HashSet<&Path> = planned
             .iter()
@@ -975,12 +836,10 @@ impl Engine {
             .iter()
             .filter(|upload| !uploading.contains(upload.path.as_path()))
         {
-            // One the server cannot be asked about now stays saved for a later pass.
             let _ = apply::discard(&self.client, &self.store, upload).await;
         }
     }
 
-    /// The faults of the paths the scan could not read, keeping when each was first seen.
     fn faults_of(&self, unreadable: &[(PathBuf, String)]) -> Vec<(PathBuf, Fault)> {
         let seen: HashMap<&Path, &Fault> = self
             .unreadable
@@ -1002,10 +861,6 @@ impl Engine {
             .collect()
     }
 
-    /// Runs the actions phase by phase; transfers run several at a time. Returns when to
-    /// try again if the server turned out to be unreachable.
-    ///
-    /// Commands arriving meanwhile are held for after the pass (see [`Engine::hold`]).
     async fn execute(
         &mut self,
         output: &mut Sender<Update>,
@@ -1017,7 +872,6 @@ impl Engine {
         let mut breaker = Breaker::default();
         let mut listening = true;
         queue::clear_cancelled(&self.progress);
-        // Everything not finished yet, which the badges show as pending.
         let mut unfinished = actions.clone();
         let mut reported = Instant::now();
         let finish = |unfinished: &mut Vec<Action>, action: &Action| {
@@ -1051,7 +905,6 @@ impl Engine {
                 let mut outcomes = apply::execute_all(shared, &halt, now, TRANSFERS);
                 let mut tick = tokio::time::interval(PROGRESS);
                 loop {
-                    // A large file reports on the tick, between the ends of transfers.
                     let due = tokio::select! {
                         next = outcomes.next() => {
                             let Some((action, outcome)) = next else { break };
@@ -1073,7 +926,6 @@ impl Engine {
                     }
                 }
             } else {
-                // One at a time, so each action sees the folders the previous ones created.
                 for action in now {
                     loop {
                         match commands.try_recv() {
@@ -1111,10 +963,6 @@ impl Engine {
         Ok(self.conclude(&folders, breaker))
     }
 
-    /// Keeps `command`, which arrived during a pass, for after it. One that changes what is
-    /// synced ends the pass early: nothing more starts, and the transfers in the local folder it
-    /// changes stop at their next chunk. Without a command the app is going away, which also
-    /// ends the pass.
     fn hold(&mut self, command: Option<Command>, layout: &Layout, halt: &AtomicBool) {
         let Some(command) = command else {
             halt.store(true, Ordering::Relaxed);
@@ -1135,13 +983,10 @@ impl Engine {
         self.held.push_back(command);
     }
 
-    /// Records how the pass ended: an outage, returning when to try again, or the paths that
-    /// failed on their own.
     fn conclude(&mut self, folders: &Folders, breaker: Breaker) -> Option<Duration> {
         match breaker.tripped {
             Some(reason) => Some(self.unreachable(reason)),
             None => {
-                // The server answered meanwhile, so these paths failed on their own.
                 for (action, fault) in breaker.held {
                     self.fail(folders, &action, fault);
                 }
@@ -1176,7 +1021,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Records that `action` failed with `fault`, to be tried again after a while.
     fn fail(&mut self, folders: &Folders, action: &Action, fault: Fault) {
         let Some(path) = action.path() else {
             return;
@@ -1193,7 +1037,6 @@ impl Engine {
         );
     }
 
-    /// Records that the server could not be reached; returns when to try again.
     fn unreachable(&mut self, reason: String) -> Duration {
         let attempts = self.outage.as_ref().map_or(1, |outage| outage.attempts + 1);
         let delay = backoff(attempts, MAX_OUTAGE_BACKOFF);
@@ -1246,7 +1089,6 @@ impl Engine {
         }
     }
 
-    /// When the earliest failed path may be tried again.
     fn next_retry(&self) -> Option<Duration> {
         self.problems
             .values()
@@ -1254,13 +1096,10 @@ impl Engine {
             .min()
     }
 
-    /// Reports with the layout of what is known now, between passes.
     async fn report_now(&self, output: &mut Sender<Update>) {
         self.report_current(output, &[]).await;
     }
 
-    /// Reports with the layout of what is known now, so that what a running pass has finished
-    /// already counts as synced.
     async fn report_current(&self, output: &mut Sender<Update>, pending: &[Action]) {
         let layout = Layout::new(&self.mirror.nodes, &self.mappings);
         self.report(output, &layout, pending, None).await;
@@ -1316,7 +1155,6 @@ impl Engine {
             .cloned()
             .map(|item| item.with_progress(&moving))
             .collect();
-        // What is moving now first; the sort keeps the order of the rest.
         queue.sort_by_key(|item| item.state != ItemState::Active);
         let mut failed: Vec<QueueItem> = self
             .problems
@@ -1352,16 +1190,11 @@ impl Engine {
     }
 }
 
-/// Tells a server that cannot be reached from paths that fail on their own, during one pass.
 #[derive(Default)]
 struct Breaker {
-    /// Unreachable-server failures since the last action that worked.
     in_row: u32,
-    /// Actions that failed as unreachable, held until it is clear whether the server was down.
     held: Vec<(Action, Fault)>,
-    /// Why the pass stopped as an outage.
     tripped: Option<String>,
-    /// Set once tripped, or when the pass is to end early, so no further action starts.
     halt: Arc<AtomicBool>,
 }
 
@@ -1375,13 +1208,11 @@ impl Breaker {
         self.held.push((action, fault));
     }
 
-    /// Whether no further action may start: tripped, or the pass was told to end.
     fn is_halted(&self) -> bool {
         self.halt.load(Ordering::Relaxed)
     }
 }
 
-/// The wait after `attempts` failures: [`RETRY`], doubling each time up to `max`.
 fn backoff(attempts: u32, max: Duration) -> Duration {
     RETRY
         .saturating_mul(2u32.saturating_pow(attempts.saturating_sub(1)))
@@ -1693,7 +1524,6 @@ mod tests {
         }
     }
 
-    /// An engine syncing Home to `root`, with the folder "Photos" in Home.
     async fn with_photos(root: &Path) -> (Engine, Sender<Update>, NodeId) {
         let mut engine = engine();
         let (mut output, _updates) = futures::channel::mpsc::channel(16);
@@ -1773,7 +1603,6 @@ mod tests {
         assert!(engine.held.is_empty());
     }
 
-    /// Home synced to a new temporary folder holding Photos/a.jpg, recorded as synced.
     async fn synced_photos() -> (Engine, Sender<Update>, NodeId, PathBuf) {
         let root =
             std::env::temp_dir().join(format!("home-space-exclude-{}", uuid::Uuid::new_v4()));

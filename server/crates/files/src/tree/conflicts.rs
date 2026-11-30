@@ -1,26 +1,16 @@
-//! Finding the files that would clash when nodes are moved into a folder, before anything
-//! moves.
-//!
-//! Folders merge into same-named folders, also into one an earlier node moves there, so only
-//! the files inside them can clash. [`ConflictPlanner`] holds that rule without touching the
-//! database; [`plan_conflicts`] feeds it what is at each destination.
-
 use std::collections::{HashMap, VecDeque};
 
 use db::{DbError, Node, NodeId, NodeKind, Tx};
 
 use super::MoveConflict;
 
-/// A node on its way into folder `dest` (the root when `None`).
 #[derive(Clone, Debug)]
 pub(crate) struct Arrival {
     pub(crate) node: Node,
     pub(crate) dest: Option<NodeId>,
-    /// Where the node is, relative to what is moved, e.g. `Photos/2024/a.jpg`.
     pub(crate) path: String,
 }
 
-/// A folder that merges into another one, so its children arrive there in turn.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Merge {
     pub(crate) folder: Node,
@@ -46,14 +36,11 @@ impl Arrival {
     }
 }
 
-/// An arrival that took a free name at its destination first.
 struct Claim {
     arrival: Arrival,
-    /// Whether a later arrival of the same name already reported it.
     reported: bool,
 }
 
-/// Collects the clashes of a move, one arrival at a time.
 #[derive(Default)]
 pub(crate) struct ConflictPlanner {
     claims: HashMap<(Option<NodeId>, NodeKind, String), Claim>,
@@ -61,8 +48,6 @@ pub(crate) struct ConflictPlanner {
 }
 
 impl ConflictPlanner {
-    /// Settles `arrival`, given the live node of its kind and name already at its destination.
-    /// Returns the merge whose children arrive next, when the arrival is a folder that merges.
     pub(crate) fn settle(&mut self, arrival: Arrival, existing: Option<Node>) -> Option<Merge> {
         match (arrival.node.kind, existing) {
             (NodeKind::File, Some(existing)) => {
@@ -74,8 +59,6 @@ impl ConflictPlanner {
         }
     }
 
-    /// Arrivals of the same kind and name meet at a free name: the first takes it, a later
-    /// folder merges into it, and later files clash with it, the first one included.
     fn claim(&mut self, arrival: Arrival) -> Option<Merge> {
         let key = (arrival.dest, arrival.node.kind, arrival.node.name.clone());
         let Some(first) = self.claims.get_mut(&key) else {
@@ -97,14 +80,12 @@ impl ConflictPlanner {
         None
     }
 
-    /// The clashes found, ordered by path.
     pub(crate) fn finish(mut self) -> Vec<MoveConflict> {
         self.conflicts.sort_by(|a, b| a.path.cmp(&b.path));
         self.conflicts
     }
 }
 
-/// Finds the files of `sources` that would clash in `parent`, changing nothing.
 pub(crate) async fn plan_conflicts(
     tx: &mut Tx,
     sources: &[Node],

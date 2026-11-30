@@ -51,7 +51,6 @@ fn chunk(text: &'static str) -> impl Stream<Item = Result<Bytes, BodyError>> + u
     stream::iter([Ok(Bytes::from_static(text.as_bytes()))])
 }
 
-/// Yields `text` and then fails, like a connection that drops mid-chunk.
 fn broken(text: &'static str) -> impl Stream<Item = Result<Bytes, BodyError>> + use<> {
     stream::iter([
         Ok(Bytes::from_static(text.as_bytes())),

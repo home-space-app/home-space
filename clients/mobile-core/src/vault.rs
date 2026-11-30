@@ -1,13 +1,3 @@
-//! Encryption keys: the security keys that open the user's vault, and its recovery key
-//! (`docs/todo/protected-folders.md`), for the Account screen.
-//!
-//! Talking to the key is the app's: it implements [`SecurityKeys`] with the platform's FIDO2
-//! library (yubikit on Android) and shows what the user has to do. The phone itself can be an
-//! encryption key too, with a key in its secure hardware that answers after a fingerprint or
-//! face check (feature `device_unlockers`); the same implementation reaches it. The calls here run on a
-//! thread of their own and block on it, so the app's implementation may wait for a key to be
-//! plugged in or tapped.
-
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -27,7 +17,6 @@ const KEY_CODE: &str = "security-key";
 const VAULT_CODE: &str = "vault";
 const NO_HOST: &str = "This server's address has no host name for a security key.";
 
-/// Why no encryption key can be made when signed in by the IP address `address`.
 fn ip_host(address: &str) -> String {
     format!(
         "Security keys need the server's name, not an IP address like {address}. \
@@ -37,7 +26,6 @@ fn ip_host(address: &str) -> String {
 const OPEN_FIRST: &str = "Open your encryption keys with one of them or the recovery key first.";
 const NO_KEYS: &str = "You have no encryption keys yet.";
 const UNKNOWN_KEY: &str = "This encryption key is not registered any more. Reload and try again.";
-/// The code of [`KeyFailure::PhoneKeyGone`], for the app to offer adding the phone again.
 pub const PHONE_KEY_GONE_CODE: &str = "phone-key-gone";
 const PHONE_KEY_GONE: &str = "This phone's encryption key no longer works: a fingerprint or face \
      was added or removed since. Remove this phone from your encryption keys and add it again.";
@@ -46,38 +34,26 @@ const KEYS_STARTED: &str = "Your encryption keys were set up on another device m
 const PHONE_NOT_FIRST: &str =
     "Add a security key or a recovery key first: this phone opens your folders beside them.";
 
-/// One of the user's encryption keys: a credential on a security key that opens the vault,
-/// or a phone's key.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct EncryptionKey {
     pub id: String,
-    /// What the user called the key; a phone's name for a phone.
     pub name: String,
     pub added_at: SystemTime,
-    /// The credential to ask the key for, with `rp_id`; for a phone, its key's name on it.
     pub credential_id: Vec<u8>,
-    /// Empty for a phone.
     pub rp_id: String,
-    /// Whether it is a phone's key, which only that phone can use.
     pub on_phone: bool,
 }
 
-/// The user's encryption keys and recovery key.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct EncryptionKeys {
     pub keys: Vec<EncryptionKey>,
-    /// When the recovery key was made; `None` without one.
     pub recovery_key_added_at: Option<SystemTime>,
-    /// Whether the server takes a phone as an encryption key (`device_unlockers`).
     pub phones: bool,
 }
 
-/// How the user opens their encryption keys, to add another or make a recovery key.
 #[derive(Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum VaultOpener {
-    /// One of their encryption keys, by its id; [`SecurityKeys::hmac_secret`] is asked for it.
     Key { id: String },
-    /// The recovery key, as typed.
     RecoveryKey { text: String },
 }
 
@@ -90,28 +66,20 @@ impl std::fmt::Debug for VaultOpener {
     }
 }
 
-/// Why the app's security key call failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum KeyFailure {
-    /// The user stopped it, or closed what asked for the key.
     #[error("cancelled")]
     Cancelled,
-    /// Anything else, as the user reads it, such as a wrong PIN.
     #[error("{detail}")]
     Failed { detail: String },
-    /// This phone's key is gone or no longer works, such as after a new fingerprint.
     #[error("{PHONE_KEY_GONE}")]
     PhoneKeyGone,
 }
 
-/// An encryption key or recovery key made on this phone, not sent to the server yet.
 #[derive(uniffi::Object)]
 pub struct PreparedUnlocker {
-    /// What `POST /vault/unlockers` takes, in order: a first recovery key before the phone
-    /// it was made for.
     requests: Vec<AddUnlocker>,
     recovery_key: Option<Zeroizing<String>>,
-    /// The new vault a first recovery key opens, and its key, to add this phone to it.
     started: Option<(Vault, vault_core::VaultKey)>,
 }
 
@@ -142,19 +110,13 @@ impl std::fmt::Debug for PreparedUnlocker {
 
 #[uniffi::export]
 impl PreparedUnlocker {
-    /// The new recovery key as the user writes it down, for a recovery key; shown only once.
     pub fn recovery_key(&self) -> Option<String> {
         self.recovery_key.as_ref().map(|key| key.to_string())
     }
 }
 
-/// The security keys and this phone's own key, as the app reaches them. Every call blocks
-/// until the key answered.
 #[uniffi::export(with_foreign)]
 pub trait SecurityKeys: Send + Sync {
-    /// The `hmac-secret` of the credential `credential_id` made for `rp_id`, for `salt`: 32
-    /// bytes to send as they are (already turned into what a browser's PRF sends), with the
-    /// PIN, so with user verification. Returns the 32-byte secret.
     fn hmac_secret(
         &self,
         credential_id: Vec<u8>,
@@ -162,23 +124,14 @@ pub trait SecurityKeys: Send + Sync {
         salt: Vec<u8>,
     ) -> Result<Vec<u8>, KeyFailure>;
 
-    /// Makes a credential with `hmac-secret` for `rp_id` on a key that holds none of
-    /// `existing`, the user's other encryption keys: the new key. Returns its id.
     fn make_credential(&self, rp_id: String, existing: Vec<Vec<u8>>)
     -> Result<Vec<u8>, KeyFailure>;
 
-    /// HMAC-SHA256 of `salt` with this phone's key `key_name`, after the phone checked the
-    /// user's fingerprint or face: 32 bytes. [`KeyFailure::PhoneKeyGone`] when the key is not
-    /// on this phone or no longer works.
     fn phone_secret(&self, key_name: Vec<u8>, salt: Vec<u8>) -> Result<Vec<u8>, KeyFailure>;
 
-    /// Makes a new key in this phone's secure hardware that answers only right after a strong
-    /// fingerprint or face check, and returns its name. Asks the user nothing.
     fn make_phone_key(&self) -> Result<Vec<u8>, KeyFailure>;
 }
 
-/// [`SecurityKeys`] as `vault-core` asks for them. It keeps the app's failure, which a
-/// [`ProtectedError`] only carries as text, so a cancel stays a cancel.
 pub(crate) struct Asked {
     keys: Arc<dyn SecurityKeys>,
     failure: Arc<Mutex<Option<KeyFailure>>>,
@@ -213,7 +166,6 @@ impl Asked {
             .map_err(|failure| self.failed(failure).into())
     }
 
-    /// What failed: the app's own failure when it had one, otherwise `error`.
     pub(crate) fn error(&self, error: ProtectedError) -> CoreError {
         match self.failure.lock().ok().and_then(|mut kept| kept.take()) {
             Some(KeyFailure::Cancelled) => CoreError::Cancelled,
@@ -233,7 +185,6 @@ impl Authenticator for Asked {
         input: &[u8; 32],
     ) -> vault_core::Result<PrfOutput> {
         let salt = prf_salt_input(input).to_vec();
-        // A phone's key has no RP id; only a security key's credential has one.
         let answer = if credential.rp_id.is_empty() {
             self.keys
                 .phone_secret(credential.credential_id.to_vec(), salt)
@@ -256,7 +207,6 @@ impl Authenticator for Asked {
 
 #[uniffi::export]
 impl CoreClient {
-    /// The user's encryption keys and whether they have a recovery key.
     pub async fn encryption_keys(&self) -> Result<EncryptionKeys, CoreError> {
         let inner = self.inner.clone();
         let phones = inner.supports(features::DEVICE_UNLOCKERS);
@@ -271,12 +221,6 @@ impl CoreClient {
             }))
     }
 
-    /// Prepares this phone as an encryption key called `name`, such as the phone's model:
-    /// `opener` opens the user's encryption keys (a security key or the recovery key), then
-    /// [`SecurityKeys::make_phone_key`] makes the phone's key and
-    /// [`SecurityKeys::phone_secret`] is asked for it, with one fingerprint. Refused before the
-    /// user has another encryption key or a recovery key. Nothing is sent yet:
-    /// [`send_unlocker`](Self::send_unlocker) sends it.
     pub async fn prepare_phone_key(
         &self,
         name: String,
@@ -314,11 +258,6 @@ impl CoreClient {
         .await
     }
 
-    /// Prepares the first recovery key, which starts the user's encryption keys, so that this
-    /// phone can be added beside it with [`prepare_phone_key_after`](Self::prepare_phone_key_after):
-    /// a phone never starts them, since losing it would lose every folder. Refused once the
-    /// user has encryption keys. Asks no key, and nothing is sent yet;
-    /// [`PreparedUnlocker::recovery_key`] is the key to show the user before the phone is asked.
     pub async fn prepare_first_recovery_key(&self) -> Result<Arc<PreparedUnlocker>, CoreError> {
         let inner = self.inner.clone();
         off_ui_thread(async move {
@@ -341,11 +280,6 @@ impl CoreClient {
         .await
     }
 
-    /// Prepares this phone as the encryption key `name` beside `recovery_key`, the first
-    /// recovery key [`prepare_first_recovery_key`](Self::prepare_first_recovery_key) made and
-    /// the user saved: [`SecurityKeys::make_phone_key`] makes the phone's key and one
-    /// fingerprint wraps the new vault's key for it. [`send_unlocker`](Self::send_unlocker)
-    /// then sends both, the recovery key first.
     pub async fn prepare_phone_key_after(
         &self,
         name: String,
@@ -355,8 +289,6 @@ impl CoreClient {
         let name = crate::account::key_name(&name)?;
         let inner = self.inner.clone();
         off_ui_thread(async move {
-            // Another device may have set up the encryption keys meanwhile; only this recovery
-            // key may be there, sent by an attempt that failed after it.
             let ours = |unlocker: &protocol::VaultUnlocker| {
                 recovery_key.requests.iter().any(|request| {
                     request.kind == unlocker.kind
@@ -396,9 +328,6 @@ impl CoreClient {
         .await
     }
 
-    /// What new encryption keys are made for: the host name of the server's address. A
-    /// security key makes no credential for an IP address, so signing in by one fails here,
-    /// before the key is asked anything.
     pub fn encryption_key_site(&self) -> Result<String, CoreError> {
         match url::Url::parse(self.inner.base_url())
             .ok()
@@ -411,11 +340,6 @@ impl CoreClient {
         }
     }
 
-    /// Prepares a new encryption key called `name`: [`SecurityKeys::make_credential`] makes it,
-    /// then [`SecurityKeys::hmac_secret`] is asked for it. With keys registered already,
-    /// `opener` opens them first, so the new key opens the same folders. Nothing is sent yet:
-    /// [`send_unlocker`](Self::send_unlocker) sends it, again after the user confirmed it is
-    /// them, without asking the keys again.
     pub async fn prepare_encryption_key(
         &self,
         name: String,
@@ -468,9 +392,6 @@ impl CoreClient {
         .await
     }
 
-    /// Prepares a new recovery key, which replaces the one before, after `opener` opened the
-    /// encryption keys. [`PreparedUnlocker::recovery_key`] is it as the user writes it down,
-    /// to show once [`send_unlocker`](Self::send_unlocker) sent it.
     pub async fn prepare_recovery_key(
         &self,
         opener: VaultOpener,
@@ -500,11 +421,6 @@ impl CoreClient {
         .await
     }
 
-    /// Sends an encryption key or recovery key [`prepare_encryption_key`](Self::prepare_encryption_key)
-    /// or [`prepare_recovery_key`](Self::prepare_recovery_key) made. It may need the user to
-    /// confirm it is them first ([`CoreError::ReauthenticationRequired`]); then send it again.
-    /// A first recovery key and the phone after it go one after the other; sending the
-    /// recovery key again replaces it with itself.
     pub async fn send_unlocker(&self, prepared: Arc<PreparedUnlocker>) -> Result<(), CoreError> {
         let inner = self.inner.clone();
         off_ui_thread(async move {
@@ -517,8 +433,6 @@ impl CoreClient {
         Ok(())
     }
 
-    /// Removes an encryption key or the recovery key. The server refuses the last one while
-    /// folders are protected with them.
     pub async fn remove_encryption_key(&self, id: String) -> Result<(), CoreError> {
         let id = Uuid::parse_str(&id).map_err(|_| CoreError::InvalidId { id: id.clone() })?;
         let inner = self.inner.clone();
@@ -526,7 +440,6 @@ impl CoreClient {
         Ok(())
     }
 
-    /// The id of the recovery key, to remove it; `None` without one.
     pub async fn recovery_key_id(&self) -> Result<Option<String>, CoreError> {
         let inner = self.inner.clone();
         let vault = off_ui_thread(async move { inner.vault().await }).await?;
@@ -565,8 +478,6 @@ fn encryption_keys(vault: &Vault, phones: bool) -> EncryptionKeys {
     }
 }
 
-/// Opens `vault` with `opener` and runs `action` with its key: one of `existing` or one of
-/// the vault's phones' keys.
 pub(crate) fn open<T>(
     vault: &Vault,
     user: UserId,
@@ -591,7 +502,6 @@ pub(crate) fn open<T>(
     with_vault(vault, user, proof, action)
 }
 
-/// Runs `work`, which waits for the user's security key, on a thread that may block.
 pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, CoreError> + Send + 'static,
 ) -> Result<T, CoreError> {
@@ -616,7 +526,6 @@ mod tests {
     use super::*;
     use crate::tests::{signed_in, signed_in_by_name};
 
-    /// A key that answers `SHA-256(credential || salt)`, and makes `new` as its credential.
     struct FakeKey {
         new: Vec<u8>,
         fail: Option<KeyFailure>,
@@ -736,7 +645,6 @@ mod tests {
         serde_json::from_slice(&sent.body).unwrap()
     }
 
-    /// The vault the server keeps once `unlocker` was added to a new one.
     async fn vault_with(server: &MockServer, unlocker: &serde_json::Value) {
         let mut unlocker = unlocker.clone();
         unlocker["id"] = UNLOCKER.into();
@@ -750,7 +658,6 @@ mod tests {
             .await;
     }
 
-    /// Registers the first key, `first`, and returns what the server was sent for it.
     async fn first_key() -> serde_json::Value {
         let server = MockServer::start().await;
         no_vault(&server).await;
@@ -834,7 +741,6 @@ mod tests {
         assert_eq!(phone["name"], "Pixel 9 Pro XL");
         assert!(phone.get("rp_id").is_none(), "{phone}");
 
-        // The vault lists it; it opens the vault with one fingerprint and no security key.
         let phone_id = "00000000-0000-0000-0000-0000000000c2";
         phone["id"] = phone_id.into();
         phone["created_at"] = "2026-11-28T11:00:00Z".into();
@@ -933,7 +839,6 @@ mod tests {
         assert_eq!(sent[0]["epoch"], 1);
         assert_eq!(sent[1]["epoch"], 1);
 
-        // Both open the vault the server then keeps.
         let unlockers: Vec<serde_json::Value> = sent
             .into_iter()
             .enumerate()
@@ -966,7 +871,6 @@ mod tests {
             .prepare_recovery_key(recovery, FakeKey::new(b""))
             .await
             .unwrap();
-        // Set up already, they start no other vault.
         let err = client.prepare_first_recovery_key().await.unwrap_err();
         assert_eq!(err.to_string(), OPEN_FIRST);
     }
@@ -978,7 +882,6 @@ mod tests {
         let client = signed_in_by_name(&server).await;
         let first = client.prepare_first_recovery_key().await.unwrap();
 
-        // Only the recovery key reached the server: adding the phone again works.
         let mut recovery = serde_json::to_value(&first.requests[0]).unwrap();
         recovery["id"] = UNLOCKER.into();
         recovery["created_at"] = "2026-11-28T10:00:00Z".into();
@@ -990,7 +893,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Someone else's key is there: the saved recovery key would not open it.
         let other = first_key().await;
         let server = MockServer::start().await;
         vault_with(&server, &other).await;
@@ -1040,7 +942,6 @@ mod tests {
     #[tokio::test]
     async fn a_key_that_does_not_hold_it_does_not_open_the_vault() {
         let mut first = first_key().await;
-        // Another key answers for the same credential with another secret.
         first["credential_id"] = "b3RoZXI".into();
         let server = MockServer::start().await;
         vault_with(&server, &first).await;

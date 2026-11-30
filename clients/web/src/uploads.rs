@@ -42,8 +42,6 @@ fn update_upload(
     });
 }
 
-/// Files going into a protected folder: the key their content is encrypted to, and their
-/// sealed names, one per file.
 pub struct Encryption {
     pub recipient: Recipient,
     pub names: Vec<String>,
@@ -99,12 +97,9 @@ pub fn start_upload(
     });
 }
 
-/// How far each transfer this tab is uploading has got, between 0 and 1, by transfer id.
 #[derive(Clone, Copy)]
 pub struct Sending(pub RwSignal<HashMap<Uuid, f64>>);
 
-/// Adds a finished row for something sent without uploading, such as files already on the
-/// server.
 pub fn note_sent(uploads: RwSignal<Vec<UploadItem>>, name: String) {
     uploads.update(|items| {
         items.push(UploadItem {
@@ -116,8 +111,6 @@ pub fn note_sent(uploads: RwSignal<Vec<UploadItem>>, name: String) {
     });
 }
 
-/// Uploads the files of a created transfer, `files` by their path in it, as one row of the
-/// uploads panel named `name`; `sending` follows its progress until it ends.
 pub fn start_send(
     uploads: RwSignal<Vec<UploadItem>>,
     sending: Sending,

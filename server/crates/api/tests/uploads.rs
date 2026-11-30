@@ -35,7 +35,6 @@ async fn patch(app: &TestApp, token: &str, id: &str, offset: &str, chunk: Body) 
     .await
 }
 
-/// Sends `content` in chunks of the server's chunk size and returns the last response.
 async fn upload_chunked(app: &TestApp, token: &str, id: &str, content: &[u8]) -> Response {
     let mut last = None;
     for (index, chunk) in content.chunks(UPLOAD_CHUNK as usize).enumerate() {
@@ -273,7 +272,6 @@ async fn sign_in_from(app: &TestApp, device: Uuid, name: &str) -> String {
         .to_owned()
 }
 
-/// Uploads `content` as `name` with the given fields added to the request.
 async fn upload_with(
     app: &TestApp,
     token: &str,
@@ -522,7 +520,6 @@ async fn an_auto_upload_records_the_name_of_the_device(pool: PgPool) {
     let node = done.json()["node"].clone();
     assert_eq!(source_device(&app, &token, &node).await, "Phone");
 
-    // A later rename of the device leaves what was recorded.
     let renamed = app
         .json(
             Method::PATCH,
@@ -534,7 +531,6 @@ async fn an_auto_upload_records_the_name_of_the_device(pool: PgPool) {
     assert!(renamed.status.is_success());
     assert_eq!(source_device(&app, &token, &node).await, "Phone");
 
-    // New content from another device replaces it.
     let tablet = sign_in_from(&app, TABLET, "Tablet").await;
     upload_with(
         &app,
@@ -546,7 +542,6 @@ async fn an_auto_upload_records_the_name_of_the_device(pool: PgPool) {
     .await;
     assert_eq!(source_device(&app, &tablet, &node).await, "Tablet");
 
-    // The same content again stores nothing, so it records nothing.
     upload_with(
         &app,
         &token,

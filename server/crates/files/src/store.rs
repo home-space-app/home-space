@@ -1,6 +1,3 @@
-//! Blob storage on the local file system: file and version content, resumable uploads, and
-//! files waiting in a transfer.
-
 use std::{
     io,
     path::{Path, PathBuf},
@@ -22,7 +19,6 @@ mod blobs;
 mod partials;
 mod transfers;
 
-/// A fully received upload waiting to be committed into the store.
 #[derive(Debug)]
 pub struct StagedBlob {
     path: PathBuf,
@@ -30,19 +26,12 @@ pub struct StagedBlob {
     pub sha256: Vec<u8>,
 }
 
-/// Blob storage on the local file system.
-///
-/// Layout: `<root>/blobs/<user_id>/<node_id>` and `<root>/versions/<user_id>/<version_id>`;
-/// single-request uploads are staged in `<root>/tmp` and resumable ones grow in
-/// `<root>/uploads/<upload_id>`; files sent to a device wait in
-/// `<root>/transfers/<transfer_id>/<item_id>`.
 #[derive(Clone, Debug)]
 pub struct BlobStore {
     root: PathBuf,
 }
 
 impl BlobStore {
-    /// Creates the directory layout under `root` if it does not exist.
     pub async fn open(root: impl Into<PathBuf>) -> io::Result<Self> {
         let root = root.into();
         fs::create_dir_all(root.join(BLOBS_DIR)).await?;
@@ -53,13 +42,10 @@ impl BlobStore {
         Ok(Self { root })
     }
 
-    /// The directory everything is stored under.
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// Size of the filesystem holding the root and the bytes still available on it; `None`
-    /// where the platform cannot tell.
     pub async fn disk_space(&self) -> io::Result<Option<protocol::DiskSpace>> {
         let root = self.root.clone();
         tokio::task::spawn_blocking(move || disk_space(&root))
@@ -86,7 +72,6 @@ impl BlobStore {
     }
 }
 
-/// `result`, with a file or directory that was missing already counted as removed.
 fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
     match result {
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -94,7 +79,6 @@ fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
     }
 }
 
-/// Moves `from` to `to`, creating the directory `to` goes in.
 async fn rename_into(from: &Path, to: &Path) -> io::Result<()> {
     if let Some(dir) = to.parent() {
         fs::create_dir_all(dir).await?;

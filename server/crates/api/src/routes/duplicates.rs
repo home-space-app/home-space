@@ -1,5 +1,3 @@
-//! Files sharing their content with other files.
-
 use axum::{Json, Router, extract::State, routing::get};
 
 use protocol::DuplicatesReport;

@@ -1,5 +1,3 @@
-//! Moving nodes into the recycle bin and back out to Lost & Found.
-
 use std::collections::HashMap;
 
 use db::{Db, NodeId, OnConflict, UserId};
@@ -7,10 +5,6 @@ use db::{Db, NodeId, OnConflict, UserId};
 use super::{MoveBatch, TrashOutcome, moves::move_into};
 use crate::FilesError;
 
-/// Deletes node `id` by moving its files to the recycle bin.
-///
-/// A file moves there itself. A folder's files all move there, each remembering its path,
-/// and the folders are removed. Files inside a protected folder are deleted for good instead. Lost & Found, and folders containing it, cannot be deleted.
 pub(crate) async fn trash_node(
     db: &Db,
     owner: UserId,
@@ -31,12 +25,6 @@ pub(crate) async fn trash_node(
     })
 }
 
-/// Moves binned files to Lost & Found.
-///
-/// The files land directly in Lost & Found under their own names; `on_conflict` decides
-/// what happens to files whose name is taken there. Conflict paths are the original paths.
-/// Ids that are not binned files are ignored, unknown ids are `NotFound`. When two
-/// selected files share a name, the one deleted last ends up current.
 pub(crate) async fn restore(
     db: &Db,
     owner: UserId,
@@ -46,7 +34,6 @@ pub(crate) async fn restore(
     let mut tx = db.transaction(owner).await?;
     let folders = tx.special_folders().await?;
     let mut binned = tx.lock_binned(ids).await?;
-    // Oldest first, so that the newest of several same-named files ends up current.
     binned.sort_by(|a, b| {
         (a.trashed_at, &a.original_path, a.node.id.0).cmp(&(
             b.trashed_at,

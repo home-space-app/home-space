@@ -20,8 +20,6 @@ use crate::{
 };
 
 const DEFAULT_SERVER: &str = "http://127.0.0.1:8080";
-/// Shown for an `http://` server outside the home network, where the password would cross
-/// the internet unencrypted.
 const UNPROTECTED_SERVER: &str = "Use https:// for a server outside your home network";
 const INVALID_LOGIN_MESSAGE: &str = "Invalid username or password.";
 const CARD_WIDTH: f32 = 400.0;
@@ -69,7 +67,6 @@ const FAILED_BUTTONS_PADDING: Padding = Padding {
 const HEADING_SIZE: f32 = 18.0;
 const RESUME_FAILED: &str = "Could not resume the session";
 const WAITING_FOR_BROWSER: &str = "Waiting for the browser…";
-/// How long the server field must rest before the server is asked how users sign in.
 const PROBE_DELAY: Duration = Duration::from_millis(600);
 
 #[derive(Debug, Clone)]
@@ -80,20 +77,15 @@ pub enum Message {
     Submit,
     TogglePassword,
     SignInWithProvider,
-    /// Signs in on the server's web page in the browser.
     SignInInBrowser,
     Cancel,
-    /// Tries the saved session again after it could not be resumed.
     RetryResume,
-    /// Gives up on the saved session and shows the form.
     ForgetSession,
-    /// The server field has rested for [`PROBE_DELAY`]; carries the probe generation and server.
     Probe(u64, String),
     ProvidersLoaded(u64, Result<Providers, String>),
     FocusNext,
     FocusPrevious,
     Finished(Result<(Client, Me), String>),
-    /// The session saved by an earlier run has been read, before it is resumed.
     SavedLoaded(Option<Saved>),
     Restored(Restored),
 }
@@ -109,21 +101,13 @@ pub struct State {
     password: String,
     show_password: bool,
     busy: bool,
-    /// The session saved by an earlier run is being resumed.
     restoring: bool,
     error: Option<String>,
-    /// Why the saved session could not be resumed, though it may still be good.
     resume_failed: Option<String>,
-    /// How the server lets users sign in, once known.
     providers: Option<Providers>,
-    /// The server has not answered the first question about how users sign in, so the
-    /// password form stays hidden rather than flashing before the provider button replaces it.
     first_probe_pending: bool,
-    /// The server in the field did not answer.
     unreachable: bool,
-    /// Bumped whenever the server changes, so answers about an earlier one are ignored.
     probe: u64,
-    /// The browser sign-in in progress, if any, and where it signs in.
     sso: Option<(sso::Via, task::Handle)>,
 }
 
@@ -148,14 +132,10 @@ impl Default for State {
 }
 
 impl State {
-    /// The login screen, busy while it resumes the session saved by an earlier run.
-    /// Whether the session saved by an earlier run is still being resumed.
     pub fn is_restoring(&self) -> bool {
         self.restoring
     }
 
-    /// Whether resuming the saved session failed for a reason other than the session itself,
-    /// such as the server not being reachable, so that trying again may work.
     pub fn resume_failed(&self) -> bool {
         self.resume_failed.is_some()
     }
@@ -172,7 +152,6 @@ impl State {
         )
     }
 
-    /// The login screen after signing out of `server`, which it offers again.
     pub fn signed_out(server: String) -> (Self, Task<Message>) {
         let mut state = Self {
             server,
@@ -201,7 +180,6 @@ impl State {
                 Update::Task(Task::none())
             }
             Message::ProvidersLoaded(probe, result) => {
-                // An unreachable server leaves the password form, which reports the problem.
                 if probe == self.probe {
                     self.unreachable = result.is_err();
                     self.providers = result.ok();
@@ -295,7 +273,6 @@ impl State {
         }
     }
 
-    /// Opens the browser to sign in `via` the provider or the web page, unless a sign-in runs.
     fn sign_in_via(&mut self, via: sso::Via) -> Task<Message> {
         if self.busy {
             return Task::none();
@@ -308,14 +285,12 @@ impl State {
         task
     }
 
-    /// Whether the browser is signing in `via` the provider or the web page right now.
     fn waiting_via(&self, via: sso::Via) -> bool {
         self.sso
             .as_ref()
             .is_some_and(|(running, _)| *running == via)
     }
 
-    /// What is known about the server in the field.
     fn server_state(&self) -> ServerState {
         if self.restoring {
             ServerState::Resuming
@@ -336,13 +311,10 @@ impl State {
         self.server.trim().trim_end_matches('/').to_owned()
     }
 
-    /// Whether signing in to the server in the field would send the password over the
-    /// internet unencrypted.
     fn is_unprotected(&self) -> bool {
         api_client::is_unprotected(&self.server_url())
     }
 
-    /// Asks the server how users sign in once the server field stops changing.
     fn schedule_probe(&mut self) -> Task<Message> {
         self.probe += 1;
         self.providers = None;
@@ -364,8 +336,6 @@ impl State {
         let form = column![brand(), self.server_field()]
             .spacing(FORM_GAP)
             .width(Length::Fill);
-        // A server with the web page signs in there, whatever the account needs; the form is
-        // for older servers.
         let mut form = if self.providers.as_ref().is_some_and(|p| p.browser_login) {
             self.web_page_sign_in(form)
         } else {
@@ -381,7 +351,6 @@ impl State {
         stack![glow(), centered(card.into())].into()
     }
 
-    /// One button that opens the server's sign-in page in the browser.
     fn web_page_sign_in<'a>(&self, form: Column<'a, Message>) -> Column<'a, Message> {
         let waiting = self.waiting_via(sso::Via::WebPage);
         let label = if waiting {
@@ -402,7 +371,6 @@ impl State {
         }
     }
 
-    /// The identity provider's button and the password form, for servers without the page.
     fn native_sign_in<'a>(&'a self, mut form: Column<'a, Message>) -> Column<'a, Message> {
         let provider = self
             .providers
@@ -463,7 +431,6 @@ impl State {
         form
     }
 
-    /// The server's address, with what is known about it in the field and under it.
     fn server_field(&self) -> Element<'_, Message> {
         let state = self.server_state();
         let input = text_input("", &self.server)
@@ -510,16 +477,13 @@ impl State {
     }
 }
 
-/// What is known about the server in the field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ServerState {
     Empty,
     Resuming,
     Contacting,
     Unreachable,
-    /// An `http://` address outside the home network; signing in there is refused.
     Unprotected,
-    /// It answered; how users sign in there, in words.
     Connected(String),
 }
 
@@ -546,8 +510,6 @@ fn sign_in_methods(providers: &Providers) -> String {
     .to_owned()
 }
 
-/// The end of a chain of causes such as "error sending request: tcp connect error: Connection
-/// refused (os error 61)", which is the part that means something to a user.
 fn last_cause(reason: &str) -> String {
     let cause = reason.rsplit(": ").next().unwrap_or(reason);
     let cause = cause.split(" (os error").next().unwrap_or(cause);
@@ -557,8 +519,6 @@ fn last_cause(reason: &str) -> String {
     })
 }
 
-/// `content` in the middle of the window, scrolling when the window is too short for it. The
-/// padding keeps the card's shadow inside what the scrolling clips.
 fn centered(content: Element<'_, Message>) -> Element<'_, Message> {
     let room = container(content)
         .padding(SHADOW_ROOM)
@@ -568,7 +528,6 @@ fn centered(content: Element<'_, Message>) -> Element<'_, Message> {
         .into()
 }
 
-/// The faint glow behind the card.
 fn glow<'a>() -> Element<'a, Message> {
     svg(svg::Handle::from_memory(GLOW))
         .width(Length::Fill)
@@ -580,7 +539,6 @@ fn glow<'a>() -> Element<'a, Message> {
         .into()
 }
 
-/// The mark and the name of the app.
 fn brand<'a>() -> Element<'a, Message> {
     column![
         container(Icon::Home.view(LOGO_ICON, Tint::OnAccent))
@@ -644,7 +602,6 @@ fn wide_button<'a>(
         .into()
 }
 
-/// Why the saved session could not be resumed, and what can be done.
 fn resume_failed(reason: &str) -> Element<'_, Message> {
     container(
         column![
@@ -674,7 +631,6 @@ fn resume_failed(reason: &str) -> Element<'_, Message> {
     .into()
 }
 
-/// Why `server` could not resume the session, in words.
 fn resume_reason(server: &str, error: &ApiError) -> String {
     let host = server
         .split_once("://")
@@ -719,8 +675,6 @@ async fn sign_in(
     Ok((client, me))
 }
 
-/// A refused password sign-in as the user reads it. Servers say why in the error itself; only
-/// older ones give a bare `401`, which can only mean the username or password.
 fn sign_in_error(err: &ApiError) -> String {
     match err {
         ApiError::Unauthorized => INVALID_LOGIN_MESSAGE.to_owned(),

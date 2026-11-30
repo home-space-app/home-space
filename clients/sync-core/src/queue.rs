@@ -1,5 +1,3 @@
-//! The work ahead of the sync as the interface shows it, with the progress of transfers.
-
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -15,13 +13,10 @@ use protocol::NodeId;
 
 use super::{apply::Folders, plan::Action};
 
-/// The transfers running: the bytes moved so far by each, by local path, and what can stop
-/// them: the gate, or their local folder no longer being synced as planned.
 #[derive(Debug, Default)]
 pub struct Transfers {
     moved: Mutex<HashMap<PathBuf, u64>>,
     gate: Gate,
-    /// Local folders whose transfers stop.
     cancelled: Mutex<Vec<PathBuf>>,
 }
 
@@ -36,10 +31,6 @@ impl Transfers {
 
 pub type Progress = Arc<Transfers>;
 
-/// Lets the app hold back transfers, such as when the network may no longer be used.
-///
-/// While it is closed no pass starts and the transfers running stop at their next chunk. What was
-/// uploaded stays on the server, so the upload continues from there.
 #[derive(Debug, Clone, Default)]
 pub struct Gate(Arc<AtomicBool>);
 
@@ -60,12 +51,10 @@ fn lock(progress: &Progress) -> MutexGuard<'_, HashMap<PathBuf, u64>> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether no transfer may run: the gate is closed.
 pub fn closed(progress: &Progress) -> bool {
     progress.gate.is_closed()
 }
 
-/// Whether the transfer of `path` should stop: the gate is closed, or its folder was cancelled.
 pub fn halted(progress: &Progress, path: &Path) -> bool {
     closed(progress)
         || progress
@@ -76,7 +65,6 @@ pub fn halted(progress: &Progress, path: &Path) -> bool {
             .any(|folder| path.starts_with(folder))
 }
 
-/// Stops the transfers under `folder` at their next chunk, until [`clear_cancelled`].
 pub fn cancel(progress: &Progress, folder: &Path) {
     progress
         .cancelled
@@ -85,7 +73,6 @@ pub fn cancel(progress: &Progress, folder: &Path) {
         .push(folder.to_path_buf());
 }
 
-/// Lets transfers in every folder run again.
 pub fn clear_cancelled(progress: &Progress) {
     progress
         .cancelled
@@ -94,24 +81,20 @@ pub fn clear_cancelled(progress: &Progress) {
         .clear();
 }
 
-/// A copy of the bytes moved so far.
 pub fn snapshot(progress: &Progress) -> HashMap<PathBuf, u64> {
     lock(progress).clone()
 }
 
-/// Sets the bytes moved for `path`, which also marks its transfer as running.
 pub fn set(progress: &Progress, path: &Path, done: u64) {
     lock(progress).insert(path.to_path_buf(), done);
 }
 
-/// Adds `bytes` to what `path` has moved.
 pub fn advance(progress: &Progress, path: &Path, bytes: u64) {
     if let Some(done) = lock(progress).get_mut(path) {
         *done += bytes;
     }
 }
 
-/// Marks a transfer as running while it is alive.
 pub struct Active {
     progress: Progress,
     path: PathBuf,
@@ -133,7 +116,6 @@ impl Drop for Active {
     }
 }
 
-/// What the sync does to a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Operation {
     Upload,
@@ -142,7 +124,6 @@ pub enum Operation {
     CreateLocalFolder,
     Move,
     Delete,
-    /// The path cannot be synced as it is.
     Blocked,
 }
 
@@ -153,17 +134,14 @@ pub enum ItemState {
     Failed(Fault),
 }
 
-/// Why a path could not be synced, and when.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fault {
     pub reason: String,
-    /// A short code such as `502`, `conflict` or `local`.
     pub code: String,
     pub at: OffsetDateTime,
 }
 
 impl Fault {
-    /// A fault that happens now.
     pub fn now(code: impl Into<String>, reason: impl Into<String>) -> Self {
         Self {
             reason: reason.into(),
@@ -173,19 +151,15 @@ impl Fault {
     }
 }
 
-/// One path with work ahead, or one that failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueueItem {
     pub path: PathBuf,
     pub name: String,
     pub operation: Operation,
     pub size: u64,
-    /// Bytes moved so far, while it is active.
     pub done: u64,
     pub state: ItemState,
-    /// The node it concerns; `None` for something not on the server yet.
     pub node: Option<NodeId>,
-    /// The remote folder it lands in (`Some(None)` for Home), when that is on the server.
     pub parent: Option<Option<NodeId>>,
 }
 
@@ -209,7 +183,6 @@ impl QueueItem {
         }
     }
 
-    /// An item for the interface's tests: not on the server, in Home.
     #[doc(hidden)]
     pub fn test(
         path: PathBuf,
@@ -227,7 +200,6 @@ impl QueueItem {
         }
     }
 
-    /// A path that cannot be synced, with why.
     pub fn blocked(path: &Path, fault: Fault) -> Self {
         Self {
             state: ItemState::Failed(fault),
@@ -235,7 +207,6 @@ impl QueueItem {
         }
     }
 
-    /// The item for `action`, or `None` for one that is only bookkeeping.
     pub fn of(action: &Action, folders: &Folders) -> Option<Self> {
         let item = |path: &Path, operation| Self::new(path, operation, folders);
         Some(match action {
@@ -268,13 +239,11 @@ impl QueueItem {
         })
     }
 
-    /// The item as a failure with `fault`.
     pub fn failed(mut self, fault: Fault) -> Self {
         self.state = ItemState::Failed(fault);
         self
     }
 
-    /// The item with the bytes `progress` has for it, active when it has any entry.
     pub fn with_progress(mut self, progress: &HashMap<PathBuf, u64>) -> Self {
         if let Some(done) = progress.get(&self.path) {
             self.done = (*done).min(self.size);
@@ -283,8 +252,6 @@ impl QueueItem {
         self
     }
 
-    /// Whether this is a new file or folder waiting to be uploaded into `folder`, which the
-    /// folder's listing cannot have yet.
     pub fn is_new_in(&self, folder: Option<NodeId>) -> bool {
         self.node.is_none()
             && matches!(
@@ -299,7 +266,6 @@ impl QueueItem {
     }
 }
 
-/// The items of `actions`, in order.
 pub fn items(actions: &[Action], folders: &Folders) -> Vec<QueueItem> {
     actions
         .iter()
@@ -307,14 +273,12 @@ pub fn items(actions: &[Action], folders: &Folders) -> Vec<QueueItem> {
         .collect()
 }
 
-/// Totals over a queue for a one-line summary.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Summary {
     pub uploads: usize,
     pub downloads: usize,
     pub others: usize,
     pub failed: usize,
-    /// Bytes still to move.
     pub bytes_left: u64,
 }
 

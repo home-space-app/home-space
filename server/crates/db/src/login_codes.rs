@@ -3,20 +3,15 @@ use time::OffsetDateTime;
 
 use crate::{Authentication, Db, DbError, TenantId, UserId};
 
-/// A one-time code issued to a client after a successful sign-in, through single sign-on or
-/// the browser sign-in of an app.
 #[derive(Clone, Debug, FromRow)]
 pub struct LoginCode {
     pub user_id: UserId,
-    /// S256 challenge of the verifier the client must present with the code.
     pub client_challenge: String,
-    /// How the user signed in, for the session the code starts.
     #[sqlx(flatten)]
     pub authentication: Authentication,
 }
 
 impl Db {
-    /// Stores the one-time code a client of `tenant` exchanges for tokens.
     pub async fn insert_login_code(
         &self,
         tenant: TenantId,
@@ -43,8 +38,6 @@ impl Db {
         Ok(())
     }
 
-    /// Removes and returns an unexpired login code of `tenant`, so a code works only once. A
-    /// code of another tenant is left alone.
     pub async fn take_login_code(
         &self,
         tenant: TenantId,

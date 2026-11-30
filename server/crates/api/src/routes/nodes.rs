@@ -227,7 +227,6 @@ async fn update(
         name: request.name,
         parent_id: request.parent_id,
     };
-    // A move into or out of a protected folder is refused (`409 protected`).
     let outcome = state.files.nodes.update(user.actor(), id, changes).await?;
     Ok(Json(outcome.node.into()))
 }
@@ -237,8 +236,6 @@ async fn move_nodes(
     user: AuthUser,
     ApiJson(request): ApiJson<MoveRequest>,
 ) -> Result<Json<MoveResponse>, ApiError> {
-    // A move into or out of a protected folder, or a skip that would bin a protected file,
-    // rolls the move back (`409 protected`).
     let batch = state
         .files
         .nodes
@@ -252,7 +249,6 @@ async fn move_nodes(
     Ok(Json(move_response(batch)))
 }
 
-/// What is inside a protected folder, of either lock, is deleted for good, not kept in the bin.
 async fn delete(
     State(state): State<AppState>,
     user: AuthUser,

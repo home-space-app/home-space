@@ -1,6 +1,3 @@
-//! Browser sign-in for apps: `start`, the web client's `flows`, `approve` / `deny`, and the
-//! app's `exchange`.
-
 mod common;
 
 use axum::http::{Method, StatusCode};
@@ -40,7 +37,6 @@ async fn get(app: &TestApp, uri: &str, token: Option<&str>) -> Response {
         .await
 }
 
-/// Starts a sign-in from `redirect` and returns the flow id the browser is sent with.
 async fn start(app: &TestApp, redirect: &str) -> String {
     let response = get(app, &start_uri(redirect, &challenge()), None).await;
     assert_eq!(
@@ -74,7 +70,6 @@ async fn decide(app: &TestApp, answer: &str, flow: &str, token: &str) -> Respons
     .await
 }
 
-/// Approves `flow` as `token`'s user and returns the code sent to the app.
 async fn approve(app: &TestApp, flow: &str, token: &str) -> String {
     let response = decide(app, "approve", flow, token).await;
     assert_eq!(response.status, StatusCode::OK, "{:?}", response.json());
@@ -155,7 +150,6 @@ async fn a_code_works_once_and_only_with_its_verifier(pool: PgPool) {
     let code = approve(&app, &flow, &token).await;
     let wrong = exchange(&app, &code, &"x".repeat(43)).await;
     assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
-    // The wrong verifier used the code up.
     assert_eq!(
         exchange(&app, &code, VERIFIER).await.status,
         StatusCode::UNAUTHORIZED
@@ -221,7 +215,6 @@ async fn only_app_redirects_and_s256_challenges_start(pool: PgPool) {
     for redirect in [
         "https://evil.example.com/callback",
         "http://localhost:54321/callback",
-        // The web client signs in on its own, not through this flow.
         "http://server/login/callback",
     ] {
         let response = get(&app, &start_uri(redirect, &challenge()), None).await;
@@ -303,7 +296,6 @@ async fn providers_announce_browser_sign_in_with_the_web_client(pool: PgPool) {
     let (app, _web) = web_app(pool).await;
     let providers = get(&app, "/api/v1/auth/providers", None).await.json();
     assert_eq!(providers["browser_login"], Value::Bool(true));
-    // Older apps get a provider button that signs in on the web page.
     assert_eq!(
         providers["oidc"],
         json!({ "name": "your browser", "browser": true })
@@ -364,7 +356,6 @@ async fn a_disabled_user_cannot_let_an_app_in(pool: PgPool) {
         .await
         .expect("disable");
 
-    // Disabling ends the account's sessions, so the web page's token stops working first.
     let response = decide(&app, "approve", &flow, &token).await;
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
 }

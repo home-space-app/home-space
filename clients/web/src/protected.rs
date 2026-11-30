@@ -1,12 +1,3 @@
-//! Protected folders in the browser: the folders `GET /protected` lists, the keys of the ones the
-//! user unlocked (held in memory, wiped on Lock, after [`AUTO_LOCK_AFTER`] without activity, on
-//! sign-out and when the page closes), and encrypting and decrypting their files.
-//!
-//! [`AUTO_LOCK_AFTER`]: client_core::protected::AUTO_LOCK_AFTER
-//!
-//! The page decrypts and encrypts whole files in memory, so a file larger than
-//! [`MAX_IN_MEMORY`] cannot go into or out of a protected folder here.
-
 use std::{collections::HashSet, rc::Rc, time::Duration};
 
 use gloo_timers::callback::Interval;
@@ -33,11 +24,8 @@ use crate::{
     upload,
 };
 
-/// The largest file the page encrypts or decrypts, held in memory twice while it does.
 pub const MAX_IN_MEMORY: f64 = 512.0 * 1024.0 * 1024.0;
-/// [`MAX_IN_MEMORY`] as the user reads it.
 pub const MAX_IN_MEMORY_LABEL: &str = "512 MB";
-/// How often the page looks for folders to lock after inactivity.
 const AUTO_LOCK_CHECK_MS: u32 = 15_000;
 const TOO_LARGE: &str = "Files larger than 512 MB cannot be encrypted or decrypted in the browser. Use the desktop app.";
 const READ_FAILED: &str = "The file could not be read.";
@@ -48,29 +36,21 @@ const STOPPED: &str = "Encrypting the files of this folder stopped; unlock it an
 const DECRYPTING: &str = "Decrypting the files of this folder…";
 const UNPROTECT_STOPPED: &str = "Decrypting the files of this folder stopped; unlock it and choose Finish unprotecting to continue.";
 
-/// Which way a folder's content is being converted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
-    /// Plain files and names become encrypted ones: the folder is being protected.
     Protect,
-    /// Encrypted files and names become plain ones: the folder is being unprotected.
     Unprotect,
 }
 
-/// The protected folders and the keys of the unlocked ones, shared by every page.
 #[derive(Clone, Copy)]
 pub struct Vault {
     folders: RwSignal<Vec<ProtectedFolder>>,
-    /// Changes whenever a folder locks or unlocks, for what shows their content.
     revision: RwSignal<u64>,
     unlocked: StoredValue<UnlockedFolders, LocalStorage>,
-    /// How replacing a folder's content with its encrypted form is going.
     pub converting: RwSignal<Option<Conversion>>,
-    /// The `blob:` URLs of decrypted files, by folder, revoked when it locks.
     urls: StoredValue<Vec<(NodeId, String)>, LocalStorage>,
 }
 
-/// Where encrypting the content of a folder being protected stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conversion {
     pub folder: NodeId,
@@ -78,8 +58,6 @@ pub struct Conversion {
     pub failed: bool,
 }
 
-/// Makes the vault available to every page: it loads the folders once signed in, and locks
-/// everything on sign-out.
 pub fn provide(auth: Auth) -> Vault {
     let vault = Vault {
         folders: RwSignal::new(Vec::new()),
@@ -106,18 +84,14 @@ thread_local! {
     static VAULT: std::cell::Cell<Option<Vault>> = const { std::cell::Cell::new(None) };
 }
 
-/// The vault [`provide`] made.
 pub fn use_vault() -> Vault {
     expect_context::<Vault>()
 }
 
-/// The vault [`provide`] made, for a task spawned where there is no component to find it
-/// through.
 pub fn vault() -> Vault {
     VAULT.get().unwrap_or_else(use_vault)
 }
 
-/// The time on the page's monotonic clock.
 fn now() -> Duration {
     let millis = web_sys::window()
         .and_then(|window| window.performance())
@@ -126,17 +100,14 @@ fn now() -> Duration {
 }
 
 impl Vault {
-    /// Whether the server keeps protected folders; without it, Protect is not offered.
     pub fn available() -> bool {
         session::client().supports(features::PROTECTED_FOLDERS)
     }
 
-    /// Loads the protected folders again.
     pub fn reload(self) {
         spawn_local(async move {
             match session::client().protected_folders().await {
                 Ok(folders) => self.folders.set(folders),
-                // A server from before protected folders.
                 Err(ApiError::Api {
                     code: ErrorCode::NotFound,
                     ..
@@ -146,7 +117,6 @@ impl Vault {
         });
     }
 
-    /// Keeps `folder` as the server now lists it, after protecting it or changing it.
     pub fn remember(self, folder: ProtectedFolder) {
         self.folders.update(|folders| {
             folders.retain(|known| known.node_id != folder.node_id);
@@ -154,7 +124,6 @@ impl Vault {
         });
     }
 
-    /// The protection of `id`, when it is a protected folder.
     pub fn protection_of(self, id: NodeId) -> Option<ProtectedFolder> {
         self.folders
             .read()
@@ -163,28 +132,23 @@ impl Vault {
             .cloned()
     }
 
-    /// The protection of `id` as known now, for event handlers.
     pub fn protection_now(self, id: NodeId) -> Option<ProtectedFolder> {
         untrack(|| self.protection_of(id))
     }
 
-    /// The protected folder holding `path`, a folder and its ancestors.
     pub fn enclosing(self, path: impl IntoIterator<Item = NodeId>) -> Option<ProtectedFolder> {
         enclosing(&self.folders.read(), path).cloned()
     }
 
-    /// Whether the user has any protected folder, as known now.
     pub fn any_protected(self) -> bool {
         !self.folders.read_untracked().is_empty()
     }
 
-    /// Reads the folders and the lock state, so a memo or resource runs again when they change.
     pub fn track(self) {
         self.folders.track();
         self.revision.track();
     }
 
-    /// How many folders are unlocked; reactive.
     pub fn unlocked_count(self) -> usize {
         self.revision.track();
         let now = now();
@@ -196,35 +160,29 @@ impl Vault {
         })
     }
 
-    /// `listing`, of a folder inside the protected folder `folder`, with its names opened as
-    /// [`open_listing`] does; `None` when `folder` is locked.
     pub fn opened(self, folder: NodeId, listing: Vec<Node>) -> Option<Vec<Node>> {
         let state = self.protection_now(folder)?.state;
         self.with_keys(folder, |keys| open_listing(keys, listing, state))
     }
 
-    /// Whether `id` is unlocked; reactive.
     pub fn is_unlocked(self, id: NodeId) -> bool {
         self.revision.track();
         self.unlocked
             .with_value(|unlocked| unlocked.is_unlocked(id, now()))
     }
 
-    /// Runs `action` with the keys of `id`, counting as activity in it; `None` when locked.
     pub fn with_keys<T>(self, id: NodeId, action: impl FnOnce(&FolderKeys) -> T) -> Option<T> {
         self.unlocked
             .try_update_value(|unlocked| unlocked.use_keys(id, now()).map(action))
             .flatten()
     }
 
-    /// The checked public key of `id`, to encrypt uploads to; `None` when locked.
     pub fn recipient(self, id: NodeId) -> Option<Recipient> {
         self.unlocked
             .try_update_value(|unlocked| unlocked.recipient(id, now()))
             .flatten()
     }
 
-    /// Keeps the keys of `folder` until it locks.
     pub fn unlock(self, folder: &ProtectedFolder, keys: FolderKeys) -> Result<(), ProtectedError> {
         self.unlocked
             .try_update_value(|unlocked| {
@@ -235,12 +193,10 @@ impl Vault {
         Ok(())
     }
 
-    /// Keeps `url`, a `blob:` URL of a decrypted file of `folder`, until the folder locks.
     pub fn keep_url(self, folder: NodeId, url: String) {
         self.urls.update_value(|urls| urls.push((folder, url)));
     }
 
-    /// Locks `id`, wiping its keys.
     pub fn lock(self, id: NodeId) {
         self.unlocked.update_value(|unlocked| {
             unlocked.lock(id);
@@ -248,7 +204,6 @@ impl Vault {
         self.locked(&[id]);
     }
 
-    /// Locks every folder.
     pub fn lock_all(self) {
         let locked = self
             .unlocked
@@ -257,8 +212,6 @@ impl Vault {
         self.locked(&locked);
     }
 
-    /// Starts unprotecting the unlocked folder `folder` (asking for a recent sign-in first when
-    /// the server wants one), then decrypts its content as [`Vault::convert`] does.
     pub async fn unprotect(
         self,
         reconfirm: Reconfirm,
@@ -278,9 +231,6 @@ impl Vault {
         Ok(())
     }
 
-    /// Replaces the content of the unlocked folder `folder` with its encrypted form and marks it
-    /// protected, or with its decrypted form and removes the protection, as `direction` says.
-    /// Safe to run again after it stopped. `on_done` runs when it stops, done or not.
     pub fn convert(self, folder: NodeId, direction: Direction, on_done: impl Fn() + 'static) {
         if self
             .converting
@@ -330,7 +280,6 @@ impl Vault {
         });
     }
 
-    /// Drops `folder`, no longer protected, locking it.
     fn forget(self, folder: NodeId) {
         self.lock(folder);
         self.folders
@@ -347,7 +296,6 @@ impl Vault {
         }
     }
 
-    /// Revokes the decrypted files of the folders that locked, and shows them locked.
     fn locked(self, folders: &[NodeId]) {
         self.urls.update_value(|urls| {
             urls.retain(|(folder, url)| {
@@ -367,8 +315,6 @@ impl Vault {
     }
 }
 
-/// Hands the protected folder `folder` to the desktop app through its `home-space://` link: a
-/// folder protected with a security key unlocks only in the apps.
 pub fn open_in_desktop(folder: NodeId) {
     let Some(location) = web_sys::window().map(|window| window.location()) else {
         return;
@@ -383,7 +329,6 @@ pub fn open_in_desktop(folder: NodeId) {
     let _ = location.set_href(&link.to_url());
 }
 
-/// `file` encrypted to `recipient`, as a file named `sealed_name` for the upload.
 pub async fn encrypt_file(
     file: &File,
     recipient: &Recipient,
@@ -396,8 +341,6 @@ pub async fn encrypt_file(
     encrypted_file(&plain, recipient, sealed_name)
 }
 
-/// `plain` encrypted to `recipient`, as a file named `sealed_name`. Its time is now, so an
-/// upload of it never continues an upload of another encryption of the same content.
 pub fn encrypted_file(
     plain: &[u8],
     recipient: &Recipient,
@@ -411,7 +354,6 @@ pub fn encrypted_file(
         .map_err(|_| READ_FAILED.to_owned())
 }
 
-/// The content of file `id` as stored, through a download ticket.
 pub async fn download_bytes(id: NodeId) -> Result<Vec<u8>, String> {
     let client = session::client();
     let ticket = client
@@ -437,7 +379,6 @@ pub async fn download_bytes(id: NodeId) -> Result<Vec<u8>, String> {
     Ok(Uint8Array::new(&buffer).to_vec())
 }
 
-/// Downloads file `id` of the protected folder `folder` and decrypts it with its keys.
 pub async fn download_plain(
     vault: Vault,
     folder: NodeId,
@@ -456,7 +397,6 @@ pub async fn download_plain(
         })
 }
 
-/// A `blob:` URL of `plain`, shown as the type its name says.
 pub fn blob_url(plain: &[u8], name: &str) -> Option<String> {
     let options = BlobPropertyBag::new();
     options.set_type(shown_mime(name));
@@ -468,7 +408,6 @@ pub fn blob_url(plain: &[u8], name: &str) -> Option<String> {
     web_sys::Url::create_object_url_with_blob(&blob).ok()
 }
 
-/// A `blob:` URL of `plain` without a type, for a player that reads the format from the bytes.
 pub fn untyped_blob_url(plain: &[u8]) -> Option<String> {
     let blob = Blob::new_with_u8_array_sequence(&Array::of1(&Uint8Array::from(plain))).ok()?;
     web_sys::Url::create_object_url_with_blob(&blob).ok()
@@ -479,10 +418,6 @@ async fn blob_bytes(blob: &Blob) -> Option<Vec<u8>> {
     Some(Uint8Array::new(&buffer).to_vec())
 }
 
-/// Replaces every plain file and name below `root` with its encrypted form. Safe to run again
-/// after it stopped: a name that opens is done; a plain file whose encrypted copy is there
-/// already was uploaded and only needs deleting. Inside a protected folder a deletion is for
-/// good, which takes the old versions too.
 async fn encrypt_content(
     vault: Vault,
     root: NodeId,
@@ -530,10 +465,6 @@ async fn encrypt_content(
     Ok(())
 }
 
-/// Replaces every sealed file and name below `root` with its plain form, the reverse of
-/// [`encrypt_content`] and as safe to run again: a name that does not open is done; an encrypted
-/// file whose plain copy is there already was uploaded and only needs deleting, for good, as
-/// the folder is still protected.
 async fn decrypt_content(
     vault: Vault,
     root: NodeId,
@@ -574,7 +505,6 @@ async fn decrypt_content(
     Ok(())
 }
 
-/// The names in a listing, by kind: the server allows a file and a folder of the same name.
 fn taken(children: &[Node]) -> HashSet<(NodeKind, String)> {
     children
         .iter()
@@ -582,14 +512,11 @@ fn taken(children: &[Node]) -> HashSet<(NodeKind, String)> {
         .collect()
 }
 
-/// `plain` as a file named `name`, without a type, so the server takes it from the name.
 fn plain_file(plain: &[u8], name: &str) -> Result<File, String> {
     let parts = Array::of1(&Uint8Array::from(plain));
     File::new_with_u8_array_sequence(&parts, name).map_err(|_| READ_FAILED.to_owned())
 }
 
-/// Stores `plain` encrypted as the new content of `node`, a file of the protected folder
-/// `folder` as a listing shows it (its name opened); the stored file, shown the same way.
 pub async fn replace_plain(
     vault: Vault,
     folder: NodeId,
@@ -615,8 +542,6 @@ pub async fn replace_plain(
         .ok_or_else(|| LOCKED_MEANWHILE.to_owned())
 }
 
-/// The files in the recycle bin that were deleted from inside the folder at `path`, such as
-/// `/Photos/2024`: they are still plain, and outside the folder once it is protected.
 pub async fn binned_from(path: &str) -> Result<Vec<TrashItem>, String> {
     let inside = format!("{path}/");
     let binned = session::client()

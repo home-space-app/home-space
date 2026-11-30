@@ -1,10 +1,3 @@
-//! Files the user picks to upload. They wait in a queue kept on disk and go up one at a time, so
-//! they carry on when the app next runs, whatever ended this run. Each goes up from a copy of its
-//! own, because a picked document has no lasting path on either platform.
-//!
-//! The queue runs on the Rust runtime, not in a caller's coroutine: a screen going away doesn't stop
-//! it. See `docs/specs/mobile-files.feature`.
-
 mod store;
 #[cfg(test)]
 mod tests;
@@ -23,87 +16,59 @@ use self::store::{Row, Store};
 use crate::autoupload::AutoUploadListener;
 use crate::{CoreClient, CoreError, RUNTIME, off_ui_thread, parse_id};
 
-/// Shown for a file whose copy was still being made when the app ended, on a platform that can't
-/// get back to the original.
-/// Largest chunk sent, whatever the server allows. Progress moves once per chunk, so this keeps it
-/// moving on a slow connection, and it is the most that is sent again after a dropped one.
 pub(crate) const MAX_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 
 const PICK_AGAIN: &str = "The app closed before this file was ready. Pick it again.";
 const COPY_GONE: &str = "The copy of this file has gone. Pick it again.";
 const FOLDER_GONE: &str = "The folder this file goes to no longer exists.";
 
-/// How the app reaches a picked file that it hasn't copied yet. Called on a background thread, and
-/// may block.
 #[uniffi::export(with_foreign)]
 pub trait PickedFiles: Send + Sync {
-    /// Copies the original that `source` stands for to the file `dest`. A failure's message is
-    /// shown to the user.
     fn copy_file(&self, source: String, dest: String) -> Result<(), CoreError>;
-    /// `source` is no longer needed, so any lasting access to it can go.
     fn release(&self, source: String);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum QueuedUploadState {
-    /// Its turn hasn't come.
     Waiting,
-    /// The copy to send is being made.
     Preparing,
     Uploading,
-    /// The server can't be reached. It goes on the next [`UploadQueue::run`].
     Offline,
-    /// Waits for the user to continue or cancel. See [`UploadQueue::pause`].
     Paused,
-    /// Stopped for the reason in `problem`, until the user retries or cancels.
     Failed,
 }
 
-/// A file in the queue, until it is on the server or the user gives up on it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct QueuedUpload {
     pub key: String,
     pub name: String,
-    /// The server folder it goes to; `None` for Home.
     pub parent_id: Option<String>,
     pub folder_name: String,
     pub state: QueuedUploadState,
-    /// What the server has, as far as known.
     pub done: u64,
-    /// The size of the file; 0 until its copy is made.
     pub total: u64,
     pub problem: Option<String>,
-    /// Whether [`UploadQueue::retry`] can help. It also continues a paused file.
     pub can_retry: bool,
 }
 
-/// How a run went.
 #[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
 pub struct QueueSummary {
-    /// Files that will go on a later run.
     pub remaining: u64,
-    /// Files waiting for the user after a problem.
     pub failed: u64,
-    /// Files waiting for the user to continue.
     pub paused: u64,
-    /// The server can't be reached.
     pub offline: bool,
-    /// [`UploadQueue::stop`] ended the run.
     pub stopped: bool,
 }
 
-/// The file on its way up, for the rows and for cancelling it.
 struct Active {
     key: String,
     copying: bool,
     cancel: Arc<AtomicBool>,
-    /// Keeps it stopped if a new run clears [`Inner::stop`] before its next chunk.
     pause: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
 struct Runner {
-    /// Asked to run again while running, because something may have been added too late to see.
     again: bool,
     last: QueueSummary,
     session_ended: bool,
@@ -123,8 +88,6 @@ struct Inner {
     running: watch::Sender<bool>,
 }
 
-/// The picked files of the signed-in user. Keep one per client, and call [`UploadQueue::wipe`] on
-/// sign-out.
 #[derive(uniffi::Object)]
 pub struct UploadQueue {
     inner: Arc<Inner>,
@@ -132,9 +95,6 @@ pub struct UploadQueue {
 
 #[uniffi::export]
 impl UploadQueue {
-    /// Opens what is kept for `client`'s signed-in user under `data_dir`, a folder that outlives
-    /// the app's runs and isn't wiped with downloaded copies. The copies stay in there too, so it
-    /// shouldn't be backed up.
     #[uniffi::constructor]
     pub fn open(
         client: Arc<CoreClient>,
@@ -164,12 +124,6 @@ impl UploadQueue {
         }))
     }
 
-    /// Adds a file going into `parent_id`, or Home when `None`, as a new version if a file already
-    /// has this name. With a `source`, [`PickedFiles::copy_file`] copies it when its turn comes.
-    /// Otherwise the app puts the file at [`UploadQueue::copy_path`] and calls
-    /// [`UploadQueue::ready`]; if the app ends before that, the user is asked to pick it again.
-    /// Returns its key. Nothing goes up until [`UploadQueue::run`]. `mime` is the file's type when
-    /// the app knows it better than its name says, such as shared text saved without an extension.
     pub fn add(
         &self,
         parent_id: Option<String>,
@@ -197,12 +151,10 @@ impl UploadQueue {
         Ok(key)
     }
 
-    /// Where the app puts the file of `key`.
     pub fn copy_path(&self, key: String) -> String {
         self.inner.copy_of(&key).to_string_lossy().into_owned()
     }
 
-    /// The file of `key` is at [`UploadQueue::copy_path`]. `name` replaces its name, if given.
     pub fn ready(&self, key: String, name: Option<String>) -> Result<(), CoreError> {
         let copy = self.inner.copy_of(&key);
         let size = std::fs::metadata(&copy).map_err(file_error)?.len();
@@ -218,7 +170,6 @@ impl UploadQueue {
         Ok(())
     }
 
-    /// The app couldn't make the file of `key`. `problem` is shown to the user.
     pub fn fail(&self, key: String, problem: String) -> Result<(), CoreError> {
         self.inner
             .store
@@ -228,7 +179,6 @@ impl UploadQueue {
         Ok(())
     }
 
-    /// The queue, in the order it goes up.
     pub fn items(&self) -> Result<Vec<QueuedUpload>, CoreError> {
         let rows = self.inner.store.rows().map_err(storage_error)?;
         let active = self.inner.active.lock().expect("active upload lock");
@@ -260,9 +210,6 @@ impl UploadQueue {
             .collect())
     }
 
-    /// Sends what can go, one file at a time, and returns once nothing more can. Starts a run
-    /// unless one is going, in which case this waits for that one. The run carries on if this call
-    /// is abandoned. Throws `Unauthorized` if the session has ended.
     pub async fn run(&self) -> Result<QueueSummary, CoreError> {
         let inner = self.inner.clone();
         off_ui_thread(async move {
@@ -278,21 +225,15 @@ impl UploadQueue {
         .await
     }
 
-    /// Like [`UploadQueue::run`] without waiting. A run in progress looks again before it ends, so
-    /// it sees whatever was just added.
     pub fn start(&self) {
         Inner::start(&self.inner);
     }
 
-    /// Ends the run at the next chunk. What is left waits for the next [`UploadQueue::run`].
     pub fn stop(&self) {
         self.inner.runner.lock().expect("upload runner lock").again = false;
         self.inner.stop.store(true, Ordering::Relaxed);
     }
 
-    /// Ends the run at the next chunk, and nothing in the queue goes until the user continues it
-    /// with [`UploadQueue::retry`]. This lasts when the app next opens, unlike
-    /// [`UploadQueue::stop`]. Files added later go as usual.
     pub fn pause(&self) -> Result<(), CoreError> {
         let paused = self.inner.store.pause_all().map_err(storage_error);
         if let Some(active) = self
@@ -309,16 +250,12 @@ impl UploadQueue {
         paused
     }
 
-    /// Lets a file that was paused or stopped on a problem go again on the next
-    /// [`UploadQueue::run`].
     pub fn retry(&self, key: String) -> Result<(), CoreError> {
         self.inner.store.resume(&key).map_err(storage_error)?;
         self.inner.listener.changed();
         Ok(())
     }
 
-    /// Gives up on a file: the row goes now, a running upload stops at its next chunk, and the
-    /// server lets go of what it received.
     pub fn cancel(&self, key: String) -> Result<(), CoreError> {
         let removed = self.inner.store.remove(&key).map_err(storage_error)?;
         self.inner.listener.changed();
@@ -328,7 +265,6 @@ impl UploadQueue {
         }
         let active = self.inner.active.lock().expect("active upload lock");
         if let Some(active) = active.as_ref().filter(|active| active.key == key) {
-            // The run removes the copy and tells the server, since it knows the latest session.
             active.cancel.store(true, Ordering::Relaxed);
             return Ok(());
         }
@@ -343,8 +279,6 @@ impl UploadQueue {
         Ok(())
     }
 
-    /// Stops everything, ends the uploads on the server and deletes the queue and its copies. Call
-    /// it before the session goes.
     pub async fn wipe(&self) -> Result<(), CoreError> {
         let inner = self.inner.clone();
         off_ui_thread(async move {
@@ -368,11 +302,8 @@ impl UploadQueue {
     }
 }
 
-/// How one file went.
 enum Sent {
-    /// It is on the server, or the user gave up on it. Next.
     Done,
-    /// It waits for the user. Next.
     Problem(String),
     Stopped,
     Offline,
@@ -473,7 +404,6 @@ impl Inner {
             };
             match self.store.mark_ready(&row.key, None, size) {
                 Ok(true) => {}
-                // Cancelled meanwhile.
                 Ok(false) | Err(_) => {
                     let _ = tokio::fs::remove_file(&copy).await;
                     return Sent::Done;
@@ -580,7 +510,6 @@ impl Inner {
         }
     }
 
-    /// Picks up where the last try stopped, or starts anew if the server let it go.
     async fn session(&self, row: &Row) -> Result<UploadSession, ApiError> {
         if let Some(saved) = row.session {
             match self.client.upload_status(saved).await {
@@ -606,7 +535,6 @@ impl Inner {
             .await
     }
 
-    /// Copies by way of a temporary name, so that a file with the final name is always whole.
     async fn make_copy(&self, source: &str, copy: &std::path::Path) -> Result<u64, CoreError> {
         let part = copy.with_extension("part");
         let files = self.files.clone();
@@ -640,7 +568,6 @@ fn file_error(err: io::Error) -> CoreError {
     }
 }
 
-/// The sentence to show for a failure.
 fn message_of(err: &CoreError) -> String {
     let message = match err {
         CoreError::Unreachable { .. } => "could not reach the server".to_owned(),

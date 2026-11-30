@@ -1,7 +1,3 @@
-//! Writing a download into a file the user picks, where the browser has the File System
-//! Access API (Chromium, on a secure origin). Unlike a download handed to the browser, the
-//! page then knows when the file is complete.
-
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -9,30 +5,23 @@ use web_sys::{ReadableStreamDefaultReader, Response};
 
 const PICKER: &str = "showSaveFilePicker";
 const SUGGESTED_NAME: &str = "suggestedName";
-/// What the picker fails with when the user closes it.
 const ABORT_ERROR: &str = "AbortError";
 const FAILED: &str = "The download could not be saved";
 
-/// Whether this browser can write a download itself.
 pub fn supported() -> bool {
     web_sys::window().is_some_and(|window| {
         Reflect::get(&window, &PICKER.into()).is_ok_and(|picker| picker.is_function())
     })
 }
 
-/// A file the user picked to save into.
 pub struct Target(JsValue);
 
-/// How asking for a file to save into ended.
 pub enum Pick {
     Picked(Target),
-    /// The user closed the picker.
     Cancelled,
-    /// The browser has no picker, or refused to open it.
     Unavailable,
 }
 
-/// Calls `target.method(...args)`, waiting for the result when it is a promise.
 async fn call(target: &JsValue, method: &str, args: &[JsValue]) -> Result<JsValue, JsValue> {
     let function: Function = Reflect::get(target, &method.into())?.dyn_into()?;
     let result = function.apply(target, &args.iter().collect::<Array>())?;
@@ -53,8 +42,6 @@ fn message(error: JsValue) -> String {
     }
 }
 
-/// Asks where to save a file, suggesting `name`. Must follow a click closely: browsers only
-/// open the picker for a user's action.
 pub async fn pick(name: &str) -> Pick {
     let Some(window) = web_sys::window().filter(|_| supported()) else {
         return Pick::Unavailable;
@@ -71,8 +58,6 @@ pub async fn pick(name: &str) -> Pick {
 }
 
 impl Target {
-    /// Downloads `url` into the file, telling `on_progress` how many bytes are written so
-    /// far. A download that fails leaves no file behind.
     pub async fn write_from(&self, url: &str, on_progress: impl Fn(f64)) -> Result<(), String> {
         let writable = call(&self.0, "createWritable", &[])
             .await
@@ -83,7 +68,6 @@ impl Target {
         };
         if written.is_err() {
             let _ = call(&writable, "abort", &[]).await;
-            // The picker made an empty file; not every browser can take it away again.
             let _ = call(&self.0, "remove", &[]).await;
         }
         written.map_err(message)

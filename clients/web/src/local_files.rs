@@ -1,5 +1,3 @@
-//! Files and folders picked on this computer, from a file input or dropped on the page.
-
 use std::{future::Future, pin::Pin};
 
 use js_sys::{Array, Function, Promise};
@@ -12,15 +10,11 @@ use web_sys::{
 
 const RELATIVE_PATH: &str = "webkitRelativePath";
 
-/// One file or folder picked at the top of a send, with everything a folder holds.
 #[derive(Clone)]
 pub struct Picked {
-    /// Its name, which is also the first segment of every path below.
     pub name: String,
     pub folder: bool,
-    /// Each file, by its path in the transfer: `a.pdf`, or `Trip/day 1/a.jpg`.
     pub files: Vec<(String, File)>,
-    /// Folders inside a picked folder that hold no files, by their path.
     pub empty_folders: Vec<String>,
 }
 
@@ -48,7 +42,6 @@ impl Picked {
         self.files.iter().map(|(_, file)| file.size() as u64).sum()
     }
 
-    /// Gives it the name `name`, moving every path under it along.
     pub fn rename(&mut self, name: String) {
         let rename = |path: &str| client_core::send::with_top(path, &name);
         for (path, _) in &mut self.files {
@@ -61,7 +54,6 @@ impl Picked {
     }
 }
 
-/// The path a folder input gave `file`, such as `Trip/day 1/a.jpg`; empty for a lone file.
 fn relative_path(file: &File) -> String {
     js_sys::Reflect::get(file, &JsValue::from_str(RELATIVE_PATH))
         .ok()
@@ -69,7 +61,6 @@ fn relative_path(file: &File) -> String {
         .unwrap_or_default()
 }
 
-/// What a file input picked: each file on its own, or one folder with what is inside it.
 pub fn from_list(list: &FileList) -> Vec<Picked> {
     let mut picked: Vec<Picked> = Vec::new();
     for file in (0..list.length()).filter_map(|index| list.get(index)) {
@@ -94,8 +85,6 @@ pub fn from_list(list: &FileList) -> Vec<Picked> {
     picked
 }
 
-/// The entries dropped with `transfer`. They must be taken before the drop handler returns;
-/// the browser empties the drop after that.
 pub fn dropped_entries(transfer: &DataTransfer) -> Vec<FileSystemEntry> {
     let items = transfer.items();
     (0..items.length())
@@ -105,7 +94,6 @@ pub fn dropped_entries(transfer: &DataTransfer) -> Vec<FileSystemEntry> {
         .collect()
 }
 
-/// Reads the dropped `entries`, going through folders.
 pub async fn read_dropped(entries: Vec<FileSystemEntry>) -> Result<Vec<Picked>, JsValue> {
     let mut picked = Vec::new();
     for entry in entries {
@@ -120,7 +108,6 @@ pub async fn read_dropped(entries: Vec<FileSystemEntry>) -> Result<Vec<Picked>, 
     Ok(picked)
 }
 
-/// Adds what `directory`, at `path`, holds to `into`.
 fn walk<'a>(
     directory: FileSystemDirectoryEntry,
     path: String,
@@ -145,7 +132,6 @@ fn walk<'a>(
     })
 }
 
-/// Every entry of a folder; the browser hands them out in batches until one comes back empty.
 async fn read_all(reader: &FileSystemDirectoryReader) -> Result<Vec<FileSystemEntry>, JsValue> {
     let mut entries = Vec::new();
     loop {
@@ -169,7 +155,6 @@ async fn file_of(entry: &FileSystemFileEntry) -> Result<File, JsValue> {
     Ok(file.unchecked_into())
 }
 
-/// Awaits an API that reports through a success and an error callback.
 async fn callback_promise(start: impl FnOnce(&Function, &Function)) -> Result<JsValue, JsValue> {
     let mut start = Some(start);
     let promise = Promise::new(&mut |resolve, reject| {

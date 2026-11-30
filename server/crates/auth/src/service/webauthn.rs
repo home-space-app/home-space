@@ -1,13 +1,3 @@
-//! Passkeys and security keys (WebAuthn) as [`AuthService`] offers them: adding, renaming and
-//! removing them, the second step of a sign-in with one, a passkey sign-in without a password,
-//! and confirming it is the user with one.
-//!
-//! Each ceremony has two requests. The first stores webauthn-rs's state, with the page that
-//! asked; the second takes it, so a challenge is answered once, and checks the answer against
-//! that page.
-//!
-//! Signing in and confirming it is the user with a key are in `sign_in`.
-
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use webauthn_rs::prelude::{
@@ -33,19 +23,15 @@ use crate::{
     },
 };
 
-/// How long the browser and the user have to answer a challenge.
 const CEREMONY_TTL: Duration = Duration::minutes(5);
 const ADDING: [CeremonyKind; 2] = [CeremonyKind::AddPasskey, CeremonyKind::AddSecurityKey];
 
 impl AuthService {
-    /// The passkeys and security keys of `user_id`, oldest first.
     pub async fn webauthn_keys(&self, user_id: UserId) -> Result<Vec<WebAuthnKey>, AuthError> {
         let stored = self.db.webauthn_credentials(user_id).await?;
         Ok(stored.into_iter().map(key_of).collect())
     }
 
-    /// Starts adding a passkey or security key for the user of `session_id`, who must have
-    /// signed in or confirmed it is them recently, from the page of `party`.
     pub async fn start_webauthn(
         &self,
         user_id: UserId,
@@ -69,8 +55,6 @@ impl AuthService {
                 let (mut options, state) = webauthn
                     .start_passkey_registration(handle, name, name, Some(exclude))
                     .map_err(|_| AuthError::WebAuthnFailed)?;
-                // A passkey signs in without a username, so the authenticator must keep the
-                // account: also on a YubiKey, which would otherwise not.
                 if let Some(selection) = options.public_key.authenticator_selection.as_mut() {
                     selection.resident_key = Some(ResidentKeyRequirement::Required);
                     selection.require_resident_key = true;
@@ -104,9 +88,6 @@ impl AuthService {
         })
     }
 
-    /// Finishes adding the passkey or security key the browser made for `challenge_id`,
-    /// named `name` (or after its kind). Returns it, with the recovery codes when it is the
-    /// account's first second factor.
     pub async fn finish_webauthn(
         &self,
         user_id: UserId,
@@ -193,8 +174,6 @@ impl AuthService {
         })
     }
 
-    /// Why storing a new credential conflicted: the limit, or the authenticator already
-    /// registered it.
     async fn why_not_added(&self, user_id: UserId) -> AuthError {
         match self.db.webauthn_credentials(user_id).await {
             Ok(keys) if at_key_limit(keys.len()) => AuthError::TooManyKeys,
@@ -203,9 +182,6 @@ impl AuthService {
         }
     }
 
-    /// Renames the passkey or security key `id` of the user of `session_id`, who must have
-    /// confirmed it is them recently as for removing it: a name is what tells the user which
-    /// key to remove.
     pub async fn rename_webauthn(
         &self,
         user_id: UserId,
@@ -230,12 +206,6 @@ impl AuthService {
             .ok_or(AuthError::UnknownKey)
     }
 
-    /// Removes the passkey or security key `id` of the user of `session_id`, who must have
-    /// signed in or confirmed it is them recently with a second factor (see
-    /// [`require_recent_second_factor`](Self::require_recent_second_factor)); with the last
-    /// second factor the recovery codes go too. Their other sessions end, so that one signed in
-    /// with the key does not outlive it; `session_id` stays, and so does the vault: folder keys
-    /// are credentials of their own.
     pub async fn remove_webauthn(
         &self,
         user_id: UserId,
@@ -253,7 +223,6 @@ impl AuthService {
         Ok(())
     }
 
-    /// The challenge for one of the user's credentials made for `party`, and its state.
     pub(super) async fn assertion_for(
         &self,
         user_id: UserId,
@@ -276,13 +245,10 @@ impl AuthService {
             .webauthn()?
             .start_securitykey_authentication(&keys)
             .map_err(failed)?;
-        // Passkeys on the phone or computer may answer as well as a key in the USB port.
         options.public_key.hints = None;
         Ok((options, state_json(&state)?))
     }
 
-    /// Checks `answer` to the challenge `state` that `origin` was sent for one of the user's
-    /// credentials: returns the method a session records for it.
     pub(super) async fn check_assertion(
         &self,
         user_id: UserId,
@@ -307,10 +273,6 @@ impl AuthService {
         Ok(key_method(&result))
     }
 
-    /// Records that `stored` was used, with its new counter and backup flags. Refused when
-    /// the counter is not above the stored one by then: two answers raced, or the key was
-    /// copied, and the library only compared it with the counter of when the challenge was
-    /// made.
     pub(super) async fn record_use(
         &self,
         stored: &StoredCredential,
@@ -358,8 +320,6 @@ impl AuthService {
     }
 }
 
-/// What a session records for a credential: `swk` for a passkey that syncs between devices,
-/// `hwk` for one that stays on its key or device.
 pub(super) fn key_method(result: &AuthenticationResult) -> &'static str {
     if result.backup_eligible() {
         SWK_METHOD
@@ -379,18 +339,15 @@ fn key_of(stored: StoredCredential) -> WebAuthnKey {
     }
 }
 
-/// Whether a user with `count` passkeys and security keys may add no more.
 fn at_key_limit(count: usize) -> bool {
     count >= usize::from(MAX_WEBAUTHN_CREDENTIALS)
 }
 
-/// A wrong or unusable answer; the details stay in the log.
 pub(super) fn failed(err: webauthn_rs::prelude::WebauthnError) -> AuthError {
     tracing::debug!(error = %err, "WebAuthn answer refused");
     AuthError::WebAuthnFailed
 }
 
-/// A random id for what a client must not guess: a challenge, a passkey's user handle.
 pub(super) fn random_id() -> Uuid {
     let mut bytes = [0u8; 16];
     rand::fill(&mut bytes);

@@ -1,5 +1,3 @@
-//! The text viewer: read-only until Edit, then a plain editor with Cancel and Save.
-
 use iced::{
     Element, Length,
     widget::{text_editor, text_editor::Action},
@@ -45,41 +43,34 @@ impl State {
         self.doc.is_editable()
     }
 
-    /// Whether the editor holds text that differs from the file.
     pub fn is_changed(&self) -> bool {
         self.mode == Mode::Edit && self.content.text() != self.doc.text
     }
 
-    /// The text shown, with any edits.
     pub fn text(&self) -> String {
         self.content.text()
     }
 
-    /// Starts editing, when the content can be saved back.
     pub fn edit(&mut self) {
         if self.doc.is_editable() {
             self.mode = Mode::Edit;
         }
     }
 
-    /// Drops the edits and shows the file again.
     pub fn cancel(&mut self) {
         self.content = text_editor::Content::with_text(&self.doc.text);
         self.mode = Mode::Read;
     }
 
-    /// The bytes to store for the edited text.
     pub fn encoded(&self) -> Vec<u8> {
         self.doc.encode(&self.content.text())
     }
 
-    /// The edits were saved as `text`.
     pub fn saved(&mut self, text: &str) {
         self.doc = self.doc.with_text(text);
         self.mode = Mode::Read;
     }
 
-    /// While reading, only moving around, selecting and copying take effect.
     pub fn update(&mut self, message: Message) {
         let Message::Action(action) = message;
         if self.mode == Mode::Edit || !action.is_edit() {

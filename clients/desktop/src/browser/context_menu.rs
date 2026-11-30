@@ -28,15 +28,12 @@ const LABEL_SPACING: f32 = 12.0;
 const SECOND_LINE: f32 = 12.0;
 const HEADER_PADDING: [f32; 2] = [8.0, 12.0];
 
-/// An extra entry of the context menu, below the actions.
 pub struct Entry {
     pub icon: Icon,
     pub label: &'static str,
-    /// What choosing it sends; `None` shows it turned off.
     pub message: Option<Message>,
 }
 
-/// The entry opening the selected folder in the web client: only a single folder has one.
 pub fn web_entry(selected: &[&Node]) -> Option<Entry> {
     match selected {
         [node] if node.kind == NodeKind::Folder => Some(Entry {
@@ -48,7 +45,6 @@ pub fn web_entry(selected: &[&Node]) -> Option<Entry> {
     }
 }
 
-/// The entry opening a file with the system's app when Open shows it in a built-in viewer.
 fn open_with_entry(selected: &[&Node]) -> Option<Entry> {
     match selected {
         [node] if viewers().viewer_for_node(node).is_some() => Some(Entry {
@@ -60,9 +56,6 @@ fn open_with_entry(selected: &[&Node]) -> Option<Entry> {
     }
 }
 
-/// The context menu for `selected`: the actions with `opens` (such as the local folder) and
-/// then the web or system app entry after Open, the other `entries`, and last, set apart,
-/// moving to the bin.
 pub fn view<'a>(
     selected: &[&Node],
     lost_and_found: NodeId,
@@ -76,7 +69,6 @@ pub fn view<'a>(
         .into_iter()
         .map(|(action, enabled)| menu_item(action, enabled))
         .collect();
-    // Only a single node has entries opening it elsewhere, and Open is then the first item.
     let elsewhere = opens
         .into_iter()
         .chain(web_entry(selected).or_else(|| open_with_entry(selected)));
@@ -105,8 +97,6 @@ fn entry<'a>(entry: Entry) -> Element<'a, Message> {
     )
 }
 
-/// The menu of the account in the sidebar, as on the web: who is signed in, Settings, Lock all
-/// while protected folders are unlocked, Log out, and the app's version.
 pub fn account<'a>(me: &'a protocol::Me, unlocked: bool) -> Element<'a, Message> {
     let kind = if me.external {
         "Single sign-on"
@@ -164,8 +154,6 @@ pub fn account<'a>(me: &'a protocol::Me, unlocked: bool) -> Element<'a, Message>
     )
 }
 
-/// The menu of a device: renaming it, signing it out, which `can_sign_out` allows, and
-/// removing it, which `can_remove` allows.
 pub fn device<'a>(id: Uuid, can_sign_out: bool, can_remove: bool) -> Element<'a, Message> {
     let rename = Message::Devices(devices::Message::Rename(id));
     let sign_out = Message::Devices(devices::Message::End(id, devices::Ending::SignOut));
@@ -216,7 +204,6 @@ pub fn device<'a>(id: Uuid, can_sign_out: bool, can_remove: bool) -> Element<'a,
     ])
 }
 
-/// The menu of Upload: files, or folders with everything in them.
 pub fn upload<'a>() -> Element<'a, Message> {
     panel([
         menu_row(
@@ -238,7 +225,6 @@ pub fn upload<'a>() -> Element<'a, Message> {
     ])
 }
 
-/// A menu of `folders` that opens the chosen one.
 pub fn folders(folders: &[Node]) -> Element<'_, Message> {
     let items = folders.iter().map(|folder| {
         button(
@@ -266,7 +252,6 @@ fn panel<'a>(items: impl IntoIterator<Item = Element<'a, Message>>) -> Element<'
         .into()
 }
 
-/// What a menu hangs from: the pointer, or a widget whose `edge` the menu lines up with.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Placement {
     target: Rectangle,
@@ -274,7 +259,6 @@ pub struct Placement {
 }
 
 impl Placement {
-    /// A menu opening under the pointer at `cursor`.
     pub fn cursor(cursor: Point) -> Self {
         Self {
             target: Rectangle::new(cursor, Size::ZERO),
@@ -282,19 +266,15 @@ impl Placement {
         }
     }
 
-    /// A menu hanging from `target`: below it, or above when there is no room, with its `edge`
-    /// lined up with the same edge of `target`.
     pub fn hanging(target: Rectangle, edge: Horizontal) -> Self {
         Self { target, edge }
     }
 
-    /// How wide what the menu hangs from is.
     pub fn width(&self) -> f32 {
         self.target.width
     }
 }
 
-/// `menu` placed by `placement`. It is moved once laid out, as only then is its size known.
 pub fn place(menu: Element<'_, Message>, placement: Placement) -> Element<'_, Message> {
     pin(float(menu).translate(move |bounds, viewport| {
         let at = position(placement, viewport.size(), bounds.size());
@@ -303,7 +283,6 @@ pub fn place(menu: Element<'_, Message>, placement: Placement) -> Element<'_, Me
     .into()
 }
 
-/// Where to put a `menu` sized menu so it stays inside `window`.
 fn position(placement: Placement, window: Size, menu: Size) -> Point {
     let Placement { target, edge } = placement;
     let max_x = (window.width - menu.width - EDGE_MARGIN).max(0.0);

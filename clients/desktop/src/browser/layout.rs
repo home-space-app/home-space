@@ -26,12 +26,10 @@ const SPACING: f32 = 12.0;
 const GRID_SPACING: f32 = 4.0;
 const BACK_PADDING: f32 = 6.0;
 const BACK_GAP: f32 = 8.0;
-/// Below this content width a row of the sync settings puts its buttons under its text.
 const SETTINGS_STACK_BELOW: f32 = 760.0;
 const TOP_HEIGHT: f32 = 40.0;
 const HEADING_SIZE: f32 = 18.0;
 const SEARCH_WIDTH: f32 = 300.0;
-/// Below this width the search box leaves out the key that focuses it.
 const SEARCH_KBD_WIDTH: f32 = 240.0;
 const SEARCH_PADDING: Padding = Padding {
     top: 8.0,
@@ -69,7 +67,6 @@ const CRUMB_OVERFLOW: &str = "…";
 impl State {
     pub fn view(&self) -> Element<'_, Message> {
         let selected = self.folder.selection.selected(&self.folder.listing.nodes);
-        // The folder's listing takes the drop overlay itself; other pages have it over them all.
         let shown = self.page(&selected);
         let shown: Element<'_, Message> = if self.dropping && !self.shows_listing() {
             stack![shown, self.drop_overlay()].into()
@@ -87,7 +84,6 @@ impl State {
         let page = row![self.sidebar(), main];
 
         let mut layers: Vec<Element<'_, Message>> = vec![page.into()];
-        // The toast stands above the transfers panel, in the same corner.
         let toast = (!matches!(self.page, Page::Transfers))
             .then(|| self.transfer_list.toast())
             .flatten()
@@ -113,7 +109,6 @@ impl State {
                 .into(),
             );
         }
-        // The people picker opens from a dialog, so it goes over it below.
         let menu = self.menu.filter(|menu| !menu.over_dialog());
         if let Some(menu) = menu {
             layers.extend(self.menu_layers(menu, &selected));
@@ -166,7 +161,6 @@ impl State {
             }
             _ => {}
         }
-        // Over every page: Open starts from the toast as well as from the list.
         if let Some(confirm) = self.transfer_list.link_dialog() {
             layers.push(modal(confirm.map(Message::Transfers)));
         }
@@ -177,13 +171,10 @@ impl State {
         !self.search.is_active() && matches!(self.page, Page::Folder)
     }
 
-    /// How wide the main column's content is.
     fn content_width(&self) -> f32 {
         self.window.width - sidebar::width(self.window.width) - MAIN_PADDING[1] * 2.0
     }
 
-    /// The top line and whatever the browser shows below it: search results, a page or the
-    /// folder.
     fn page<'a>(&'a self, selected: &[&'a Node]) -> Element<'a, Message> {
         if self.search.is_active() {
             let back = button(Icon::Back.view(ICON_SIZE, Tint::Muted))
@@ -347,7 +338,6 @@ impl State {
         .into()
     }
 
-    /// The click-away backdrop and the popup menu.
     fn menu_layers<'a>(&'a self, menu: Menu, selected: &[&'a Node]) -> [Element<'a, Message>; 2] {
         let (placement, panel) = match menu {
             Menu::Actions(placement) => (
@@ -379,14 +369,11 @@ impl State {
                     context_menu::device(id, can_sign_out, can_remove),
                 )
             }
-            // Shown over its dialog by the caller.
             Menu::Users(placement) | Menu::SharePeople(placement) => (placement, space().into()),
         };
         menu_layers(panel, placement)
     }
 
-    /// The entries of the context menu right under Open: the local copy of a synced folder.
-    /// Nothing about a protected folder syncs.
     pub(super) fn menu_opens(&self, selected: &[&Node]) -> Vec<context_menu::Entry> {
         if self.limits(selected).protected {
             return Vec::new();
@@ -394,8 +381,6 @@ impl State {
         self.syncing.open_entry(selected).into_iter().collect()
     }
 
-    /// The entries of the context menu below the actions: about protection, then the sync's.
-    /// Nothing about a protected folder syncs.
     pub(super) fn menu_entries(&self, selected: &[&Node]) -> Vec<context_menu::Entry> {
         let mut entries = self.protect_entries(selected);
         if !self.limits(selected).protected {
@@ -404,7 +389,6 @@ impl State {
         entries
     }
 
-    /// Protect, Unlock, Lock and the rest, for a single selected folder.
     pub(super) fn protect_entries(&self, selected: &[&Node]) -> Vec<context_menu::Entry> {
         let [node] = selected else {
             return Vec::new();
@@ -476,8 +460,6 @@ impl State {
         entries
     }
 
-    /// What is going on with the protection of the folder shown: a conversion running or
-    /// stopped, or that it is unlocked, with Lock.
     fn conversion_banner(&self) -> Option<Element<'_, Message>> {
         if let Some(conversion) = &self.converting {
             return Some(conversion.view());
@@ -531,7 +513,6 @@ impl State {
         ))
     }
 
-    /// What a locked protected folder shows instead of its listing.
     fn locked_placeholder(&self, folder: &protocol::ProtectedFolder) -> Element<'_, Message> {
         let name = self
             .folder
@@ -575,7 +556,6 @@ impl State {
         .into()
     }
 
-    /// What the chip above the listing says about the folder shown, if it takes part in the sync.
     fn sync_chip(&self) -> Option<SyncChip> {
         let status = self.syncing.status();
         let folder = self.folder.id;
@@ -593,7 +573,6 @@ impl State {
         })
     }
 
-    /// Where dropped files go, in a dashed outline over what it covers.
     fn drop_overlay(&self) -> Element<'_, Message> {
         let label = container(
             row![
@@ -618,8 +597,6 @@ impl State {
             .into()
     }
 
-    /// The search field, with its icon and the key that focuses it, or what clears it, drawn
-    /// over the field's padding.
     fn search_box(&self) -> Element<'_, Message> {
         let width = SEARCH_WIDTH.min(self.content_width() / 2.0);
         let input = text_input(SEARCH_PLACEHOLDER, self.search.query())
@@ -647,7 +624,6 @@ impl State {
         stack![input, overlay].width(width).into()
     }
 
-    /// Where the folder is: the folders above it lead there, and the current one is the title.
     fn breadcrumbs(&self) -> Element<'_, Message> {
         let path = &self.folder.listing.path;
         let hidden = collapsed_crumbs(path.len()).unwrap_or_default();
@@ -684,8 +660,6 @@ impl State {
     }
 }
 
-/// A dashed rounded outline filling `size`. It is an svg made for that size, as iced draws no
-/// dashed borders; it only exists while files are dragged over the window.
 fn dashed_outline<'a>(size: Size) -> Element<'a, Message> {
     let (width, height) = (size.width, size.height);
     let inset = DROP_LINE / 2.0;
@@ -705,7 +679,6 @@ fn dashed_outline<'a>(size: Size) -> Element<'a, Message> {
         .into()
 }
 
-/// The click-away backdrop and the popup `panel` placed by `placement`.
 fn menu_layers(panel: Element<'_, Message>, placement: Placement) -> [Element<'_, Message>; 2] {
     [
         mouse_area(space().width(Length::Fill).height(Length::Fill))
@@ -716,13 +689,10 @@ fn menu_layers(panel: Element<'_, Message>, placement: Placement) -> [Element<'_
     ]
 }
 
-/// A dialog over the page. Clicking beside it does nothing: it closes only by its own buttons
-/// or Escape, so a stray click cannot lose what was typed in it.
 fn modal(content: Element<'_, Message>) -> Element<'_, Message> {
     opaque(center(opaque(content)).style(theme::backdrop))
 }
 
-/// `title` on the left, what the page offers on the right.
 fn top<'a>(
     title: impl Into<Element<'a, Message>>,
     action: Element<'a, Message>,
@@ -734,7 +704,6 @@ fn top<'a>(
         .into()
 }
 
-/// The title of a page.
 fn heading<'a>(title: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     text(title)
         .size(HEADING_SIZE)
@@ -750,7 +719,6 @@ fn separator<'a>() -> Element<'a, Message> {
         .into()
 }
 
-/// The crumb of the folder shown, which leads nowhere.
 fn current_crumb(label: &str) -> Element<'_, Message> {
     container(heading(label)).padding(CRUMB_PADDING).into()
 }
@@ -768,12 +736,10 @@ fn crumb_button(label: &str, message: Message) -> Element<'_, Message> {
     .into()
 }
 
-/// The crumb standing for the hidden folders, whose menu hangs from its left edge.
 fn overflow_crumb<'a>() -> [Element<'a, Message>; 2] {
     let button = button(text(CRUMB_OVERFLOW).size(HEADING_SIZE))
         .padding(CRUMB_PADDING)
         .style(theme::crumb)
-        // Never sent: the anchor takes the press, and only needs the button to look enabled.
         .on_press(Message::CloseMenu);
     [
         separator(),
@@ -783,7 +749,6 @@ fn overflow_crumb<'a>() -> [Element<'a, Message>; 2] {
     ]
 }
 
-/// A separator followed by a crumb leading to a folder.
 fn crumb(label: &str, message: Message) -> [Element<'_, Message>; 2] {
     [separator(), crumb_button(label, message)]
 }

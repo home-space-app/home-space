@@ -26,8 +26,6 @@ const MAX_NAME_TERMS: usize = 256;
 const DEFAULT_RESULTS: u32 = 50;
 const MAX_RESULTS: u32 = 200;
 
-/// Handle to the background task that extracts content; it ends once every
-/// [`SearchIndex`] clone is dropped and the queued jobs are done.
 pub type Worker = JoinHandle<()>;
 
 #[derive(Clone, Copy, Debug)]
@@ -55,7 +53,6 @@ impl Inner {
     }
 
     async fn index_content(&self, job: Job) -> Result<(), SearchError> {
-        // What a protected folder holds is never indexed: its content is stored encrypted.
         if self.db.in_protected_folder(job.owner, job.node).await? {
             return Ok(());
         }
@@ -112,7 +109,6 @@ impl Inner {
     }
 }
 
-/// Full-text index over the names (and, through providers, the content) of a user's nodes.
 #[derive(Clone)]
 pub struct SearchIndex {
     inner: Arc<Inner>,
@@ -128,9 +124,6 @@ impl fmt::Debug for SearchIndex {
 }
 
 impl SearchIndex {
-    /// Creates the index and spawns its content worker on the current tokio runtime.
-    ///
-    /// With no `providers` only names are indexed.
     pub fn start(
         db: Db,
         store: BlobStore,
@@ -154,7 +147,6 @@ impl SearchIndex {
         (Self { inner, jobs }, worker)
     }
 
-    /// Indexes the name of a node; call after it is created or renamed.
     pub async fn index_name(&self, node: &Node) -> Result<(), SearchError> {
         self.inner
             .db
@@ -167,16 +159,12 @@ impl SearchIndex {
         Ok(())
     }
 
-    /// Schedules content extraction for a file; call after its content changed.
-    ///
-    /// A full queue drops the job, which [`catch_up`](Self::catch_up) repairs later.
     pub fn enqueue_content(&self, owner: UserId, node: NodeId) {
         if self.jobs.try_send(Job { owner, node }).is_err() {
             tracing::warn!(node_id = %node, "content indexing queue unavailable, job dropped");
         }
     }
 
-    /// Searches the owner's nodes; every word of `input` must match as a prefix.
     pub async fn search(
         &self,
         owner: UserId,
@@ -203,8 +191,6 @@ impl SearchIndex {
             .collect())
     }
 
-    /// Repairs the index: indexes nodes without an entry and queues files whose extracted
-    /// content is missing, outdated or from a different provider.
     pub async fn catch_up(&self) -> Result<CatchUp, SearchError> {
         let mut report = CatchUp::default();
         loop {
@@ -251,7 +237,6 @@ impl SearchIndex {
         Ok(report)
     }
 
-    /// Drops every index entry and rebuilds it with [`catch_up`](Self::catch_up).
     pub async fn rebuild(&self) -> Result<CatchUp, SearchError> {
         self.inner.db.clear_search_entries().await?;
         self.catch_up().await

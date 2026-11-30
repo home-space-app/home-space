@@ -1,5 +1,3 @@
-//! Renaming and moving nodes, merging them into same-named nodes at their destination.
-
 use std::collections::{HashMap, HashSet};
 
 use db::{Db, DbError, Node, NodeId, NodeKind, OnConflict, Tx, UserId};
@@ -9,12 +7,6 @@ use super::{
 };
 use crate::FilesError;
 
-/// Renames and/or moves node `id`.
-///
-/// A rename onto a taken name is a `Conflict`. Moving to another folder merges into a
-/// same-named node there: files keep the destination, gain a version when the content
-/// differs and combine their dates; folders are merged recursively. Moving a folder into
-/// itself or below is a `Cycle`. A move never crosses the edge of a protected folder.
 pub(crate) async fn update_node(
     db: &Db,
     owner: UserId,
@@ -61,12 +53,6 @@ pub(crate) async fn update_node(
     })
 }
 
-/// Moves several nodes into `parent` (the root when `None`).
-///
-/// Folders merge into same-named folders. A file clashes when a live file of the same name
-/// is in its way, or when two selected files share a name; `on_conflict` decides what
-/// happens then. Selected nodes inside another selected folder move along with it. None may
-/// cross the edge of a protected folder.
 pub(crate) async fn move_nodes(
     db: &Db,
     owner: UserId,
@@ -93,10 +79,6 @@ pub(crate) async fn move_nodes(
     Ok(batch)
 }
 
-/// Moves `sources` into `target`, applying `on_conflict` to clashing files.
-///
-/// `sources` and `target` must be locked. Binned files can be moved too: they come out live.
-/// Files skipped for a clash stay where they are, or go to the recycle bin `bin` when given.
 pub(crate) async fn move_into(
     tx: &mut Tx,
     sources: Vec<Node>,
@@ -145,8 +127,6 @@ pub(crate) async fn move_into(
     Ok(batch)
 }
 
-/// Locks the selected nodes in the order given, without repeats and without the nodes inside
-/// another selected one, which move along with it.
 async fn select(tx: &mut Tx, ids: &[NodeId]) -> Result<Vec<Node>, DbError> {
     let mut seen = HashSet::new();
     let ids = ids
@@ -166,7 +146,6 @@ async fn select(tx: &mut Tx, ids: &[NodeId]) -> Result<Vec<Node>, DbError> {
     Ok(nodes)
 }
 
-/// `Cycle` when `parent` is `node` itself or lies below it.
 async fn refuse_cycle(tx: &mut Tx, node: &Node, parent: NodeId) -> Result<(), FilesError> {
     if tx.is_within(parent, node.id).await? {
         Err(FilesError::Cycle)
@@ -175,7 +154,6 @@ async fn refuse_cycle(tx: &mut Tx, node: &Node, parent: NodeId) -> Result<(), Fi
     }
 }
 
-/// What placing nodes changed besides the nodes placed.
 #[derive(Default)]
 struct Effects {
     updated: Vec<Node>,
@@ -186,27 +164,19 @@ struct Effects {
     binned: bool,
 }
 
-/// Where a node goes.
 struct Placement {
     node: Node,
     parent: Option<NodeId>,
     name: String,
-    /// Whether the node counts as changed now; the children of a merged folder do not.
     touch: bool,
 }
 
-/// Puts nodes in place, merging with same-named nodes at the destination.
-///
-/// Files in `skip` stay where they are, and so do the folders that still hold them, unless
-/// `bin` is given: then they go to that recycle bin and the emptied folders are removed.
 struct Placer<'a> {
     tx: &'a mut Tx,
     skip: &'a HashSet<NodeId>,
     bin: Option<NodeId>,
     effects: &'a mut Effects,
-    /// The children of merged folders, still to be placed.
     pending: Vec<Placement>,
-    /// The merged folders, removed at the end once they are empty.
     emptied: Vec<Node>,
 }
 
@@ -227,8 +197,6 @@ impl<'a> Placer<'a> {
         }
     }
 
-    /// Places `first` and, when it merges, what it holds. Returns where `first` ended up,
-    /// `None` when it was skipped.
     async fn place(&mut self, first: Placement) -> Result<Option<Node>, FilesError> {
         let placed = self.place_one(first).await?;
         if let Some(node) = &placed {
@@ -275,12 +243,10 @@ impl<'a> Placer<'a> {
         Ok(Some(placed))
     }
 
-    /// Leaves a skipped file where it is, or bins it.
     async fn leave(&mut self, node: Node) -> Result<(), FilesError> {
         if let Some(trash_id) = self.bin {
             let (_, purged) = self.tx.bin(&node, trash_id).await?;
             if !purged.files.is_empty() {
-                // Rolls the whole move back: a skipped file is never deleted for good.
                 return Err(FilesError::Protected(
                     "Files in a protected folder cannot be skipped into the recycle bin.",
                 ));
@@ -292,7 +258,6 @@ impl<'a> Placer<'a> {
         Ok(())
     }
 
-    /// Folds `source` into the same-named file `dest`, as [`FileMerge`] describes.
     async fn merge_file(&mut self, source: Node, dest: &Node) -> Result<Node, FilesError> {
         let merge = FileMerge::of(&source, dest);
         if merge.identical {
@@ -321,8 +286,6 @@ impl<'a> Placer<'a> {
         Ok(merged)
     }
 
-    /// Queues the children of `source` to move into the same-named folder `dest`, which
-    /// takes the earlier creation and the later change of the two.
     async fn merge_folder(&mut self, source: Node, dest: &Node) -> Result<Node, FilesError> {
         let children = self.tx.lock_children(source.id).await?;
         self.pending

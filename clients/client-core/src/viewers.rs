@@ -1,10 +1,3 @@
-//! The built-in viewers, registered per MIME type.
-//!
-//! Every client keeps one [`Viewers`], looks a file up in it and renders the [`ViewerKind`] it
-//! gets back with its own widget. [`Viewers::shared`] holds the types every client shows; a
-//! client extends it with the types only it can show. Adding a viewer means adding a
-//! [`ViewerKind`], a registration in [`Viewers::shared`] and one match arm per client.
-
 use std::borrow::Cow;
 
 use protocol::{Node, NodeKind};
@@ -15,10 +8,8 @@ const MIB: u64 = 1024 * 1024;
 const TEXT_MAX_BYTES: u64 = 2 * MIB;
 const IMAGE_MAX_BYTES: u64 = 50 * MIB;
 const PDF_MAX_BYTES: u64 = 200 * MIB;
-/// Videos stream from the server instead of being fetched whole, so their size is no limit.
 const VIDEO_MAX_BYTES: u64 = u64::MAX;
 
-/// `application/*` types whose content is plain text.
 pub const TEXT_LIKE_TYPES: &[&str] = &[
     "application/json",
     "application/ld+json",
@@ -49,21 +40,15 @@ pub const TEXT_LIKE_TYPES: &[&str] = &[
     "application/x-subrip",
 ];
 
-/// Which built-in viewer shows a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ViewerKind {
-    /// Plain text, shown read-only with an Edit button.
     Text,
-    /// A picture, shown read-only; the other pictures of its folder are a step away.
     Image,
-    /// A PDF document, its pages shown read-only.
     Pdf,
-    /// A video, streamed from the server and played read-only.
     Video,
 }
 
 impl ViewerKind {
-    /// Whether the viewer steps to the previous and next file of the same kind in a folder.
     pub fn navigates(self) -> bool {
         match self {
             Self::Text | Self::Pdf | Self::Video => false,
@@ -72,24 +57,20 @@ impl ViewerKind {
     }
 }
 
-/// Whether a viewer can change the file it shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Editing {
     ReadOnly,
     Editable,
 }
 
-/// A built-in viewer and the files it accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Viewer {
     pub kind: ViewerKind,
     pub editing: Editing,
-    /// Larger files are opened the way they were before built-in viewers.
     pub max_bytes: u64,
 }
 
 impl Viewer {
-    /// Whether the viewer offers an Edit button.
     pub fn is_editable(&self) -> bool {
         self.editing == Editing::Editable
     }
@@ -103,15 +84,10 @@ struct Registration {
 
 const TEXT_PATTERNS: &[&str] = &["text/*"];
 
-/// The PDF types every client renders.
 pub const PDF_TYPES: &[&str] = &["application/pdf"];
 
-/// The video types a client that plays video registers with [`Viewers::with_video`]. Whether a
-/// given codec plays is up to the platform's player, which says so when it cannot.
 pub const VIDEO_TYPES: &[&str] = &["video/*"];
 
-/// The image types every client decodes; a client adds the ones only it can show with
-/// [`Viewers::with_types`].
 pub const IMAGE_TYPES: &[&str] = &[
     "image/png",
     "image/jpeg",
@@ -120,10 +96,6 @@ pub const IMAGE_TYPES: &[&str] = &[
     "image/bmp",
 ];
 
-/// The built-in viewers of a client and the MIME types each accepts.
-///
-/// [`Viewers::shared`] holds the types every client can show. A client that can show more,
-/// such as an image format its platform decodes, adds them with [`Viewers::with_types`].
 #[derive(Debug, Clone)]
 pub struct Viewers {
     registrations: Vec<Registration>,
@@ -136,7 +108,6 @@ impl Default for Viewers {
 }
 
 impl Viewers {
-    /// The viewers and types every client supports.
     pub fn shared() -> Self {
         let text = Registration {
             patterns: TEXT_PATTERNS
@@ -171,8 +142,6 @@ impl Viewers {
         }
     }
 
-    /// These viewers with video too. Not every client plays video itself: one that does not
-    /// leaves video to the system's player.
     pub fn with_video(mut self) -> Self {
         if !self
             .registrations
@@ -191,9 +160,6 @@ impl Viewers {
         self
     }
 
-    /// These viewers with `types` also shown in the viewer of `kind`, with its editing mode and
-    /// size limit. A type is an exact type (`image/tiff`) or a whole top-level type (`image/*`);
-    /// the types already registered are matched first.
     pub fn with_types<I, S>(mut self, kind: ViewerKind, types: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -213,11 +179,6 @@ impl Viewers {
         self
     }
 
-    /// The viewer for content of type `mime` that is `size` bytes long, if any.
-    ///
-    /// The first registration whose pattern matches wins. A pattern is either an exact type
-    /// (`application/json`) or a whole top-level type (`text/*`); case and parameters such as
-    /// `; charset=utf-8` are ignored. Content larger than the viewer's limit gets no viewer.
     pub fn viewer_for(&self, mime: &str, size: i64) -> Option<Viewer> {
         let essence = essence(mime);
         self.registrations
@@ -232,7 +193,6 @@ impl Viewers {
             .filter(|viewer| u64::try_from(size).is_ok_and(|size| size <= viewer.max_bytes))
     }
 
-    /// The viewer for `node`; folders have none.
     pub fn viewer_for_node(&self, node: &Node) -> Option<Viewer> {
         match node.kind {
             NodeKind::Folder => None,

@@ -1,12 +1,8 @@
-//! Changing nodes and their versions inside a [`Tx`]. Each step writes what it is told to;
-//! the file services decide which steps a change takes.
-
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{DEVICE_SETTING, DbError, FOLDER_MIME, NewContent, Node, NodeId, Tx};
 
-/// What a file holds after another one was folded into it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileState {
     pub size: i64,
@@ -18,8 +14,6 @@ pub struct FileState {
 }
 
 impl Tx {
-    /// Inserts an empty folder named `name` in `parent`, which must be a live folder of the
-    /// owner (or the root).
     pub async fn insert_folder(
         &mut self,
         parent: Option<NodeId>,
@@ -42,8 +36,6 @@ impl Tx {
         Ok(node)
     }
 
-    /// Inserts a file named `name` in `parent` holding `content`, last changed at its
-    /// `modified_at` (now when `None`).
     pub async fn insert_file(
         &mut self,
         parent: Option<NodeId>,
@@ -70,8 +62,6 @@ impl Tx {
         Ok(node)
     }
 
-    /// Puts node `id` in `parent` under `name`, taking it out of the recycle bin if it was
-    /// there. With `touch`, it counts as changed now.
     pub async fn relocate(
         &mut self,
         id: NodeId,
@@ -96,7 +86,6 @@ impl Tx {
         Ok(node)
     }
 
-    /// Sets when node `id` was created and last changed.
     pub async fn set_dates(
         &mut self,
         id: NodeId,
@@ -118,8 +107,6 @@ impl Tx {
         Ok(node)
     }
 
-    /// Records the current content of `file` as a version under its current number, made on
-    /// the device that made the content. Returns the version's id.
     pub async fn archive_current(&mut self, file: &Node) -> Result<Uuid, DbError> {
         let id = Uuid::now_v7();
         sqlx::query(
@@ -141,8 +128,6 @@ impl Tx {
         Ok(id)
     }
 
-    /// Records `content`, last changed at `modified_at`, as version `version` of `file`, made
-    /// on this transaction's device. Returns the version's id.
     pub async fn insert_version(
         &mut self,
         file: NodeId,
@@ -170,7 +155,6 @@ impl Tx {
         Ok(id)
     }
 
-    /// Gives the current content of `file` the next version number.
     pub async fn bump_version(&mut self, file: NodeId) -> Result<Node, DbError> {
         let node = sqlx::query_as::<_, Node>(concat!(
             "UPDATE nodes SET version = version + 1 WHERE id = $1 AND owner_id = $2 RETURNING ",
@@ -184,8 +168,6 @@ impl Tx {
         Ok(node)
     }
 
-    /// Makes `content` the current content of `file` under the next version number, last
-    /// changed at its `modified_at` (now when `None`).
     pub async fn set_content(
         &mut self,
         file: NodeId,
@@ -208,9 +190,6 @@ impl Tx {
         Ok(node)
     }
 
-    /// Folds file `source` into file `into`: the versions of `source` become versions of
-    /// `into` with their numbers raised by `version_offset`, `source` is removed, and `into`
-    /// takes `state`.
     pub async fn absorb(
         &mut self,
         source: NodeId,
@@ -252,8 +231,6 @@ impl Tx {
         Ok(node)
     }
 
-    /// Removes `folder` if nothing is left in it, binned files included. Returns whether it
-    /// was removed.
     pub async fn remove_if_empty(&mut self, folder: NodeId) -> Result<bool, DbError> {
         let removed = sqlx::query(
             "DELETE FROM nodes WHERE id = $1 AND owner_id = $2 \
@@ -266,8 +243,6 @@ impl Tx {
         Ok(removed.rows_affected() > 0)
     }
 
-    /// Records this transaction's device as the source of `file`. Without a device nothing is
-    /// recorded.
     pub async fn record_source_device(&mut self, file: NodeId) -> Result<(), DbError> {
         sqlx::query(
             "INSERT INTO node_properties (node_id, source_device) \

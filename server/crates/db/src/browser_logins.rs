@@ -3,20 +3,14 @@ use time::OffsetDateTime;
 
 use crate::{Db, DbError, TenantId};
 
-/// An app waiting in the system browser for a signed-in user to let it sign in.
 #[derive(Clone, Debug, FromRow)]
 pub struct BrowserLogin {
-    /// Where the browser goes with the code or the refusal.
     pub client_redirect: String,
-    /// S256 challenge of the verifier the app presents with its code.
     pub client_challenge: String,
-    /// The name the app gave for its device.
     pub device_name: Option<String>,
 }
 
 impl Db {
-    /// Remembers a browser sign-in to `tenant` until `expires_at`, unless `tenant` already has
-    /// `max_pending` unexpired ones waiting. Returns whether it was remembered.
     pub async fn insert_browser_login(
         &self,
         tenant: TenantId,
@@ -44,7 +38,6 @@ impl Db {
         Ok(inserted.rows_affected() == 1)
     }
 
-    /// The unexpired browser sign-in of `tenant`, left in place.
     pub async fn browser_login(
         &self,
         tenant: TenantId,
@@ -61,8 +54,6 @@ impl Db {
         Ok(login)
     }
 
-    /// Removes and returns the unexpired browser sign-in of `tenant`, so it is answered only
-    /// once.
     pub async fn take_browser_login(
         &self,
         tenant: TenantId,

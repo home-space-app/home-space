@@ -1,7 +1,3 @@
-//! "Shared with me": what other users shared with the user, read-only. Folders open in place
-//! and files in their built-in viewer; files and folders download into the downloads folder,
-//! or are saved as copies into the user's own files.
-
 use std::path::{Path, PathBuf};
 
 use iced::{
@@ -56,9 +52,7 @@ const TIP_PADDING: [f32; 2] = [4.0, 8.0];
 const TIP_SIZE: f32 = 12.0;
 const NO_SIZE: &str = "—";
 const STAGING_SUFFIX: &str = ".part";
-/// Below this content width the access column, the same for every share for now, goes.
 const ACCESS_BELOW: f32 = 760.0;
-/// The most files and folders one download walks, so a huge share cannot run forever.
 const MAX_DOWNLOAD_ENTRIES: usize = 10_000;
 const LOADING: &str = "Loading…";
 const PREVIOUS: &str = "Previous";
@@ -69,11 +63,8 @@ const NO_VIEWER: &str = "This file cannot be shown here. Download it to open it.
 pub enum Message {
     Loaded(Result<Vec<ReceivedShare>, ApiError>),
     Refresh,
-    /// Opens a folder of a share, below the folders already open in it.
     Open(Uuid, SharedNode),
-    /// Goes back to the folder at this depth of the trail; 0 is everything shared.
     Crumb(usize),
-    /// What a folder holds, for the load that asked.
     Listed(u64, Result<Vec<SharedNode>, ApiError>),
     Download(Uuid, SharedNode),
     Downloaded(Result<PathBuf, String>),
@@ -81,9 +72,7 @@ pub enum Message {
     Dismiss,
     Save(Uuid, SharedNode),
     SaveDialog(transfer_save::Message),
-    /// Opens a file of a share in its built-in viewer.
     View(Uuid, SharedNode),
-    /// The content of the file being viewed, for the load that asked.
     Viewed(u64, Result<Vec<u8>, String>),
     ViewText(text_viewer::Message),
     ViewPdf(pdf::Message),
@@ -92,13 +81,11 @@ pub enum Message {
     CloseView,
 }
 
-/// A shared file open in its built-in viewer, read-only.
 struct Viewing {
     share: Uuid,
     item: SharedNode,
     viewer: Viewer,
     body: ViewBody,
-    /// The files beside it that the viewer steps through.
     gallery: Option<SharedGallery>,
 }
 
@@ -110,10 +97,8 @@ enum ViewBody {
     Pdf(pdf::State),
 }
 
-/// A share opened at one of its folders.
 struct Opened {
     share: ReceivedShare,
-    /// The folders opened from the shared items down to the one shown.
     trail: Vec<SharedNode>,
     items: Option<Vec<SharedNode>>,
 }
@@ -124,14 +109,12 @@ pub struct State {
     loading: bool,
     error: Option<String>,
     opened: Option<Opened>,
-    /// Counts the folder loads, so an answer overtaken by a later one is dropped.
     loads: u64,
     downloading: usize,
     downloaded: Option<PathBuf>,
     saving: Option<TransferSave>,
     saved: bool,
     viewing: Option<Viewing>,
-    /// Counts the viewer loads, so content overtaken by a later step is dropped.
     views: u64,
 }
 
@@ -153,14 +136,12 @@ impl State {
         }
     }
 
-    /// The name of the file open in the viewer, if one is.
     pub fn viewing(&self) -> Option<&str> {
         self.viewing
             .as_ref()
             .map(|viewing| viewing.item.name.as_str())
     }
 
-    /// The items beside `item`: the open folder's, or else its share's shared items.
     fn siblings(&self, share: Uuid) -> Vec<SharedNode> {
         match &self.opened {
             Some(opened) if opened.share.id == share => opened.items.clone().unwrap_or_default(),
@@ -395,8 +376,6 @@ impl State {
                                 }
                                 Err(err) => ViewBody::Failed(err),
                             },
-                            // The desktop registers no video viewer: video opens with the
-                            // system's player.
                             ViewerKind::Video => ViewBody::Failed(NO_VIEWER.to_owned()),
                         },
                         Err(err) => ViewBody::Failed(err),
@@ -451,19 +430,16 @@ impl State {
         }
     }
 
-    /// Whether the save dialog is open.
     pub fn is_asking(&self) -> bool {
         self.saving.is_some()
     }
 
-    /// The save dialog, while it is open.
     pub fn dialog(&self) -> Option<Element<'_, Message>> {
         self.saving
             .as_ref()
             .map(|saving| saving.view().map(Message::SaveDialog))
     }
 
-    /// What the page's top line offers.
     pub fn action(&self) -> Element<'_, Message> {
         if let Some(viewing) = &self.viewing {
             return viewer_actions(viewing, self.downloading > 0);
@@ -529,7 +505,6 @@ impl State {
     }
 }
 
-/// Previous, where the file is among its pictures, Next, and Download.
 fn viewer_actions(viewing: &Viewing, downloading: bool) -> Element<'_, Message> {
     let mut line = row![].spacing(SPACING).align_y(Alignment::Center);
     if downloading {
@@ -580,7 +555,6 @@ fn close_button<'a>() -> Element<'a, Message> {
         .into()
 }
 
-/// "Shared with me › Holiday 2026 › Day 1", each a way back.
 fn crumbs(trail: &[SharedNode]) -> Element<'_, Message> {
     let mut line = row![small_outlined(SHARED_WITH_ME, Some(Message::Crumb(0)))]
         .spacing(ACTION_GAP)
@@ -694,7 +668,6 @@ fn folder_row<'a>(share: Uuid, item: SharedNode) -> Element<'a, Message> {
     item_button(cells, share, item)
 }
 
-/// A row; a folder's opens it, and a file's opens its viewer when it has one.
 fn item_button(
     cells: iced::widget::Row<'_, Message>,
     share: Uuid,
@@ -729,7 +702,6 @@ fn name<'a>(item: &SharedNode) -> Element<'a, Message> {
     .into()
 }
 
-/// Download, and Save to my files.
 fn actions<'a>(share: Uuid, item: &SharedNode) -> Element<'a, Message> {
     row![
         action(
@@ -783,9 +755,6 @@ fn view_only<'a>() -> Element<'a, Message> {
     .into()
 }
 
-/// Downloads `item` of `share` into `root`: a file as it is, a folder with everything inside.
-/// Everything is put together beside `root` first and moved in once complete. Answers where
-/// it went.
 async fn fetch(
     client: &Client,
     share: Uuid,

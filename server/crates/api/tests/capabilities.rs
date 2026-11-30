@@ -1,5 +1,3 @@
-//! Clients read the server's upload chunk size after signing in.
-
 mod common;
 
 use axum::{

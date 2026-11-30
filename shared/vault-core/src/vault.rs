@@ -1,9 +1,3 @@
-//! The vault key and the operations clients call for security-key folders.
-//!
-//! Unlocking a security-key folder costs one touch: [`unlock_folder`] asks the key, unwraps the
-//! vault key and the folder secret, drops both and returns the folder's keys, which the client
-//! holds until it locks the folder. Password folders are in [`crate::password`].
-
 use zeroize::Zeroize;
 
 use crate::Result;
@@ -15,23 +9,18 @@ use crate::secret::secret32;
 use crate::wrap::{self, Purpose};
 
 secret32! {
-    /// The user's vault key: wraps the secrets of security-key folders. Each unlocker (an
-    /// enabled security key, the recovery key) stores its own wrapped copy.
     pub struct VaultKey;
 }
 
 impl VaultKey {
-    /// A new vault key, made when the user enables the first security key.
     pub fn generate() -> Self {
         Self::random()
     }
 
-    /// Wraps the vault key for an unlocker of `user`.
     pub fn wrap(&self, kek: &Kek, user: &uuid::Uuid) -> Result<Vec<u8>> {
         wrap::wrap(kek.expose(), self.expose(), Purpose::VaultKey, user)
     }
 
-    /// Opens a vault key [`VaultKey::wrap`] wrapped for `user`.
     pub fn unwrap(kek: &Kek, user: &uuid::Uuid, wrapped: &[u8]) -> Result<Self> {
         let mut bytes = wrap::unwrap(kek.expose(), wrapped, Purpose::VaultKey, user)?;
         let key = Self::from_bytes(bytes);
@@ -40,38 +29,25 @@ impl VaultKey {
     }
 }
 
-/// One way to open the vault, as the server stores it (`vault_unlockers`).
 #[derive(Clone, Copy, Debug)]
 pub enum Unlocker<'a> {
-    /// An enabled security key.
     SecurityKey {
-        /// The key's credential.
         credential: CredentialRef<'a>,
-        /// The PRF input the vault key was wrapped with.
         prf_salt: &'a [u8; 32],
-        /// The vault key, wrapped by the KEK of the key's PRF output.
         wrapped_vault_key: &'a [u8],
     },
-    /// The recovery key the user typed.
     Recovery {
-        /// The parsed recovery key.
         key: &'a RecoveryKey,
-        /// The vault key, wrapped by the recovery key's KEK.
         wrapped_vault_key: &'a [u8],
     },
 }
 
-/// What the server stores for a newly enabled security key.
 #[derive(Debug)]
 pub struct EnabledKey {
-    /// The random PRF input, stored with the unlocker.
     pub prf_salt: [u8; 32],
-    /// The vault key, wrapped by the KEK of the key's PRF output.
     pub wrapped_vault_key: Vec<u8>,
 }
 
-/// Enables a security key as an unlocker: one touch. `vault_key` comes from
-/// [`with_vault_key`] with another unlocker, or is new ([`VaultKey::generate`]) for the first.
 pub fn enable_security_key(
     auth: &mut impl Authenticator,
     credential: CredentialRef<'_>,
@@ -87,8 +63,6 @@ pub fn enable_security_key(
     })
 }
 
-/// Enables another security key, opening the vault with an existing unlocker: two touches, the
-/// existing key's then the new one's.
 pub fn enable_another_key(
     auth: &mut impl Authenticator,
     user: &uuid::Uuid,
@@ -99,7 +73,6 @@ pub fn enable_another_key(
     enable_security_key(auth, new, user, &vault_key)
 }
 
-/// Wraps the vault key for a recovery key.
 pub fn wrap_for_recovery(
     recovery: &RecoveryKey,
     user: &uuid::Uuid,
@@ -108,8 +81,6 @@ pub fn wrap_for_recovery(
     vault_key.wrap(&Kek::from_recovery(recovery)?, user)
 }
 
-/// Opens the vault with one unlocker (one touch for a security key) and runs `action` with the
-/// vault key, which is dropped when it returns.
 pub fn with_vault_key<T>(
     auth: &mut impl Authenticator,
     user: &uuid::Uuid,
@@ -141,20 +112,13 @@ fn open_vault(
     VaultKey::unwrap(&kek, user, wrapped)
 }
 
-/// A protected folder as the server lists it (`GET /protected`).
 #[derive(Clone, Copy, Debug)]
 pub struct ProtectedFolder<'a> {
-    /// The protected folder's node id.
     pub node_id: &'a uuid::Uuid,
-    /// The folder secret, wrapped by the vault key.
     pub wrapped_secret: &'a [u8],
-    /// The age recipient the server lists; checked against the secret.
     pub recipient: &'a str,
 }
 
-/// Unlocks a security-key folder: one touch, and its keys. The vault key and the folder secret
-/// are dropped before it returns. Fails if the server's recipient for the folder is not the
-/// secret's.
 pub fn unlock_folder(
     auth: &mut impl Authenticator,
     user: &uuid::Uuid,
@@ -166,25 +130,18 @@ pub fn unlock_folder(
     })
 }
 
-/// A security-key folder's keys from an open vault key, as when one unlock opens several
-/// folders. Fails if the server's recipient for the folder is not the secret's.
 pub fn open_folder(vault_key: &VaultKey, folder: ProtectedFolder<'_>) -> Result<FolderKeys> {
     let keys = FolderSecret::unwrap(vault_key, folder.node_id, folder.wrapped_secret)?.keys()?;
     keys.check_recipient(folder.recipient)?;
     Ok(keys)
 }
 
-/// What `POST /protected` takes for a new protected folder.
 #[derive(Debug)]
 pub struct NewFolder {
-    /// The new folder secret, wrapped by the vault key.
     pub wrapped_secret: Vec<u8>,
-    /// The folder's age recipient (`age1…`).
     pub recipient: String,
 }
 
-/// Protects `folder` with the vault: a new folder secret, wrapped by the vault key. `action`
-/// gets the new keys in the same touch (to seal every name of an existing folder).
 pub fn protect_with_vault_key<T>(
     vault_key: &VaultKey,
     folder: &uuid::Uuid,
@@ -201,8 +158,6 @@ pub fn protect_with_vault_key<T>(
     Ok((new, result))
 }
 
-/// Re-wraps a folder secret from one vault key to another, for a vault key rotation. No file is
-/// re-encrypted.
 pub fn rewrap_folder_secret(
     from: &impl FolderWrappingKey,
     to: &impl FolderWrappingKey,
@@ -235,7 +190,6 @@ mod tests {
             rp_id: RP,
         };
 
-        // Enable key A with a new vault, protect a folder in the same unlock.
         let vault_key = VaultKey::generate();
         let enabled_a = enable_security_key(&mut auth, a, &USER, &vault_key).unwrap();
         let (folder, sealed) = protect_with_vault_key(&vault_key, &FOLDER, |keys| {
@@ -251,7 +205,6 @@ mod tests {
             wrapped_vault_key: &enabled_a.wrapped_vault_key,
         };
 
-        // Enable key B through A: one touch each.
         auth.touches = 0;
         let enabled_b = enable_another_key(&mut auth, &USER, unlocker_a, b).unwrap();
         assert_eq!(auth.touches, 2);
@@ -261,7 +214,6 @@ mod tests {
             wrapped_vault_key: &enabled_b.wrapped_vault_key,
         };
 
-        // Upload needs no key for content; a touch for the name.
         let recipient: age::x25519::Recipient = folder.recipient.parse().unwrap();
         let blob = content::encrypt_bytes(&recipient, b"scan").unwrap();
 
@@ -287,7 +239,6 @@ mod tests {
             assert!(auth.touches <= 1);
         }
 
-        // A server that swaps the recipient is caught.
         let other = FolderSecret::generate().recipient().unwrap().to_string();
         let swapped = ProtectedFolder {
             recipient: &other,

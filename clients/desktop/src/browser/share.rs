@@ -1,5 +1,3 @@
-//! Sharing files and folders, read-only, with people on the server or through a link.
-
 use iced::{
     Alignment, Element, Length, Task,
     alignment::Horizontal,
@@ -56,7 +54,6 @@ const SAVING: &str = "Saving…";
 const CANCEL: &str = "Cancel";
 const CLOSE: &str = "Close";
 const SAVE: &str = "Save";
-/// How far ahead the date field starts when the owner first picks a date.
 const PICKED_DATE_AHEAD: Duration = Duration::days(7);
 
 #[derive(Debug, Clone)]
@@ -64,12 +61,9 @@ pub enum Message {
     Loaded(Result<Vec<Share>, ApiError>),
     UsersLoaded(Result<Vec<UserRef>, ApiError>),
     Tab(Audience),
-    /// Opens the people picker hanging from the field that adds people; the browser shows it.
     Pick(Placement),
-    /// The field the people picker hangs from has moved; the browser moves the picker with it.
     Moved(Placement),
     Query(String),
-    /// Adds a person to those the share is for, or takes them away.
     Toggle(UserRef),
     RemovePerson(UserId),
     TogglePassword,
@@ -91,23 +85,19 @@ pub enum Message {
 }
 
 impl Message {
-    /// Whether the message comes from the people picker, which stays open for more.
     pub fn keeps_picker_open(&self) -> bool {
         matches!(self, Self::Query(_) | Self::Toggle(_) | Self::Moved(_))
     }
 }
 
-/// What the browser should do after an update.
 pub enum Outcome {
     Task(Task<Message>),
     Closed,
 }
 
-/// One tab of the dialog: what is drafted there, and the share it edits once there is one.
 struct Tab {
     share: Option<Share>,
     draft: ShareDraft,
-    /// The picked date as typed, which may not read as a date yet.
     date: String,
 }
 
@@ -120,7 +110,6 @@ impl Tab {
         }
     }
 
-    /// Takes `share` as the saved share the tab edits.
     fn show(&mut self, share: Share, offset: UtcOffset) {
         self.draft = ShareDraft::of(&share);
         self.date = date_text(&self.draft, offset);
@@ -135,20 +124,14 @@ fn date_text(draft: &ShareDraft, offset: UtcOffset) -> String {
     }
 }
 
-/// The dialog that shares some files and folders with people or through a link, or edits the
-/// shares of exactly them.
 pub struct ShareDialog {
     nodes: Vec<Node>,
-    /// The signed-in user, who owns what is shared.
     owner: String,
     audience: Audience,
     people: Tab,
     link: Tab,
-    /// The other users of the server, once listed.
     users: Vec<UserRef>,
-    /// What the people picker is searching for.
     query: String,
-    /// How wide the people picker opens: as wide as the field it hangs from.
     picker_width: f32,
     loading: bool,
     saving: bool,
@@ -443,7 +426,6 @@ impl ShareDialog {
         )
     }
 
-    /// The people picker: a search box over the other users, each with a checkbox.
     pub fn picker(&self) -> Element<'_, Message> {
         Picker {
             users: &self.users,
@@ -493,7 +475,6 @@ impl ShareDialog {
         .padding(parts::FIELD_PADDING)
         .width(Length::Fill)
         .style(theme::combo)
-        // Never sent: the anchor takes the press, and only needs the button to look enabled.
         .on_press(Message::Cancel);
         let field = Anchor::new(field)
             .on_press(|bounds| Message::Pick(Placement::hanging(bounds, Horizontal::Left)))
@@ -698,7 +679,6 @@ fn avatar<'a>(name: &str, size: f32, text_size: f32) -> Element<'a, Message> {
         .into()
 }
 
-/// One of the people with access: who, when they were added, what they may do.
 fn person_row<'a>(
     avatar: Element<'a, Message>,
     name: String,
@@ -719,7 +699,6 @@ fn person_row<'a>(
     .into()
 }
 
-/// `+02:00`, or nothing for UTC itself.
 fn offset_label(offset: UtcOffset) -> String {
     if offset == UtcOffset::UTC {
         String::new()
@@ -745,7 +724,6 @@ fn chip(label: &str, chosen: bool, message: Message) -> Element<'_, Message> {
     .into()
 }
 
-/// An on/off switch.
 fn switch<'a>(on: bool, message: Message) -> Element<'a, Message> {
     let thumb = container(space())
         .width(THUMB)

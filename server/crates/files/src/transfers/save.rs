@@ -1,5 +1,3 @@
-//! Saving a transfer into the recipient's tree.
-
 use std::collections::HashMap;
 
 use uuid::Uuid;
@@ -12,8 +10,6 @@ use super::{SavedTransfer, TransferService, manifest::split_path, require_ready}
 use crate::{Actor, FilesError, StoreOptions, StoreOutcome, content::new_content, emitted, tree};
 
 impl TransferService {
-    /// Moves the files of a ready transfer into the recipient's tree under `parent` (the root
-    /// when `None`), keeping its folders. A name that is taken at the top gets a number.
     pub async fn save_transfer(
         &self,
         actor: Actor,
@@ -72,8 +68,6 @@ impl TransferService {
         Ok(saved)
     }
 
-    /// Makes a transfer that failed before anything was saved ready to save again; one saved in
-    /// part stays saved, with what it placed.
     async fn after_failed_save(&self, saved: &SavedTransfer, err: &FilesError) {
         let id = saved.transfer.id;
         if saved.folders.is_empty() && saved.files.is_empty() {
@@ -85,8 +79,6 @@ impl TransferService {
         }
     }
 
-    /// Checks that `caller` can save ready transfer `id` into `parent` and marks it saved.
-    /// Returns it with its items, each folder before what is in it.
     async fn claim_for_saving(
         &self,
         caller: UserId,
@@ -106,7 +98,6 @@ impl TransferService {
             .filter(|item| item.kind == NodeKind::File)
             .map(|item| u64::try_from(item.size).unwrap_or(0))
             .sum();
-        // The transfer stays ready, so the recipient can free space and save it then.
         self.content.check_quota(caller, None, bytes).await?;
         items.sort_by(|a, b| {
             depth(&a.path)
@@ -125,7 +116,6 @@ impl TransferService {
         Ok((transfer, items))
     }
 
-    /// Saves `items` under `parent`, recording each in `saved`; stops at the first that fails.
     async fn place_items(
         &self,
         caller: UserId,

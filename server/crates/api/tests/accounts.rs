@@ -1,5 +1,3 @@
-//! Account management by administrators: creating, disabling, quotas, passwords and deletion.
-
 mod common;
 
 use axum::{
@@ -16,7 +14,6 @@ const LOGIN: &str = "/api/v1/auth/login";
 const ME: &str = "/api/v1/me";
 const NEW_PASSWORD: &str = "another-password-456";
 
-/// Signs in `username` as an administrator, returning the access token.
 async fn admin(app: &TestApp, username: &str) -> String {
     let token = app.user_token(username).await;
     let id = app.user_id(username).await;
@@ -114,7 +111,6 @@ async fn a_quota_can_be_changed_and_removed(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["quota_bytes"], 1024);
 
-    // Leaving it out keeps it.
     let (_, body) = patch(&app, &token, bob, json!({ "is_admin": true })).await;
     assert_eq!(body["quota_bytes"], 1024);
     assert_eq!(body["is_admin"], true);
@@ -136,7 +132,6 @@ async fn a_disabled_user_is_signed_out_and_cannot_sign_in(pool: PgPool) {
 
     assert_eq!(app.get(ME, &guest).await.status, StatusCode::UNAUTHORIZED);
     assert_eq!(login(&app, "guest", PASSWORD).await, StatusCode::FORBIDDEN);
-    // A wrong password still reads as a wrong password, not as a disabled account.
     assert_eq!(
         login(&app, "guest", "wrong").await,
         StatusCode::UNAUTHORIZED
@@ -214,7 +209,6 @@ async fn a_password_makes_a_provider_user_a_local_account(pool: PgPool) {
         )
     };
 
-    // Taking an account from the provider needs the administrator to have signed in recently.
     sqlx::query("UPDATE sessions SET authenticated_at = now() - interval '1 hour'")
         .execute(&pool)
         .await
@@ -268,7 +262,6 @@ async fn a_deleted_user_is_marked_and_can_be_brought_back(pool: PgPool) {
     assert!(delay > time::Duration::minutes(9) && delay <= time::Duration::minutes(10));
     assert_eq!(app.get(ME, &peter).await.status, StatusCode::UNAUTHORIZED);
     assert_eq!(login(&app, "peter", PASSWORD).await, StatusCode::FORBIDDEN);
-    // Nothing is due yet, so the job deletes nothing.
     assert!(
         app.state
             .files
@@ -298,7 +291,6 @@ async fn the_deletion_job_removes_a_due_user_and_their_files(pool: PgPool) {
     assert!(blobs.exists() && versions.exists());
 
     delete(&app, &token, &format!("{USERS}/{id}")).await;
-    // Bring the deletion forward so that it is due now.
     app.db.cancel_deletion(id).await.expect("cancel");
     app.db
         .mark_for_deletion(
@@ -323,7 +315,6 @@ async fn marking_for_deletion_disables_and_cancelling_enables(pool: PgPool) {
     let token = admin(&app, "sam").await;
     app.user_token("peter").await;
     let id = app.user_id("peter").await;
-    // Disabled before being marked, which cancelling undoes as well.
     patch(&app, &token, id, json!({ "disabled": true })).await;
 
     let (_, body) = delete(&app, &token, &format!("{USERS}/{id}")).await;
@@ -338,7 +329,6 @@ async fn marking_for_deletion_disables_and_cancelling_enables(pool: PgPool) {
     assert_eq!(body["delete_at"], Value::Null);
     assert_eq!(login(&app, "peter", PASSWORD).await, StatusCode::OK);
 
-    // Cancelling when nothing is marked leaves a disabled user disabled.
     patch(&app, &token, id, json!({ "disabled": true })).await;
     let (_, body) = delete(&app, &token, &format!("{USERS}/{id}/deletion")).await;
     assert_eq!(body["disabled"], true);

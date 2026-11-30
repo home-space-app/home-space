@@ -1,13 +1,3 @@
-//! Sealing the secrets the server has to read back later, such as authenticator app secrets,
-//! with the tenant's `HOMESPACE_SECRETS_KEY`, so that a database dump does not give them away.
-//!
-//! AES-256-GCM with a key derived by HKDF-SHA256 from the configured secret, and a random
-//! nonce stored in front of the ciphertext. The tenant and user are the associated data, so a
-//! sealed secret cannot be moved to another row.
-//!
-//! There is one key at a time: `homespace-ctl secrets rotate` seals everything again with a
-//! new one, so an old key opens nothing once it is replaced.
-
 use std::fmt;
 
 use aes_gcm::{
@@ -22,48 +12,29 @@ use db::{TenantId, UserId};
 use crate::AuthError;
 
 const NONCE_BYTES: usize = 12;
-/// Names what the derived key is for, so the same secret could key something else apart.
 const KEY_INFO: &[u8] = b"homespace secret box v1";
-/// What the check of a tenant's key seals: any value works, as only the key opens it.
 const CHECK_PLAIN: &[u8] = b"homespace secrets key check v1";
 
-/// The tenant's secrets key. Not `Clone`, so the key is not copied around: share it in an
-/// `Arc`.
 pub struct SecretBox {
     cipher: Aes256Gcm,
 }
 
 impl SecretBox {
-    /// The key from the configured secret, which
-    /// [`check_secret`](crate::secrets::check_secret) has accepted.
     pub fn new(secret: &str) -> Self {
         Self {
             cipher: cipher(secret),
         }
     }
 
-    /// A check for this key, to store beside what it seals: only this key opens it, so it
-    /// tells whether a configured key is the one the tenant's secrets were sealed with.
-    ///
-    /// # Errors
-    ///
-    /// [`AuthError::Sealing`], as for [`seal`](Self::seal).
     pub fn seal_check(&self, tenant: TenantId) -> Result<Vec<u8>, AuthError> {
         self.seal_with(&check_data(tenant), CHECK_PLAIN)
     }
 
-    /// Whether `sealed` is a check [`seal_check`](Self::seal_check) made with this key.
     pub fn opens_check(&self, tenant: TenantId, sealed: &[u8]) -> bool {
         self.open_with(&check_data(tenant), sealed)
             .is_ok_and(|plain| plain == CHECK_PLAIN)
     }
 
-    /// `plain`, sealed for `user` of `tenant` with the current key.
-    ///
-    /// # Errors
-    ///
-    /// [`AuthError::Sealing`] when it cannot be encrypted, which AES-GCM allows only for a
-    /// message far longer than any secret.
     pub(crate) fn seal(
         &self,
         tenant: TenantId,
@@ -73,12 +44,6 @@ impl SecretBox {
         self.seal_with(&associated_data(tenant, user), plain)
     }
 
-    /// What `seal` sealed for `user` of `tenant` with this key.
-    ///
-    /// # Errors
-    ///
-    /// [`AuthError::Unsealing`] when it does not open: it was sealed with another key, or
-    /// for another user.
     pub(crate) fn open(
         &self,
         tenant: TenantId,
@@ -123,7 +88,6 @@ impl fmt::Debug for SecretBox {
 
 fn cipher(secret: &str) -> Aes256Gcm {
     let mut key = [0u8; 32];
-    // 32 bytes is far below what HKDF-SHA256 can expand to, so this cannot fail.
     let _ = Hkdf::<Sha256>::new(None, secret.as_bytes()).expand(KEY_INFO, &mut key);
     Aes256Gcm::new(&key.into())
 }
@@ -132,7 +96,6 @@ fn associated_data(tenant: TenantId, user: UserId) -> Vec<u8> {
     format!("{tenant}:{user}").into_bytes()
 }
 
-/// The associated data of a tenant's check, which no user's id can be.
 fn check_data(tenant: TenantId) -> Vec<u8> {
     format!("{tenant}:secrets-key-check").into_bytes()
 }
@@ -184,7 +147,6 @@ mod tests {
         assert!(keys.opens_check(TenantId::DEFAULT, &check));
         assert!(!keys.opens_check(TenantId(2), &check));
         assert!(!SecretBox::new(OTHER_KEY).opens_check(TenantId::DEFAULT, &check));
-        // A user's sealed secret is no check, even with the right key.
         let sealed = keys
             .seal(TenantId::DEFAULT, UserId::new(), CHECK_PLAIN)
             .expect("seal");

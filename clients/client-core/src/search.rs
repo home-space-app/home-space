@@ -1,7 +1,5 @@
 use protocol::{NodeId, NodeKind, SearchHit};
 
-/// The folder to open for a hit: the folder itself, or the folder holding a file.
-/// `None` is the root.
 pub fn destination(hit: &SearchHit) -> Option<NodeId> {
     match hit.node.kind {
         NodeKind::Folder => Some(hit.node.id),

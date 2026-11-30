@@ -1,5 +1,3 @@
-//! A protected folder's secret and the keys derived from it.
-
 use age::x25519::{Identity, Recipient};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -12,18 +10,13 @@ use crate::{Error, Internal, Result};
 
 const NAME_KEY_INFO: &[u8] = b"home-space name key v1";
 const AGE_IDENTITY_INFO: &[u8] = b"home-space age identity v1";
-/// The Bech32 prefix of an age X25519 identity's text form.
 const AGE_SECRET_KEY_HRP: &str = "AGE-SECRET-KEY-";
 
 secret32! {
-    /// The random secret of one protected folder, wrapped by the vault key (security key) or the
-    /// password's KEK and the folder's recovery key (password), and bound to the folder's node id.
     pub struct FolderSecret;
 }
 
-/// What can wrap a folder secret: the vault key, or a password folder's KEK.
 pub trait FolderWrappingKey {
-    /// The raw key bytes.
     #[doc(hidden)]
     fn wrapping_bytes(&self) -> &[u8; 32];
 }
@@ -41,12 +34,10 @@ impl FolderWrappingKey for Kek {
 }
 
 impl FolderSecret {
-    /// A new random folder secret.
     pub fn generate() -> Self {
         Self::random()
     }
 
-    /// Wraps the secret for `folder` (the protected folder's node id).
     pub fn wrap(&self, key: &impl FolderWrappingKey, folder: &uuid::Uuid) -> Result<Vec<u8>> {
         wrap::wrap(
             key.wrapping_bytes(),
@@ -56,7 +47,6 @@ impl FolderSecret {
         )
     }
 
-    /// Opens a secret [`FolderSecret::wrap`] wrapped for `folder`.
     pub fn unwrap(
         key: &impl FolderWrappingKey,
         folder: &uuid::Uuid,
@@ -68,7 +58,6 @@ impl FolderSecret {
         Ok(secret)
     }
 
-    /// Derives the name key and the age identity.
     pub fn keys(&self) -> Result<FolderKeys> {
         let mut name_key = Zeroizing::new([0u8; 64]);
         hkdf_into(self.expose(), NAME_KEY_INFO, name_key.as_mut())?;
@@ -77,13 +66,11 @@ impl FolderSecret {
         Ok(FolderKeys { name_key, identity })
     }
 
-    /// The folder's age recipient, the public key stored on the server.
     pub fn recipient(&self) -> Result<Recipient> {
         self.keys().map(|keys| keys.recipient())
     }
 }
 
-/// age has no constructor from raw bytes, only its Bech32 text form.
 fn identity_from_bytes(bytes: &[u8; 32]) -> Result<Identity> {
     let hrp = bech32::Hrp::parse_unchecked(AGE_SECRET_KEY_HRP);
     let lower = Zeroizing::new(age_core::primitives::bech32_encode(hrp, bytes));
@@ -93,8 +80,6 @@ fn identity_from_bytes(bytes: &[u8; 32]) -> Result<Identity> {
         .map_err(|_| Error::Internal(Internal::AgeIdentity))
 }
 
-/// The keys of an unlocked folder: they open every name and every file in it. Clients hold them
-/// while the folder is unlocked and drop them on Lock, after inactivity, and when the app closes.
 pub struct FolderKeys {
     name_key: Zeroizing<[u8; 64]>,
     identity: Identity,
@@ -107,31 +92,22 @@ impl std::fmt::Debug for FolderKeys {
 }
 
 impl FolderKeys {
-    /// Seals a name for a node of `kind` in the folder `parent` (its direct parent, which may be
-    /// a subfolder of the protected folder): the text to send as the node's name.
     pub fn seal_name(&self, parent: &uuid::Uuid, kind: NodeKind, name: &str) -> Result<String> {
         names::seal(&self.name_key, parent, kind, name)
     }
 
-    /// The name a node of `kind` in `parent` was sealed from, given the name the server lists.
     pub fn open_name(&self, parent: &uuid::Uuid, kind: NodeKind, sealed: &str) -> Result<String> {
         names::open(&self.name_key, parent, kind, sealed)
     }
 
-    /// The age identity, to decrypt files. Prefer [`crate::content::decrypt`], which uses it only
-    /// to unwrap the file key.
     pub fn identity(&self) -> &Identity {
         &self.identity
     }
 
-    /// The folder's age recipient, to encrypt files to.
     pub fn recipient(&self) -> Recipient {
         self.identity.to_public()
     }
 
-    /// Checks the recipient the server lists for the folder against the one the secret derives.
-    /// Clients encrypt to the recipient without a key, so a server that swapped it could read
-    /// new uploads; clients call this whenever they have the keys, and keep the checked value.
     pub fn check_recipient(&self, listed: &str) -> Result<Recipient> {
         let ours = self.recipient();
         if ours.to_string() == listed.trim() {

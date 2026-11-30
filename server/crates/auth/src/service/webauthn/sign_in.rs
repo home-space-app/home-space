@@ -1,6 +1,3 @@
-//! Signing in with a passkey or security key: the second step after the password, a passkey
-//! sign-in on its own, and confirming it is the user before a sensitive change.
-
 use std::net::IpAddr;
 
 use uuid::Uuid;
@@ -20,8 +17,6 @@ use crate::{
 };
 
 impl AuthService {
-    /// The challenge for a passkey or security key as the second step of the sign-in
-    /// waiting with `login_token`, asked from the page of `party`. A new one replaces the last.
     pub async fn login_webauthn_options(
         &self,
         login_token: &str,
@@ -43,8 +38,6 @@ impl AuthService {
         })
     }
 
-    /// Checks the answer to the challenge of the waiting sign-in `pending` of `user`: returns
-    /// the method its session records.
     pub(in crate::service) async fn check_login_webauthn(
         &self,
         user: &User,
@@ -58,8 +51,6 @@ impl AuthService {
         self.check_assertion(user.id, origin, state, answer).await
     }
 
-    /// The challenge for confirming it is the user of `session_id` with a passkey or security
-    /// key, from the page of `party`.
     pub async fn reauth_webauthn_options(
         &self,
         user_id: UserId,
@@ -83,8 +74,6 @@ impl AuthService {
         })
     }
 
-    /// Checks the answer to a challenge of
-    /// [`reauth_webauthn_options`](Self::reauth_webauthn_options).
     pub(in crate::service) async fn check_reauth_webauthn(
         &self,
         user_id: UserId,
@@ -102,10 +91,6 @@ impl AuthService {
             .map(|_| ())
     }
 
-    /// Starts a passkey sign-in from the page of `party`: the browser offers the passkeys it
-    /// has for the site, and the answer says whose it is. Anyone may start one, and each
-    /// leaves a row until it expires, so starts are counted against `address` like the other
-    /// sign-ins started without an account.
     pub async fn passkey_start(
         &self,
         party: &RelyingParty,
@@ -116,7 +101,6 @@ impl AuthService {
             .webauthn()?
             .start_discoverable_authentication()
             .map_err(failed)?;
-        // The page decides: a button asks at once, the username field's autofill quietly.
         options.mediation = None;
         let challenge_id = random_id();
         let state = state_json(&state)?;
@@ -128,8 +112,6 @@ impl AuthService {
         })
     }
 
-    /// Finishes a passkey sign-in sent from `address`, and starts a session on `device`.
-    /// Failed answers count against the address like wrong passwords.
     pub async fn passkey_finish(
         &self,
         challenge_id: Uuid,

@@ -1,5 +1,3 @@
-//! What this server supports, so clients need no fixed limits of their own.
-
 use axum::{Json, Router, extract::State, routing::get};
 
 use protocol::Capabilities;

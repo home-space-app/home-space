@@ -1,5 +1,3 @@
-//! The text viewer: read-only until Edit, then a plain editor with Cancel and Save.
-
 use leptos::{prelude::*, task::spawn_local};
 use leptos_router::{
     NavigateOptions,
@@ -31,9 +29,7 @@ pub fn TextViewer(
     node: RwSignal<Option<Node>>,
     viewer: Viewer,
     header: ViewerHeader,
-    /// The protected folder the file is in: it is decrypted to show and encrypted to save.
-    #[prop(optional_no_strip)]
-    protected: Option<NodeId>,
+    #[prop(optional_no_strip)] protected: Option<NodeId>,
 ) -> impl IntoView {
     let doc = RwSignal::new(None::<TextDoc>);
     let mode = RwSignal::new(Mode::Read);
@@ -41,7 +37,6 @@ pub fn TextViewer(
     let saving = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
     let changed_elsewhere = RwSignal::new(false);
-    // The content shown, as the hash of the version it came from.
     let shown = StoredValue::new(None::<Option<String>>);
 
     let guard = leave_guard::use_leave_guard();
@@ -59,8 +54,6 @@ pub fn TextViewer(
     let discard = Callback::new(move |()| {
         if let Some(path) = guard.take() {
             mode.set(Mode::Read);
-            // Closing the popup leaves the page under it where it was; another page starts at
-            // its top.
             let options = NavigateOptions {
                 scroll: !pathname.with_untracked(|current| route::is_on_page(&path, current)),
                 ..NavigateOptions::default()

@@ -1,6 +1,3 @@
-//! Where an app's browser sign-in lands (`/authorize?flow=…`): the user signs in here if they
-//! have not, then lets the app in or turns it away, and the browser goes back to the app.
-
 use leptos::{prelude::*, task::spawn_local};
 use leptos_router::{components::Redirect, hooks::use_query_map};
 
@@ -18,10 +15,8 @@ const MISSING_MESSAGE: &str = "This link is incomplete. Start signing in again i
 const APPROVED_MESSAGE: &str = "You are signed in. You can close this tab and go back to the app.";
 const DENIED_MESSAGE: &str = "The app was not signed in. You can close this tab.";
 const NO_WAY_BACK_MESSAGE: &str = "Could not go back to the app.";
-/// How long the tab stays open once the app is signed in.
 const CLOSE_AFTER_MS: u32 = 4_000;
 
-/// How far the user is with the app's request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Step {
     Loading,
@@ -48,7 +43,6 @@ pub fn AuthorizePage(auth: Auth) -> impl IntoView {
     let step = RwSignal::new(Step::Loading);
     let this_page = format!("{}?flow={flow}", paths::WEB_AUTHORIZE);
 
-    // Once signed in (again), ask the server which app is waiting.
     let load = flow.clone();
     Effect::new(move |_| {
         if auth.user.with(Option::is_some) && step.get_untracked() == Step::Loading {
@@ -78,7 +72,6 @@ pub fn AuthorizePage(auth: Auth) -> impl IntoView {
     };
 
     view! {
-        // Signed out: sign in first, whichever way, and come back here.
         {move || {
             auth.user
                 .with(Option::is_none)
@@ -109,7 +102,6 @@ fn Card(children: Children) -> impl IntoView {
     }
 }
 
-/// The question about the app, the buttons that answer it, and how it went.
 #[component]
 fn Question(
     auth: Auth,
@@ -122,7 +114,6 @@ fn Question(
     });
     let asking = move || matches!(step.get(), Step::Asking(_) | Step::Sending);
     let sending = move || step.get() == Step::Sending;
-    // Kept while the answer is sent, when the step no longer holds it.
     let asked = RwSignal::new(None::<BrowserLoginFlow>);
     Effect::new(move |_| {
         if let Step::Asking(flow) = step.get() {
@@ -204,8 +195,6 @@ fn Question(
     }
 }
 
-/// Whether `flow` looks like an id the server hands out: base64url and nothing else, so it
-/// can go back into this page's URL as it is.
 fn is_flow_id(flow: &str) -> bool {
     !flow.is_empty()
         && flow
@@ -213,8 +202,6 @@ fn is_flow_id(flow: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Which kind of app is asking, from where the server sends its answer: the one thing about
-/// the app its request cannot make up, unlike the device name.
 fn app_kind(flow: &BrowserLoginFlow) -> &'static str {
     match flow.app {
         BrowserLoginApp::Desktop => "The Home Space desktop app",
@@ -222,7 +209,6 @@ fn app_kind(flow: &BrowserLoginFlow) -> &'static str {
     }
 }
 
-/// Sends the browser to the app's redirect, which hands the app its code or the refusal.
 fn go_back_to_app(redirect: &str, approved: bool) -> Step {
     let sent = web_sys::window().is_some_and(|window| window.location().replace(redirect).is_ok());
     match (sent, approved) {
@@ -235,9 +221,6 @@ fn go_back_to_app(redirect: &str, approved: bool) -> Step {
     }
 }
 
-/// Closes this tab a moment after the app got its sign-in, where the browser lets a page close
-/// its own tab (one the app opened and that is one page deep); otherwise the tab stays and
-/// says it can be closed.
 fn close_soon() {
     spawn_local(async {
         gloo_timers::future::TimeoutFuture::new(CLOSE_AFTER_MS).await;
@@ -247,7 +230,6 @@ fn close_soon() {
     });
 }
 
-/// A failed call as the user reads it; an ended session sends them to sign in again.
 fn message(auth: Auth, err: &ApiError) -> String {
     match err {
         ApiError::Api {

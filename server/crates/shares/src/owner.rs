@@ -1,5 +1,3 @@
-//! What owners do with their shares.
-
 use std::collections::HashSet;
 
 use uuid::Uuid;
@@ -12,8 +10,6 @@ use protocol::{CreateShare, UpdateShare};
 use crate::{ShareDetails, ShareError, ShareService};
 
 impl ShareService {
-    /// Shares the owner's items through a link, or with named users when the request names
-    /// any. The request's own limits were checked when it was read.
     pub async fn create(
         &self,
         owner: UserId,
@@ -60,7 +56,6 @@ impl ShareService {
             .into())
     }
 
-    /// The owner's shares, or only those holding `node` when one is named.
     pub async fn list(
         &self,
         owner: UserId,
@@ -70,8 +65,6 @@ impl ShareService {
         self.all_details(shares).await
     }
 
-    /// Changes a share. A link takes a password but no recipients, a share with users the
-    /// other way round.
     pub async fn update(
         &self,
         owner: UserId,
@@ -115,7 +108,6 @@ impl ShareService {
             .ok_or(ShareError::NotFound)
     }
 
-    /// `shares` with their live items and recipients.
     async fn all_details(&self, shares: Vec<OwnedShare>) -> Result<Vec<ShareDetails>, ShareError> {
         let ids: Vec<Uuid> = shares.iter().map(|share| share.id).collect();
         let mut items = self.db.share_items(&ids).await?;
@@ -131,13 +123,11 @@ impl ShareService {
     }
 }
 
-/// `ids` without repeats, in their first order.
 fn unique<T: Copy + Eq + std::hash::Hash>(ids: &[T]) -> Vec<T> {
     let mut seen = HashSet::new();
     ids.iter().copied().filter(|id| seen.insert(*id)).collect()
 }
 
-/// `recipients` without repeats; refuses the owner. Their number was checked with the request.
 fn recipients(owner: UserId, recipients: &[UserId]) -> Result<Vec<UserId>, ShareError> {
     let recipients = unique(recipients);
     if recipients.contains(&owner) {

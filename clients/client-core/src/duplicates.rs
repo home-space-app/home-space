@@ -1,5 +1,3 @@
-//! The duplicates page: its words, and picking the copies to bin.
-
 use protocol::{DuplicateGroup, Node, NodeId};
 
 use crate::format::human_size;
@@ -15,7 +13,6 @@ pub const KEEP_ONLY_THIS: &str = "Keep only this";
 pub const SHOW_IN_FOLDER: &str = "Show in folder";
 pub const OPEN: &str = "Open";
 
-/// `2 copies`, `3 copies`.
 pub fn copies(count: usize) -> String {
     match count {
         1 => "1 copy".to_owned(),
@@ -23,7 +20,6 @@ pub fn copies(count: usize) -> String {
     }
 }
 
-/// `1.5 KB each · 3 KB wasted`.
 pub fn group_summary(group: &DuplicateGroup) -> String {
     format!(
         "{} each · {} wasted",
@@ -32,12 +28,10 @@ pub fn group_summary(group: &DuplicateGroup) -> String {
     )
 }
 
-/// `Version 2 of report.txt`.
 pub fn version_of(version: i32, source: &Node) -> String {
     format!("Version {version} of {}", source.name)
 }
 
-/// Every copy in the group but `keep`.
 pub fn others(group: &DuplicateGroup, keep: NodeId) -> Vec<Node> {
     group
         .files

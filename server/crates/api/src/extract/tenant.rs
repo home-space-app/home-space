@@ -12,8 +12,6 @@ use crate::{ApiError, AppState, Resolved, TenantContext};
 
 const FORWARDED_HOST: &str = "x-forwarded-host";
 
-/// The tenant a request was sent to, by its `Host`. A host no tenant answers on is refused
-/// with 421 and a tenant that is not serving with 503, both without naming any tenant.
 #[derive(Clone, Debug)]
 pub struct Tenant(pub Arc<TenantContext>);
 
@@ -26,7 +24,6 @@ impl Deref for Tenant {
 }
 
 impl Tenant {
-    /// Who is asking: the user of a ticket for `request`, or of the request's own sign-in.
     pub async fn caller(
         &self,
         headers: &HeaderMap,
@@ -47,7 +44,6 @@ impl FromRequestParts<AppState> for Tenant {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        // Several extractors of one request need it; the host is looked up once.
         if let Some(tenant) = parts.extensions.get::<Self>() {
             return Ok(tenant.clone());
         }
@@ -68,8 +64,6 @@ impl FromRequestParts<AppState> for Tenant {
     }
 }
 
-/// The host a request was sent to: what the nearest proxy names in `X-Forwarded-Host` when
-/// proxies are trusted, else `Host`, else the authority of an HTTP/2 request.
 fn request_host(parts: &Parts, trust_forwarded: bool) -> Option<&str> {
     if trust_forwarded && let Some(hosts) = last_header(&parts.headers, FORWARDED_HOST) {
         return Some(last_entry(hosts));

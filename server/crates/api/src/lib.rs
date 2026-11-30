@@ -1,5 +1,3 @@
-//! HTTP and websocket API for home-space.
-
 mod browser;
 mod dispatch;
 mod error;
@@ -32,7 +30,6 @@ use tracing::info_span;
 
 const INDEX_FILE: &str = "index.html";
 
-/// Builds the application router with all routes mounted under `/api/v1`.
 pub fn router(state: AppState) -> Router {
     finish(api(state), WebPolicy::default())
 }
@@ -48,8 +45,6 @@ fn api(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Wraps every route of `router` in what all responses get: the security headers and a trace
-/// span. It comes last, because a layer only covers the routes that exist when it is added.
 fn finish(router: Router, web: WebPolicy) -> Router {
     router
         .layer(from_fn(error::with_instance))
@@ -67,9 +62,6 @@ fn finish(router: Router, web: WebPolicy) -> Router {
         )
 }
 
-/// Like [`router`], but also serves the single-page web client from `web_root`.
-///
-/// Unknown paths outside the API fall back to `index.html` for client-side routing.
 pub fn router_with_web(mut state: AppState, web_root: &Path) -> Router {
     state.serves_web = true;
     let index = web_root.join(INDEX_FILE);

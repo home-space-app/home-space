@@ -6,7 +6,6 @@ fn keys(secret: &[u8]) -> Keys {
     Keys::new(TenantId::DEFAULT, secret.to_vec())
 }
 
-/// The keys of another tenant that was given the same secret.
 fn other_tenant(secret: &[u8]) -> Keys {
     Keys::new(TenantId(2), secret.to_vec())
 }
@@ -197,7 +196,6 @@ fn access_token_is_not_a_ticket() {
     assert!(decode_ticket(&keys(SECRET), &token, "events").is_err());
 }
 
-/// A token shaped exactly like an access token is still refused under another `typ`.
 #[test]
 fn access_token_of_another_type_is_rejected() {
     let now = OffsetDateTime::now_utc().unix_timestamp();

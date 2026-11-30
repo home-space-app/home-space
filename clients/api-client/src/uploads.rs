@@ -1,5 +1,3 @@
-//! Resumable chunked uploads (`/uploads`).
-
 use protocol::{CreateUpload, UploadSession, paths};
 use uuid::Uuid;
 
@@ -8,24 +6,20 @@ use protocol::{ChunkResult, Node};
 
 use crate::{ApiError, Client, client::expect_success};
 
-/// How often one chunk is retried before the upload gives up.
 #[cfg(not(target_arch = "wasm32"))]
 const CHUNK_RETRIES: u32 = 5;
 
 impl Client {
-    /// Starts a resumable upload.
     pub async fn create_upload(&self, request: &CreateUpload) -> Result<UploadSession, ApiError> {
         self.send_json(|| self.http().post(self.url(paths::UPLOADS)).json(request))
             .await
     }
 
-    /// Where a resumable upload stands; the next chunk starts at its `offset`.
     pub async fn upload_status(&self, id: Uuid) -> Result<UploadSession, ApiError> {
         self.send_json(|| self.http().get(self.url(&paths::upload(id))))
             .await
     }
 
-    /// Abandons a resumable upload and the bytes it has received.
     pub async fn cancel_upload(&self, id: Uuid) -> Result<(), ApiError> {
         let response = self
             .send(|| self.http().delete(self.url(&paths::upload(id))))
@@ -33,7 +27,6 @@ impl Client {
         expect_success(response).await
     }
 
-    /// Sends the chunk of a resumable upload that starts at `offset`.
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn upload_chunk(
         &self,
@@ -41,7 +34,6 @@ impl Client {
         offset: u64,
         chunk: Vec<u8>,
     ) -> Result<ChunkResult, ApiError> {
-        // Shared, so a retried request does not copy the chunk again.
         let chunk = bytes::Bytes::from(chunk);
         self.send_json(|| {
             self.http()
@@ -52,9 +44,6 @@ impl Client {
         .await
     }
 
-    /// Stores `bytes` as the content of file `id`, changed now; the previous content becomes a
-    /// version. Content up to the server's chunk size goes in one request, larger content in
-    /// resumable chunks, so no request outgrows what a proxy in front of the server accepts.
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn replace_with_bytes(
         &self,
@@ -84,8 +73,6 @@ impl Client {
         self.upload_bytes(&request, &bytes).await
     }
 
-    /// Uploads `bytes`, which `request.size` counts, as `request` says, in resumable chunks, and
-    /// returns the stored file.
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn upload_bytes(
         &self,
@@ -107,11 +94,6 @@ impl Client {
         .await
     }
 
-    /// Uploads `request.size` bytes in chunks, retrying each chunk from the server's offset
-    /// after a failure, and returns the stored file.
-    ///
-    /// `read(offset, len)` returns the `len` bytes of the content starting at `offset`;
-    /// `progress` gets the number of bytes the server has after every chunk.
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn upload_resumable<R, Fut, P>(
         &self,
@@ -134,9 +116,6 @@ impl Client {
         result
     }
 
-    /// Sends the rest of the `size` bytes of `session`, from its offset, retrying each chunk
-    /// like [`Client::upload_resumable`], and returns the stored file. A failed upload is not
-    /// cancelled, so it can be continued later from [`Client::upload_status`].
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn continue_upload<R, Fut, P>(
         &self,
@@ -155,9 +134,6 @@ impl Client {
             .ok_or_else(|| ApiError::Transport("the upload ended without a file".to_owned()))
     }
 
-    /// Uploads the `size` bytes of the file `item` of a transfer the user is sending, in chunks
-    /// retried like [`Client::upload_resumable`]. The file becomes part of the transfer, never
-    /// a node; a failed upload is cancelled.
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn upload_transfer_item<R, Fut, P>(
         &self,
@@ -194,11 +170,6 @@ impl Client {
         result.map(drop)
     }
 
-    /// Sends chunks of `session` from its offset until the upload ends as `ends` says: with
-    /// the stored node, or once the server has all `size` bytes (answering `None`).
-    ///
-    /// Each chunk is read just before it is sent, never ahead: a `read` that refuses, as when
-    /// the caller was told to stop, stops the upload before the next chunk goes out.
     #[cfg(not(target_arch = "wasm32"))]
     async fn send_chunks<R, Fut, P>(
         &self,
@@ -249,13 +220,10 @@ impl Client {
     }
 }
 
-/// How the server says a chunked upload is complete.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ends {
-    /// The last chunk answers the stored node.
     WithNode,
-    /// A file of a transfer never becomes a node: it is complete once all its bytes are in.
     AtSize,
 }
 
@@ -299,7 +267,6 @@ mod tests {
         })
     }
 
-    /// Accepts chunks in order, failing the second request once like a dropped connection.
     struct Chunks {
         size: u64,
         received: Arc<std::sync::Mutex<Vec<u8>>>,
@@ -446,7 +413,6 @@ mod tests {
         assert_eq!(*sent.lock().expect("lock"), [6]);
     }
 
-    /// A server that keeps only the first `keep` bytes of every chunk it is sent.
     fn keeping(keep: usize, size: u64, received: Arc<std::sync::Mutex<Vec<u8>>>) -> impl Respond {
         move |request: &Request| {
             let mut received = received.lock().expect("lock");
@@ -540,7 +506,6 @@ mod tests {
                         }
                     }
                 },
-                // Told to stop while the first chunk was on its way.
                 |_| stop.store(true, std::sync::atomic::Ordering::Relaxed),
             )
             .await;

@@ -47,8 +47,6 @@ async fn restore(
         .trash
         .restore(user.actor(), &request.ids, request.on_conflict)
         .await?;
-    // What goes back into a password folder keeps its sealed name; see the recycle bin in
-    // docs/todo/protected-folders.md.
     Ok(Json(move_response(batch)))
 }
 

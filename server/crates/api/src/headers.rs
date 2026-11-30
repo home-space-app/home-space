@@ -1,6 +1,3 @@
-//! Response headers that limit what a bug elsewhere can do: what a page may load and run,
-//! who may frame it, and what browsers and proxies may keep.
-
 use std::{path::Path, sync::Arc};
 
 use axum::{
@@ -19,13 +16,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use protocol::paths::API_PREFIX;
 use sha2::{Digest, Sha256};
 
-/// API responses are data, never a page: nothing in them may load or run anything.
 const API_POLICY: &str = "default-src 'none'; frame-ancestors 'none'";
-/// The web client: everything comes from this server. WebAssembly needs `wasm-unsafe-eval`,
-/// and the client sets element styles (the width of a meter), hence `unsafe-inline` for styles
-/// only. The scripts written into `index.html` itself are allowed by their hashes, which
-/// [`web_policy`] puts in place of `{hashes}`. Besides this server, it may only connect to
-/// GitHub's API, which it asks for the latest release to tell administrators about updates.
 const WEB_POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'{hashes}; \
     connect-src 'self' https://api.github.com; \
     style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; \
@@ -35,13 +26,10 @@ const SCRIPT_OPEN: &str = "<script";
 const SCRIPT_CLOSE: &str = "</script>";
 const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
 
-/// The content security policy sent with the web client's files.
 #[derive(Clone, Debug)]
 pub struct WebPolicy(Arc<HeaderValue>);
 
 impl WebPolicy {
-    /// The policy for the web client whose page is `index`: its inline scripts may run, and no
-    /// others. A page that cannot be read gets the policy without any inline script.
     pub fn for_index(index: &Path) -> Self {
         let html = std::fs::read_to_string(index).unwrap_or_else(|err| {
             tracing::warn!(path = %index.display(), error = %err, "cannot read the web client's page");
@@ -52,9 +40,8 @@ impl WebPolicy {
 
     fn for_html(html: &str) -> Self {
         let policy = web_policy(html);
-        let value = HeaderValue::from_str(&policy)
-            // Hashes are base64 and the rest is constant, so this cannot fail.
-            .unwrap_or_else(|_| HeaderValue::from_static(API_POLICY));
+        let value =
+            HeaderValue::from_str(&policy).unwrap_or_else(|_| HeaderValue::from_static(API_POLICY));
         Self(Arc::new(value))
     }
 }
@@ -72,7 +59,6 @@ fn web_policy(html: &str) -> String {
     WEB_POLICY.replace(HASHES_PLACEHOLDER, &hashes)
 }
 
-/// The text of every script written into the page itself, as opposed to loaded with `src`.
 fn inline_scripts(html: &str) -> impl Iterator<Item = &str> {
     let mut rest = html;
     std::iter::from_fn(move || {
@@ -88,7 +74,6 @@ fn inline_scripts(html: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// Adds the security headers to every response, keeping any a handler set itself.
 pub async fn secure(web: WebPolicy, request: Request, next: Next) -> Response {
     let is_api = request.uri().path().starts_with(API_PREFIX);
     let mut response = next.run(request).await;
@@ -109,7 +94,6 @@ pub async fn secure(web: WebPolicy, request: Request, next: Next) -> Response {
         .entry(REFERRER_POLICY)
         .or_insert(HeaderValue::from_static("no-referrer"));
     if is_api {
-        // Tokens, tickets and the user's files: nothing here belongs in a cache.
         headers.entry(CACHE_CONTROL).or_insert(NO_STORE);
     }
     response

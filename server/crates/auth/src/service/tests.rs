@@ -237,7 +237,6 @@ async fn wrong(auth: &AuthService, username: &str) -> Result<TokenPair, AuthErro
     auth.login(username, "wrong-password", None).await
 }
 
-/// Ends the current wait, as if it had passed.
 async fn wait_out(pool: &PgPool) {
     sqlx::query("UPDATE login_attempts SET blocked_until = now() - interval '1 second'")
         .execute(pool)
@@ -341,17 +340,13 @@ async fn wrong_passwords_from_elsewhere_do_not_lock_the_owner_out(pool: PgPool) 
             .await
             .expect_err("wrong");
     }
-    // The guesser is held up, even with the right password...
     retry_after(auth.login_from("alice", "password-1", None, attacker).await);
-    // ...and the owner, somewhere else, is not.
     auth.login_from("alice", "password-1", None, address("192.0.2.1"))
         .await
         .expect("owner");
-    // The owner signing in does not give the guesser a fresh start.
     retry_after(auth.login_from("alice", "password-1", None, attacker).await);
 }
 
-/// Wrong passwords from `address`, each for a username not tried before.
 async fn flood(auth: &AuthService, address: Option<IpAddr>) {
     for attempt in 0..FREE_ADDRESS_FAILURES {
         let result = auth
@@ -388,11 +383,8 @@ async fn an_address_trying_a_new_username_each_time_has_to_wait(pool: PgPool) {
             .await,
     );
     assert!((29..=31).contains(&wait), "{wait}");
-    // Not even the right password of a real user is checked from there...
     retry_after(auth.login_from("alice", "password-1", None, flooder).await);
-    // ...nothing more is stored for what is refused...
     assert_eq!(stored_attempts(&pool).await, stored);
-    // ...and everyone else signs in as before.
     auth.login_from("alice", "password-1", None, address("192.0.2.1"))
         .await
         .expect("owner");
@@ -425,11 +417,9 @@ async fn only_wrong_passwords_count_against_an_address(pool: PgPool) {
             .await
             .expect_err("wrong");
     }
-    // Trying again while the username waits checks no password...
     for _ in 0..FREE_ADDRESS_FAILURES {
         retry_after(auth.login_from("alice", "password-1", None, home).await);
     }
-    // ...and neither does a sign-in that works, however often.
     for _ in 0..3 {
         auth.login_from("bob", "password-2", None, home)
             .await
@@ -492,12 +482,10 @@ async fn a_known_device_can_sign_in_while_its_address_is_blocked(pool: PgPool) {
     }
     retry_after(auth.login_from("alice", "password-1", None, shared).await);
 
-    // A device id alice never signed in from does not get around the block...
     retry_after(
         auth.login_from("alice", "password-1", Some(&laptop()), shared)
             .await,
     );
-    // ...and her phone does.
     auth.login_from("alice", "password-1", Some(&phone), shared)
         .await
         .expect("known device");
@@ -588,7 +576,6 @@ async fn a_ticket_works_once(pool: PgPool) {
         auth.verify_ticket(&first, &TicketRequest::Events).await,
         Err(AuthError::InvalidCredentials)
     ));
-    // Another ticket of the same session and scope is its own ticket.
     assert!(
         auth.verify_ticket(&second, &TicketRequest::Events)
             .await
@@ -826,7 +813,6 @@ async fn a_shared_token_sent_twice_at_once_keeps_the_session(pool: PgPool) {
         .refresh_shared(&first.refresh_token)
         .await
         .expect("the tab that came second");
-    // It gets into the session, but only the first tab was handed the next token.
     assert!(late.refresh_token.is_empty());
     assert!(auth.verify_access(&late.access_token).await.is_ok());
     assert!(auth.refresh_shared(&second.refresh_token).await.is_ok());
@@ -884,8 +870,6 @@ async fn logout_revokes_the_session(pool: PgPool) {
 async fn unchecked_logins_do_not_block_the_username_or_address(pool: PgPool) {
     let auth = service(pool.clone());
     auth.create_user("alice", "password-1").await.expect("user");
-    // A closed semaphore refuses hashing immediately through the same Busy path as
-    // a timeout. Restore capacity after three unchecked attempts.
     auth.hasher.slots.close();
     let home = address("192.0.2.1");
     for _ in 0..3 {

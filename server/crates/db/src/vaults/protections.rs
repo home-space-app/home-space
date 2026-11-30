@@ -1,5 +1,3 @@
-//! Protecting a folder, its state, and the lock that holds a user's protections in place.
-
 use protocol::ProtectionState;
 use sqlx::PgConnection;
 
@@ -9,11 +7,8 @@ use super::{
 };
 use crate::{Db, DbError, NodeId, Tx, UserId};
 
-/// The class of the advisory locks that hold one user's folder protections in place; the user
-/// is the second key.
 const PROTECTIONS_LOCK: i32 = 0x7072_6f74;
 
-/// The columns of a [`StoredProtection`].
 macro_rules! protection_columns {
     () => {
         "node_id, lock, wrapped_secret, epoch, recovery_wrapped_secret, kdf_salt, \
@@ -27,7 +22,6 @@ macro_rules! protection_select {
     };
 }
 
-/// A recursive CTE `subtree (id)`: the node `$1` and everything below it.
 macro_rules! subtree {
     () => {
         "WITH RECURSIVE subtree AS ( \
@@ -39,7 +33,6 @@ macro_rules! subtree {
 }
 
 impl Db {
-    /// The user's protected folders, oldest first.
     pub async fn protected_folders(&self, user: UserId) -> Result<Vec<StoredProtection>, DbError> {
         let folders = sqlx::query_as::<_, StoredProtection>(concat!(
             protection_select!(),
@@ -51,7 +44,6 @@ impl Db {
         Ok(folders)
     }
 
-    /// The protected folder `node`, if it is one of the user's.
     pub async fn protected_folder(
         &self,
         user: UserId,
@@ -68,9 +60,6 @@ impl Db {
         Ok(folder)
     }
 
-    /// Protects the user's folder `node`. An empty folder is protected at once; one with
-    /// content waits in `protecting` until the client replaced it with its encrypted form. The
-    /// folder and everything in it stop being shared and leave the search index.
     pub async fn protect_folder(
         &self,
         user: UserId,
@@ -143,8 +132,6 @@ impl Db {
         Ok(stored)
     }
 
-    /// Stores the password folder `node`'s secret wrapped for a new password, and for a new
-    /// recovery key when given. `NotFound` unless it is one of the user's password folders.
     pub async fn set_folder_password(
         &self,
         user: UserId,
@@ -171,8 +158,6 @@ impl Db {
         changed.ok_or(DbError::NotFound)
     }
 
-    /// Moves the protected folder `node` from state `from` to `to`. `NotFound` if it is not
-    /// one of the user's, `Stale` when it is not in `from`.
     pub async fn set_protection_state(
         &self,
         user: UserId,
@@ -207,8 +192,6 @@ impl Db {
         Ok(changed)
     }
 
-    /// Forgets that `node` is protected, while it is in one of the states `from`. `NotFound`
-    /// if it is not one of the user's protected folders, `Stale` when it is in another state.
     pub async fn remove_protection(
         &self,
         user: UserId,
@@ -237,10 +220,6 @@ impl Db {
 }
 
 impl Tx {
-    /// Keeps which of the owner's folders are protected as it is until the transaction ends.
-    /// Moves take it first, before any row lock, then check with [`Tx::protected_folder_of`]
-    /// that nothing crosses a protected folder's edge. Moves do not wait for each other;
-    /// protecting a folder waits for the moves in progress, and they for it.
     pub async fn hold_protections(&mut self) -> Result<(), DbError> {
         sqlx::query("SELECT pg_advisory_xact_lock_shared($1, hashtext($2::text))")
             .bind(PROTECTIONS_LOCK)
@@ -251,9 +230,6 @@ impl Tx {
     }
 }
 
-/// Takes `user`'s protections for the transaction, once the stores holding them (see
-/// [`Tx::hold_protections`]) are done. First in the transaction, before any row lock, so that
-/// it never waits for a store that waits for it.
 async fn lock_protections(conn: &mut PgConnection, user: UserId) -> Result<(), DbError> {
     sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::text))")
         .bind(PROTECTIONS_LOCK)
@@ -263,8 +239,6 @@ async fn lock_protections(conn: &mut PgConnection, user: UserId) -> Result<(), D
     Ok(())
 }
 
-/// Why `node` cannot be protected, if it cannot: not a live folder of the user, a special
-/// folder or one holding one, or protection overlapping. Locks the folder's row.
 async fn protection_refusal(
     tx: &mut PgConnection,
     user: UserId,
@@ -303,7 +277,6 @@ async fn protection_refusal(
     Ok(None)
 }
 
-/// The protected folder that is `node` or holds it, with its state.
 async fn enclosing_protection(
     conn: &mut PgConnection,
     user: UserId,
@@ -324,7 +297,6 @@ async fn enclosing_protection(
     Ok(found)
 }
 
-/// Whether `node` is protected, or a folder in it is.
 async fn overlaps_protection(conn: &mut PgConnection, node: NodeId) -> Result<bool, DbError> {
     let overlaps = sqlx::query_scalar(concat!(
         subtree!(),
@@ -336,8 +308,6 @@ async fn overlaps_protection(conn: &mut PgConnection, node: NodeId) -> Result<bo
     Ok(overlaps)
 }
 
-/// Ends the sharing of `node` and everything in it: their share items go, and shares left with
-/// none.
 async fn unshare_subtree(
     conn: &mut PgConnection,
     user: UserId,

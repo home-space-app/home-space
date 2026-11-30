@@ -1,5 +1,3 @@
-//! What a session remembers of its sign-in, and confirming it is the user again.
-
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
@@ -29,7 +27,6 @@ async fn authentication(auth: &AuthService, grant: &Grant) -> db::Authentication
         .expect("authentication")
 }
 
-/// Moves the last proof of `grant`'s user back by `minutes`.
 async fn age(pool: &PgPool, grant: &Grant, minutes: i32) {
     sqlx::query(
         "UPDATE sessions SET authenticated_at = now() - make_interval(mins => $2) WHERE id = $1",
@@ -202,7 +199,6 @@ async fn an_app_let_in_from_the_browser_signed_in_as_the_browser_did(pool: PgPoo
     );
 }
 
-/// Gives `user` a security key, a second factor; returns its id.
 async fn add_key(auth: &AuthService, user: UserId) -> Uuid {
     let id = Uuid::now_v7();
     let key = NewCredential {
@@ -220,7 +216,6 @@ async fn add_key(auth: &AuthService, user: UserId) -> Uuid {
     id
 }
 
-/// A session of `user` that signed in just now with `methods`.
 async fn session_with(auth: &AuthService, user: UserId, methods: &[&str]) -> Grant {
     let pair = auth
         .sessions
@@ -230,7 +225,6 @@ async fn session_with(auth: &AuthService, user: UserId, methods: &[&str]) -> Gra
     grant_of(auth, &pair).await
 }
 
-/// Moves the last proof with a second factor of `grant`'s user back by `minutes`.
 async fn age_second_factor(pool: &PgPool, grant: &Grant, minutes: i32) {
     sqlx::query(
         "UPDATE sessions SET second_factor_at = now() - make_interval(mins => $2) WHERE id = $1",
@@ -263,8 +257,6 @@ async fn without_a_second_factor_the_password_confirms_changing_how_one_signs_in
         .expect("recent again");
 }
 
-/// Security: with a second factor, the password alone, even just given, does not allow
-/// changing how the account signs in; a proof with the second factor does.
 #[sqlx::test(migrations = "../../migrations")]
 async fn with_a_second_factor_changing_how_one_signs_in_needs_it(pool: PgPool) {
     let auth = service(pool.clone());
@@ -331,8 +323,6 @@ async fn a_sign_in_with_the_second_factor_counts_for_ten_minutes(pool: PgPool) {
     );
 }
 
-/// Security: removing a second factor ends the sessions that may have signed in with it,
-/// all but the one asking.
 #[sqlx::test(migrations = "../../migrations")]
 async fn removing_a_key_ends_the_other_sessions(pool: PgPool) {
     let auth = service(pool);

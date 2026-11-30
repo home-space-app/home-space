@@ -1,11 +1,8 @@
-//! Words for device visibility and transfers, shared by the clients.
-
 use protocol::{Device, DeviceVisibility, TransferState, TransferSummary, UserId};
 use time::{Duration, OffsetDateTime};
 
 use crate::{format::human_size, labels::files, uri_list::is_uri_list};
 
-/// The visibilities in the order the clients offer them.
 pub const VISIBILITIES: [DeviceVisibility; 4] = [
     DeviceVisibility::Owner,
     DeviceVisibility::Hidden,
@@ -13,7 +10,6 @@ pub const VISIBILITIES: [DeviceVisibility; 4] = [
     DeviceVisibility::Everyone,
 ];
 
-/// The name of a visibility, as a choice.
 pub fn visibility_title(visibility: DeviceVisibility) -> &'static str {
     match visibility {
         DeviceVisibility::Owner => "Only you",
@@ -23,7 +19,6 @@ pub fn visibility_title(visibility: DeviceVisibility) -> &'static str {
     }
 }
 
-/// What a visibility means, under its name.
 pub fn visibility_hint(visibility: DeviceVisibility) -> &'static str {
     match visibility {
         DeviceVisibility::Owner => "Only you can send files to it. New devices start here.",
@@ -33,7 +28,6 @@ pub fn visibility_hint(visibility: DeviceVisibility) -> &'static str {
     }
 }
 
-/// Who can send to a device, for a list: `Only you`, `Hidden`, `Everyone` or the names.
 pub fn visible_to(device: &Device) -> String {
     match device.visibility {
         DeviceVisibility::Owner => "Only you".to_owned(),
@@ -49,7 +43,6 @@ pub fn visible_to(device: &Device) -> String {
     }
 }
 
-/// What a transfer holds: `report.pdf`, `Photos — 124 files`, `3 files` or `Link`.
 pub fn transfer_name(transfer: &TransferSummary) -> String {
     if is_uri_list(transfer) {
         return "Link".to_owned();
@@ -61,13 +54,10 @@ pub fn transfer_name(transfer: &TransferSummary) -> String {
     }
 }
 
-/// The size of a transfer, e.g. `12.0 MB`.
 pub fn transfer_size(transfer: &TransferSummary) -> String {
     human_size(i64::try_from(transfer.total_bytes).unwrap_or(i64::MAX))
 }
 
-/// Where an incoming transfer comes from: `From Pixel 9`, or `From dana · MacBook` when another
-/// user sent it.
 pub fn transfer_from(transfer: &TransferSummary, me: UserId) -> String {
     let device = transfer.sender_device_name.as_deref();
     match (transfer.sender.id == me, device) {
@@ -78,7 +68,6 @@ pub fn transfer_from(transfer: &TransferSummary, me: UserId) -> String {
     }
 }
 
-/// Where an outgoing transfer goes: `To Pixel 9`, or `To dana · Phone`.
 pub fn transfer_to(transfer: &TransferSummary, me: UserId) -> String {
     let device = &transfer.recipient_device_name;
     if transfer.recipient.id == me {
@@ -88,7 +77,6 @@ pub fn transfer_to(transfer: &TransferSummary, me: UserId) -> String {
     }
 }
 
-/// How long until `at`, e.g. `in 5 h`, `in 40 min`, `in 2 days`.
 pub fn time_left(at: OffsetDateTime, now: OffsetDateTime) -> String {
     let left = at - now;
     if left <= Duration::ZERO {
@@ -102,7 +90,6 @@ pub fn time_left(at: OffsetDateTime, now: OffsetDateTime) -> String {
     }
 }
 
-/// The headline of a transfer that just arrived: `dana’s MacBook sent you 3 files`.
 pub fn received_title(transfer: &TransferSummary, me: UserId) -> String {
     let what = if is_uri_list(transfer) {
         "a link".to_owned()
@@ -120,7 +107,6 @@ pub fn received_title(transfer: &TransferSummary, me: UserId) -> String {
     }
 }
 
-/// The line under [`received_title`]: `12.0 MB · downloads as one zip · expires in 23 h`.
 pub fn received_detail(transfer: &TransferSummary, now: OffsetDateTime) -> String {
     let size = transfer_size(transfer);
     let left = time_left(transfer.expires_at, now);
@@ -133,12 +119,10 @@ pub fn received_detail(transfer: &TransferSummary, now: OffsetDateTime) -> Strin
     }
 }
 
-/// Whether a transfer is one file, downloaded as is; anything else comes as a zip.
 pub fn is_single_file(transfer: &TransferSummary) -> bool {
     transfer.item_count == 1 && transfer.file_count == 1
 }
 
-/// The file name a browser saves a transfer under: its one file, or the zip the server makes.
 pub fn download_name(transfer: &TransferSummary) -> String {
     let base = match &transfer.name {
         Some(name) => name.rsplit('/').next().unwrap_or(name).to_owned(),
@@ -151,7 +135,6 @@ pub fn download_name(transfer: &TransferSummary) -> String {
     }
 }
 
-/// The state of a transfer, e.g. `Waiting · 23 h left` or `Downloaded`.
 pub fn transfer_state(
     state: TransferState,
     expires_at: OffsetDateTime,

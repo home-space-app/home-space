@@ -13,11 +13,8 @@ use crate::{
     protected, theme, tray,
 };
 
-/// How long a start at login waits for the desktop's tray before it opens the window instead.
 const TRAY_WAIT_AT_START: Duration = Duration::from_secs(15);
-/// How long the window stays closed once the tray went away, which a shell restart brings back.
 const TRAY_WAIT: Duration = Duration::from_secs(5);
-/// How long the app waits, in the background, to resume a session that could not be resumed.
 const RESUME_RETRY: Duration = Duration::from_secs(30);
 const SIGNED_OUT: &str = "Not signed in";
 const RESUMING: &str = "Cannot reach the server; trying again";
@@ -31,31 +28,29 @@ const STILL_RUNNING_BODY: &str =
 
 pub struct App {
     screen: Screen,
-    /// The system's colour scheme, once it is known.
     mode: Mode,
-    /// How the tray icon is drawn, for the user's choice and the colour scheme.
     tray_style: tray::Style,
-    /// A `home-space://` link to open once the user is signed in.
     link: Option<AppLink>,
-    /// The window, while it is open. With the tray, the app runs on without one.
     window: Option<window::Id>,
-    /// The window's last size, which it opens at again.
+    focused: bool,
     size: Size,
     tray: Tray,
-    /// Until when a tray that is not there yet may still come, before the window opens instead.
     tray_grace: Instant,
-    /// Set once the app is quitting, when no window opens anymore.
     quitting: bool,
 }
 
-/// The tray icon as far as the app knows it.
 #[derive(Default)]
 struct Tray {
     handle: Option<tray::Handle>,
-    /// Whether a tray shows the icon now.
     shown: bool,
-    /// What the icon shows; `None` until it is told.
     look: Option<tray::Look>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sight {
+    Closed,
+    InFront,
+    Unfocused(window::Id),
 }
 
 enum Screen {
@@ -68,19 +63,15 @@ pub enum Message {
     Login(login::Message),
     Browser(browser::Message),
     Mode(Mode),
-    /// The window is asked to close: it goes to the tray, or the app quits.
     CloseRequested(window::Id),
     Resized(window::Id, Size),
-    /// What a later start handed over.
+    Focused(window::Id, bool),
     Handoff(Handoff),
     Tray(tray::Event),
-    /// Opens the window, unless a tray shows the icon by now.
     CheckTray,
 }
 
 impl App {
-    /// The app, opening `link` once signed in. In the `background` it opens no window, as long as
-    /// a tray shows its icon.
     pub fn new(link: Option<AppLink>, background: bool) -> (Self, Task<Message>) {
         let (state, task) = login::State::restoring();
         let hidden = background && tray::SUPPORTED;
@@ -90,6 +81,7 @@ impl App {
             tray_style: tray_style(Mode::None),
             link,
             window: None,
+            focused: false,
             size: WINDOW,
             tray: Tray::default(),
             tray_grace: Instant::now()
@@ -137,6 +129,12 @@ impl App {
                 }
                 Task::none()
             }
+            (_, Message::Focused(id, focused)) => {
+                if self.window == Some(id) {
+                    self.focused = focused;
+                }
+                Task::none()
+            }
             (_, Message::Handoff(Handoff::Show)) => self.show_window(),
             (_, Message::Handoff(Handoff::Ping)) => Task::none(),
             (_, Message::Tray(event)) => self.tray_event(event),
@@ -162,8 +160,6 @@ impl App {
                 let was_restoring = state.is_restoring();
                 match state.update(message) {
                     login::Update::Task(task) => {
-                        // In the background the app tries again by itself, such as at login before
-                        // the network is up; the user can open the window from the tray meanwhile.
                         let retry = if was_restoring
                             && !state.is_restoring()
                             && state.resume_failed()
@@ -242,10 +238,7 @@ impl App {
         }
     }
 
-    /// What follows any message: the window opens for what needs the user, the tray icon shows
-    /// the state of the sync, and what happened while the window is closed is notified.
     fn follow_up(&mut self) -> Task<Message> {
-        // Signing in is done in the window, which a start in the background has to open.
         let window = match &self.screen {
             Screen::Login(state)
                 if self.window.is_none() && !state.is_restoring() && !state.resume_failed() =>
@@ -273,15 +266,36 @@ impl App {
             }
             _ => Task::none(),
         };
-        let notify = if self.window.is_none() && !notices.is_empty() {
-            notify(notices)
-        } else {
+        let notify = if notices.is_empty() {
             Task::none()
+        } else {
+            self.notify_unseen(notices)
         };
         Task::batch([window, icon, notify])
     }
 
-    /// What the tray icon shows now.
+    fn notify_unseen(&self, mut notices: Vec<Notice>) -> Task<Message> {
+        match self.sight() {
+            Sight::Closed => notify(notices),
+            Sight::InFront => Task::none(),
+            Sight::Unfocused(id) => window::is_minimized(id).then(move |minimized| {
+                if out_of_sight(minimized) {
+                    notify(std::mem::take(&mut notices))
+                } else {
+                    Task::none()
+                }
+            }),
+        }
+    }
+
+    fn sight(&self) -> Sight {
+        match self.window {
+            None => Sight::Closed,
+            Some(_) if self.focused => Sight::InFront,
+            Some(id) => Sight::Unfocused(id),
+        }
+    }
+
     fn look(&self) -> tray::Look {
         let look = match &self.screen {
             Screen::Login(state) => tray::Look {
@@ -301,15 +315,13 @@ impl App {
         }
     }
 
-    /// Whether closing the window leaves the app running: a tray shows its icon, someone is
-    /// signed in, and the user did not turn it off.
     fn keeps_running(&self) -> bool {
         self.tray.shown && matches!(self.screen, Screen::Browser(_)) && BackgroundPrefs::load().tray
     }
 
-    /// Closes the window, leaving the app running in the tray.
     fn close_to_tray(&mut self, id: window::Id) -> Task<Message> {
         self.window = None;
+        self.focused = false;
         if let Screen::Browser(state) = &mut self.screen {
             state.window_closed();
         }
@@ -317,7 +329,6 @@ impl App {
         Task::batch([window::close(id), tell_about_tray()])
     }
 
-    /// Opens the window, or brings it to the front.
     fn show_window(&mut self) -> Task<Message> {
         if self.quitting {
             return Task::none();
@@ -331,10 +342,8 @@ impl App {
         opened.discard()
     }
 
-    /// Ends the app once the keys of unlocked folders and their decrypted copies are gone.
     fn quit(&mut self) -> Task<Message> {
         self.quitting = true;
-        // The keys of unlocked folders go with the screen; the copies with the sweep.
         self.screen = Screen::Login(login::State::default());
         protected::files::sweep();
         iced::exit()
@@ -349,6 +358,11 @@ impl App {
             color_scheme::changes().map(Message::Mode),
             window::close_requests().map(Message::CloseRequested),
             window::resize_events().map(|(id, size)| Message::Resized(id, size)),
+            window::events().filter_map(|(id, event)| match event {
+                window::Event::Focused => Some(Message::Focused(id, true)),
+                window::Event::Unfocused => Some(Message::Focused(id, false)),
+                _ => None,
+            }),
             app_link::listen().map(Message::Handoff),
             tray::subscription().map(Message::Tray),
             screen,
@@ -367,7 +381,6 @@ impl App {
             .into()
     }
 
-    /// The theme for the system's colour scheme; until that is known iced picks one for it.
     pub fn theme(&self, _window: window::Id) -> Option<Theme> {
         match self.mode {
             Mode::None => None,
@@ -377,20 +390,20 @@ impl App {
     }
 }
 
-/// How the tray icon is drawn, as the user chose, in the colour scheme `mode`.
 fn tray_style(mode: Mode) -> tray::Style {
     tray::Style::new(BackgroundPrefs::load().monochrome_tray(), mode)
 }
 
-/// `message` after `delay`.
 fn later(delay: Duration, message: Message) -> Task<Message> {
-    // Made inside the task, where the runtime is.
     Task::perform(async move { tokio::time::sleep(delay).await }, move |()| {
         message.clone()
     })
 }
 
-/// Shows `notices`, unless the user turned notifications off.
+fn out_of_sight(minimized: Option<bool>) -> bool {
+    minimized.unwrap_or(true)
+}
+
 fn notify(notices: Vec<Notice>) -> Task<Message> {
     if !BackgroundPrefs::load().notifications {
         return Task::none();
@@ -402,7 +415,6 @@ fn notify(notices: Vec<Notice>) -> Task<Message> {
     )
 }
 
-/// Tells the user, the first time the window closes to the tray, that the app is still running.
 fn tell_about_tray() -> Task<Message> {
     let mut prefs = BackgroundPrefs::load();
     if prefs.told_about_tray {
@@ -410,7 +422,6 @@ fn tell_about_tray() -> Task<Message> {
     }
     prefs.told_about_tray = true;
     if prefs.save().is_err() {
-        // Said once per run, rather than on every close.
         return Task::none();
     }
     notify(vec![Notice::new(STILL_RUNNING, STILL_RUNNING_BODY).brief()])
@@ -432,7 +443,6 @@ mod tests {
     fn the_window_opens_once_no_tray_came_in_time() {
         let (mut app, _) = App::new(None, true);
         let _ = app.update(Message::Tray(tray::Event::Shown(false)));
-        // Still in the wait at start: the tray may come yet.
         let _ = app.update(Message::CheckTray);
         assert_eq!(app.window.is_none(), tray::SUPPORTED);
 
@@ -471,7 +481,6 @@ mod tests {
         let (mut app, _) = App::new(None, true);
         let _ = app.update(Message::Tray(tray::Event::Toggle));
         let id = app.window.expect("window");
-        // Signed out: closing would quit, so the click only brings the window to the front.
         app.tray.shown = true;
         let _ = app.update(Message::Tray(tray::Event::Toggle));
         assert_eq!(app.window, Some(id));
@@ -493,6 +502,36 @@ mod tests {
         let _ = app.update(Message::Tray(tray::Event::Quit));
         let _ = app.update(Message::Tray(tray::Event::Open));
         assert!(app.window.is_none());
+    }
+
+    #[test]
+    fn a_closed_window_is_out_of_sight_and_an_open_one_is_unfocused_until_focused() {
+        let (mut app, _) = App::new(None, false);
+        let id = app.window.expect("window");
+        assert_eq!(app.sight(), Sight::Unfocused(id));
+
+        let _ = app.update(Message::Focused(id, true));
+        assert_eq!(app.sight(), Sight::InFront);
+
+        let _ = app.update(Message::Focused(id, false));
+        assert_eq!(app.sight(), Sight::Unfocused(id));
+
+        app.window = None;
+        assert_eq!(app.sight(), Sight::Closed);
+    }
+
+    #[test]
+    fn the_focus_of_another_window_is_ignored() {
+        let (mut app, _) = App::new(None, false);
+        let _ = app.update(Message::Focused(window::Id::unique(), true));
+        assert!(!app.focused);
+    }
+
+    #[test]
+    fn an_unfocused_window_is_out_of_sight_when_minimized_or_when_the_system_cannot_tell() {
+        assert!(out_of_sight(Some(true)));
+        assert!(out_of_sight(None));
+        assert!(!out_of_sight(Some(false)));
     }
 
     #[test]

@@ -1,7 +1,3 @@
-//! A file shared with the user, open in its built-in viewer over its folder: read-only, with the other
-//! pictures of its folder a button or a key away. PDFs and videos open in the same viewers as
-//! the user's own files.
-
 use leptos::{ev, prelude::*, task::spawn_local};
 use leptos_router::{NavigateOptions, hooks::use_navigate};
 use uuid::Uuid;
@@ -29,11 +25,9 @@ const KEY_SPACE: &str = " ";
 const KEY_RIGHT: &str = "ArrowRight";
 const KEY_LEFT: &str = "ArrowLeft";
 
-/// What the viewer shows once the content is in.
 #[derive(Clone)]
 enum Shown {
     Text(String),
-    /// A `blob:` URL of the picture.
     Image(String),
 }
 
@@ -41,12 +35,9 @@ enum Shown {
 pub fn SharedViewer(
     auth: Auth,
     share: Uuid,
-    /// The folders opened from the shared items down to the one holding the file.
     trail: Vec<NodeId>,
-    /// What that folder holds, the file among it.
     listing: Vec<SharedNode>,
     item: SharedNode,
-    /// Where closing the viewer goes.
     close: Memo<String>,
     on_download: Callback<()>,
 ) -> impl IntoView {
@@ -203,7 +194,6 @@ pub fn SharedViewer(
     .into_any()
 }
 
-/// Fetches `item` through a ticket for the share and hands it to the text or image viewer.
 fn load(
     auth: Auth,
     source: Source,
@@ -226,7 +216,6 @@ fn load(
             .and_then(|bytes| match viewer.kind {
                 ViewerKind::Text => Ok(Shown::Text(TextDoc::decode(&bytes).text)),
                 ViewerKind::Image => object_url(&bytes, &item.mime).map(Shown::Image),
-                // Shown by their own viewers, above.
                 ViewerKind::Pdf | ViewerKind::Video => Err(NO_VIEWER.to_owned()),
             });
         match result {

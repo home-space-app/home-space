@@ -1,6 +1,3 @@
-//! `/shared`: shares other users made for the caller, read-only. The caller browses and
-//! downloads them, and saves copies into their own files.
-
 use axum::{
     Json, Router,
     http::HeaderMap,
@@ -53,7 +50,6 @@ async fn nodes(
     Ok(Json(children.into_iter().map(shared_node).collect()))
 }
 
-/// A file of the share, answering one `Range` of bytes when asked.
 async fn content(
     tenant: Tenant,
     headers: HeaderMap,
@@ -71,7 +67,6 @@ async fn content(
     ranged(&headers, Download::of(&node), file).await
 }
 
-/// Everything the share holds, or one folder inside it, as one zip.
 async fn archive(
     tenant: Tenant,
     headers: HeaderMap,
@@ -90,7 +85,6 @@ async fn archive(
     Ok(zip_response(&archive_name(&owner, &entries), entries))
 }
 
-/// Saves copies of shared items into the caller's files and answers the copies at the top.
 async fn copy(
     tenant: Tenant,
     user: AuthUser,

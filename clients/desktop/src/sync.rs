@@ -1,6 +1,3 @@
-//! The sync engine (`sync-core`) on the desktop: files go to the system trash, a watcher reports
-//! local changes, and it runs as an iced subscription.
-
 use std::{
     any::Any,
     hash::{Hash, Hasher},
@@ -44,7 +41,6 @@ impl Platform for Desktop {
     }
 
     fn remove_folder(&self, path: &Path) -> io::Result<()> {
-        // Nothing to take away; the trash would fail on a missing folder in its own words.
         if !path.exists() {
             return Err(io::ErrorKind::NotFound.into());
         }
@@ -64,7 +60,6 @@ impl Platform for Desktop {
             })
             .ok()?;
         for root in roots {
-            // A folder that is missing now (an unmounted drive) is picked up by the rescan.
             let _ = watcher.watch(root, RecursiveMode::Recursive);
         }
         Some(Box::new(watcher))
@@ -74,7 +69,6 @@ impl Platform for Desktop {
 struct Account {
     client: Client,
     user: UserId,
-    /// Holds the sync back while it is paused; not part of the identity.
     gate: Gate,
 }
 
@@ -85,8 +79,6 @@ impl Hash for Account {
     }
 }
 
-/// Runs the sync for the signed-in `user` until the session ends; nothing moves while `gate` is
-/// closed.
 pub fn subscription(client: &Client, user: UserId, gate: Gate) -> Subscription<Update> {
     Subscription::run_with(
         Account {

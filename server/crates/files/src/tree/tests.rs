@@ -40,10 +40,8 @@ async fn folder(db: &Db, owner: UserId, parent: Option<NodeId>, name: &str) -> N
 
 struct Tree {
     alice: UserId,
-    /// Destination with `Photos/2024/a.jpg` and `Photos/old.jpg`.
     target: Node,
     existing: Node,
-    /// Source with `Photos/2024/a.jpg` (clashing), `Photos/2024/b.jpg` and `Photos/new.jpg`.
     source_photos: Node,
     clashing: Node,
     fresh: Node,
@@ -161,19 +159,16 @@ async fn skipping_a_move_bins_clashing_files_and_removes_emptied_folders(pool: P
         batch.skipped.iter().map(|node| node.id).collect::<Vec<_>>(),
         [tree.clashing.id]
     );
-    // The destination is untouched.
     let existing = db
         .get_node(tree.alice, tree.existing.id)
         .await
         .expect("existing");
     assert_eq!(existing.version, 1);
-    // The clashing file is in the bin with the path it had.
     assert!(db.get_node(tree.alice, tree.clashing.id).await.is_err());
     let binned = db.list_trash(tree.alice).await.expect("trash");
     assert_eq!(binned.len(), 1);
     assert_eq!(binned[0].node.id, tree.clashing.id);
     assert_eq!(binned[0].original_path, "/Photos/2024/a.jpg");
-    // The other files moved and the emptied source folders are gone.
     for moved in [tree.fresh.id, tree.nested_fresh.id] {
         let node = db.get_node(tree.alice, moved).await.expect("moved");
         assert_ne!(node.parent_id, Some(tree.source_photos.id));
@@ -417,7 +412,6 @@ async fn older_content_is_kept_as_a_version_of_the_device_that_sent_it(pool: PgP
 
 const RECIPIENT: &str = "age1fauk43xvke3myu0vg0syaflnwhlslwxd2504jfdjwejkjc50pcysgcf5gf";
 
-/// Protects `folder` with a password straight in the database.
 async fn protect_with_password(db: &Db, owner: UserId, folder: NodeId) {
     let kdf = StoredKdf {
         salt: vec![1; 16],
@@ -436,7 +430,6 @@ async fn protect_with_password(db: &Db, owner: UserId, folder: NodeId) {
         .expect("protected");
 }
 
-/// Gives `owner` a vault and protects `folder` with a security key straight in the database.
 async fn protect_with_key(db: &Db, owner: UserId, folder: NodeId) {
     let unlocker = NewUnlocker {
         id: Uuid::now_v7(),
@@ -462,9 +455,6 @@ fn refused<T: std::fmt::Debug>(result: Result<T, FilesError>) {
     );
 }
 
-/// Security: inside a protected folder everything is ciphertext the client made and outside it
-/// is plain, so nothing moves across its edge, whichever lock it has. Moves within it, and of
-/// the folder itself, are fine.
 async fn moves_across_the_edge_are_refused(db: &Db, alice: UserId, docs: Node) {
     let outside = store(db, alice, "a.txt", content(1)).await;
     let inside = store_file(

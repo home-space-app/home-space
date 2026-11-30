@@ -4,16 +4,6 @@ use uuid::Uuid;
 use crate::{Db, DbError, TenantId};
 
 impl Db {
-    /// Counts a sign-in attempt for `username` of `tenant` from `source`, as a failure until
-    /// [`clear_login_attempts`](Self::clear_login_attempts) takes it back, unless attempts for
-    /// that pair are blocked. Other sources of the same username are not affected, so a block
-    /// cannot be used to keep the owner out. Failures older than `memory` are forgotten when
-    /// none followed them. `block` maps the number of failures, this attempt included, to how
-    /// long the next attempt must wait, if at all.
-    ///
-    /// Returns `Err` with the time the block ends when the attempt must not be checked. Counting
-    /// before the password is checked keeps a burst of parallel guesses from all getting through
-    /// before the first one is recorded.
     pub async fn begin_login_attempt(
         &self,
         tenant: TenantId,
@@ -70,9 +60,6 @@ impl Db {
         Ok(Ok(()))
     }
 
-    /// Whether `device_id` is a device the user of `tenant` called `username` has signed in
-    /// from before. One query whether or not there is such a user, so that it takes as long
-    /// either way.
     pub async fn is_device_of_username(
         &self,
         tenant: TenantId,
@@ -91,9 +78,6 @@ impl Db {
         Ok(known)
     }
 
-    /// Forgets the failed attempts of `username` of `tenant` from `source`, after a correct
-    /// password. Those from other sources stay, so a guesser does not start afresh when the
-    /// owner signs in.
     pub async fn clear_login_attempts(
         &self,
         tenant: TenantId,
@@ -111,8 +95,6 @@ impl Db {
         Ok(())
     }
 
-    /// Removes one provisional failure and adjusts its block under the same row lock as
-    /// admission. Remaining failures keep their block; rollback never extends a deadline.
     pub async fn take_back_login_attempt(
         &self,
         tenant: TenantId,
@@ -151,8 +133,6 @@ impl Db {
         Ok(())
     }
 
-    /// Forgets the failed attempts of usernames that are not blocked and have not failed since
-    /// `before`, returning how many were forgotten.
     pub async fn prune_login_attempts(&self, before: OffsetDateTime) -> Result<u64, DbError> {
         let pruned = sqlx::query(
             "DELETE FROM login_attempts WHERE last_failed_at < $1 \
@@ -371,7 +351,6 @@ mod tests {
             .await
             .expect("db")
             .expect("second");
-        // The first check is still in flight when the initial block elapses.
         sqlx::query("UPDATE login_attempts SET blocked_until = now() - interval '1 second'")
             .execute(&pool)
             .await

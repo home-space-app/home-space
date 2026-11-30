@@ -5,14 +5,12 @@ use protocol::{Change, ErrorCode, Event, NodeId, NodeKind};
 
 use super::model::{Mapping, RemoteNode};
 
-/// The remote tree as last seen, kept current from the server's change journal.
 #[derive(Debug, Clone, Default)]
 pub struct Mirror {
     pub nodes: HashMap<NodeId, RemoteNode>,
     pub cursor: Option<i64>,
 }
 
-/// How the mirror changed in a refresh, for the store to record.
 #[derive(Debug, Default)]
 pub struct Delta {
     pub replace: bool,
@@ -21,8 +19,6 @@ pub struct Delta {
 }
 
 impl Mirror {
-    /// Brings the mirror up to date: from the journal when it has a cursor, otherwise (or
-    /// when the journal was pruned past it) by reading every mapped folder again.
     pub async fn refresh(
         &mut self,
         client: &Client,
@@ -40,8 +36,6 @@ impl Mirror {
         self.reload(client, mappings).await
     }
 
-    /// Reads every mapped folder from scratch, taking the cursor first so that changes made
-    /// meanwhile are caught up on next time.
     pub async fn reload(
         &mut self,
         client: &Client,
@@ -54,7 +48,6 @@ impl Mirror {
             if let Some(id) = mapping.remote {
                 match client.get(id).await {
                     Ok(node) => nodes.insert(id, RemoteNode::from(node)),
-                    // The mapped folder is gone; its mapping simply has nothing to sync.
                     Err(ApiError::Api {
                         code: ErrorCode::NotFound,
                         ..
@@ -62,7 +55,6 @@ impl Mirror {
                     Err(err) => return Err(err),
                 };
             }
-            // A mapped file has nothing under it.
             let is_file = mapping
                 .remote
                 .and_then(|id| nodes.get(&id))
@@ -74,7 +66,6 @@ impl Mirror {
                 nodes.insert(node.id, node);
             }
         }
-        // Folders set to not sync are kept so their own node is known for the badges.
         for id in mappings
             .iter()
             .filter(|m| m.local.is_none())
@@ -93,8 +84,6 @@ impl Mirror {
         })
     }
 
-    /// Adds the mapped node `id` and what is under it, not descending into other `mapped` folders.
-    /// A node gone from the server adds nothing.
     pub async fn read_mapped(
         &mut self,
         client: &Client,
@@ -132,7 +121,6 @@ impl Mirror {
                         let arrived =
                             previous.is_none_or(|previous| previous.parent != node.parent);
                         delta.upserted.push(node.clone());
-                        // A folder moved in brings content the journal does not list again.
                         if node.kind == NodeKind::Folder && arrived {
                             for inner in walk(client, Some(node.id), &HashSet::new()).await? {
                                 self.nodes.insert(inner.id, inner.clone());
@@ -152,9 +140,6 @@ impl Mirror {
         Ok(delta)
     }
 
-    /// Whether `event` tells nothing new: the node is already held as it is now, as with the
-    /// engine's own changes coming back, or the event is about the recycle bin or devices,
-    /// which sync does not follow.
     pub fn already_has(&self, event: &Event) -> bool {
         match event {
             Event::NodeCreated { node } | Event::NodeUpdated { node } => self
@@ -171,7 +156,6 @@ impl Mirror {
         }
     }
 
-    /// Removes `id` and everything under it; returns what was removed.
     fn remove(&mut self, id: NodeId) -> Vec<NodeId> {
         let mut removed = Vec::new();
         let mut pending = vec![id];
@@ -194,8 +178,6 @@ impl Mirror {
     }
 }
 
-/// Everything under `top`, not descending into the `mapped` folders, which are read on
-/// their own (or not at all).
 async fn walk(
     client: &Client,
     top: Option<NodeId>,

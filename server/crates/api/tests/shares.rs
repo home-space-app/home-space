@@ -1,6 +1,3 @@
-//! Read-only share links: the owner's `/shares` and what anyone with a link can read through
-//! `/public/shares/{token}`.
-
 mod common;
 
 use axum::{
@@ -57,7 +54,6 @@ async fn share(app: &TestApp, token: &str, body: Value) -> Response {
         .await
 }
 
-/// Shares `node_ids` without password or expiry, returning the link's token and id.
 async fn share_plain(app: &TestApp, token: &str, node_ids: &[&str]) -> (String, String) {
     let response = share(app, token, json!({ "node_ids": node_ids })).await;
     assert_eq!(response.status, StatusCode::CREATED);

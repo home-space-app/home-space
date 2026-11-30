@@ -1,5 +1,3 @@
-//! The page a share link opens, `/s/<token>`: what was shared, for anyone with the link.
-
 use leptos::{ev::SubmitEvent, prelude::*, task::spawn_local};
 use leptos_router::{
     components::A,
@@ -25,7 +23,6 @@ use crate::{
 };
 
 const TOKEN_PARAM: &str = "token";
-/// Where an unlocked link's access token is kept for the tab, so a reload asks no password.
 const ACCESS_KEY_PREFIX: &str = "homespace.share_access.";
 const NO_SIZE: &str = "—";
 const META_SEPARATOR: &str = " · ";
@@ -52,21 +49,16 @@ impl Stage {
     }
 }
 
-/// One visit of a share link: where the visitor is and what they see.
 #[derive(Clone, Copy)]
 struct Visit {
     token: Memo<String>,
-    /// The folders the URL opens, from the shared items down.
     path: Memo<Vec<NodeId>>,
     stage: RwSignal<Stage>,
     share: RwSignal<Option<PublicShare>>,
     access: RwSignal<Option<String>>,
-    /// The folders opened from the shared items down to the one shown.
     trail: RwSignal<Vec<SharedNode>>,
     items: RwSignal<Vec<SharedNode>>,
-    /// Counts the loads, so an answer overtaken by a later one is dropped.
     loads: StoredValue<u64>,
-    /// The link whose folders `trail` holds.
     shown_token: StoredValue<String>,
 }
 
@@ -85,7 +77,6 @@ impl Visit {
         }
     }
 
-    /// Shows the folder the URL opens, looking up only the folders not already open.
     fn show(self) {
         let token = self.token.get_untracked();
         let path = self.path.get_untracked();
@@ -131,7 +122,6 @@ impl Visit {
         });
     }
 
-    /// The page of the folder `depth` steps below the shared items, which are depth 0.
     fn href_at(self, depth: usize) -> String {
         let ids = self.trail.with(|trail| {
             trail
@@ -143,7 +133,6 @@ impl Visit {
         route::shared_folder(&self.token.get_untracked(), &ids)
     }
 
-    /// The page of `folder`, opened from the folder shown.
     fn href_into(self, folder: NodeId) -> String {
         let ids = self.trail.with(|trail| {
             trail
@@ -171,7 +160,6 @@ impl Visit {
         )
     }
 
-    /// The zip of the folder shown, or of everything shared at the top.
     fn archive_url(self) -> String {
         client().shared_archive_url(
             &self.token.get_untracked(),
@@ -226,7 +214,6 @@ pub fn PublicSharePage() -> impl IntoView {
     }
 }
 
-/// Who shared the items and until when, at the end of the top bar.
 #[component]
 fn Owner(share: RwSignal<Option<PublicShare>>) -> impl IntoView {
     move || {
@@ -401,7 +388,6 @@ fn Listing(visit: Visit) -> impl IntoView {
     }
 }
 
-/// "Shared with you" and the folders opened below it, each a way back.
 #[component]
 fn Crumbs(visit: Visit) -> impl IntoView {
     let at_top = move || visit.trail.read().is_empty();
@@ -553,20 +539,15 @@ fn forget_access(token: &str) {
     }
 }
 
-/// What a share link's URL opens to.
 enum Opened {
-    /// The link needs its password first.
     Locked(PublicShare),
     Folder {
-        /// The link itself, when it was asked for again.
         share: Option<PublicShare>,
         trail: Vec<SharedNode>,
         items: Vec<SharedNode>,
     },
 }
 
-/// Opens the folders of `path` one by one below `trail`, which is already open; an id that
-/// is not a folder of the one before it ends the walk there.
 async fn open_path(
     token: &str,
     access: Option<&str>,

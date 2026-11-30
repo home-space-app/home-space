@@ -1,5 +1,3 @@
-//! Labels, filters and form checks for account management by administrators.
-
 use time::OffsetDateTime;
 
 use protocol::{Account, AuthMethod};
@@ -8,10 +6,8 @@ use crate::storage::{bytes, fraction};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 const TIB: u64 = 1024 * GIB;
-/// From this share of the quota on, the usage bar warns.
 pub const QUOTA_WARNING: f64 = 0.9;
 
-/// The unit a quota is typed in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum QuotaUnit {
     #[default]
@@ -35,10 +31,8 @@ impl QuotaUnit {
     }
 }
 
-/// Why a typed quota was refused when it is no number.
 pub const NOT_A_QUOTA: &str = "Enter the quota as a number, or leave it empty for no quota.";
 
-/// The quota typed as `text` in `unit`: `None` for an empty field, which means no quota.
 pub fn parse_quota(text: &str, unit: QuotaUnit) -> Result<Option<u64>, &'static str> {
     let text = text.trim().replace(',', ".");
     if text.is_empty() {
@@ -55,7 +49,6 @@ pub fn parse_quota(text: &str, unit: QuotaUnit) -> Result<Option<u64>, &'static 
     Ok(Some(bytes.round() as u64))
 }
 
-/// How a stored quota is shown in the form: whole terabytes in TB, anything else in GB.
 pub fn quota_input(quota: Option<u64>) -> (String, QuotaUnit) {
     match quota {
         None => (String::new(), QuotaUnit::Gb),
@@ -71,7 +64,6 @@ pub fn quota_input(quota: Option<u64>) -> (String, QuotaUnit) {
     }
 }
 
-/// The storage column, e.g. `31.0 GB of 50.0 GB` or `12.4 GB · no quota`.
 pub fn storage_label(account: &Account) -> String {
     let used = bytes(account.usage.total());
     match account.quota_bytes {
@@ -80,7 +72,6 @@ pub fn storage_label(account: &Account) -> String {
     }
 }
 
-/// How full the usage bar is: against the quota, or against `largest` user when there is none.
 pub fn storage_fill(account: &Account, largest: u64) -> f64 {
     let used = account.usage.total();
     match account.quota_bytes {
@@ -89,21 +80,17 @@ pub fn storage_fill(account: &Account, largest: u64) -> f64 {
     }
 }
 
-/// Whether the user is at or near their quota.
 pub fn near_quota(account: &Account) -> bool {
     account
         .quota_bytes
         .is_some_and(|quota| fraction(account.usage.total(), quota) >= QUOTA_WARNING)
 }
 
-/// How the user signs in.
 pub fn sign_in_method(account: &Account, provider: Option<&str>) -> String {
     if account.external {
         return provider.unwrap_or("Single sign-on").to_owned();
     }
     let has = |factor| account.factors.contains(&factor);
-    // Servers from before `factors` only say whether there is a second factor, which was
-    // always an authenticator app.
     let app = has(AuthMethod::Totp) || (account.two_factor && account.factors.is_empty());
     match (app, has(AuthMethod::Webauthn)) {
         (false, false) => "Password",
@@ -114,13 +101,11 @@ pub fn sign_in_method(account: &Account, provider: Option<&str>) -> String {
     .to_owned()
 }
 
-/// Which accounts the list shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AccountFilter {
     #[default]
     All,
     Admins,
-    /// Disabled or marked for deletion: everyone who cannot sign in.
     Disabled,
 }
 
@@ -142,14 +127,11 @@ impl AccountFilter {
     }
 }
 
-/// Whether `account`'s username contains `query`, ignoring case; an empty query matches all.
 pub fn matches_search(account: &Account, query: &str) -> bool {
     let query = query.trim().to_lowercase();
     query.is_empty() || account.username.to_lowercase().contains(&query)
 }
 
-/// What is wrong with a new password and its repetition, if anything. The server checks the
-/// rules for passwords themselves.
 pub fn password_problem(password: &str, repeat: &str) -> Option<&'static str> {
     if password.is_empty() {
         Some("Enter a password.")
@@ -160,7 +142,6 @@ pub fn password_problem(password: &str, repeat: &str) -> Option<&'static str> {
     }
 }
 
-/// How long until a marked account is deleted, in whole minutes left, e.g. `in 9 minutes`.
 pub fn deletion_countdown(delete_at: OffsetDateTime, now: OffsetDateTime) -> String {
     let seconds = (delete_at - now).whole_seconds();
     let minutes = seconds / 60;

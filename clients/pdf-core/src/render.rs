@@ -1,5 +1,3 @@
-//! Rendering pages with hayro.
-
 use hayro::{
     PixmapSettings, RenderCache, RenderSettings,
     hayro_interpret::InterpreterSettings,
@@ -13,13 +11,11 @@ use crate::PageSize;
 const ENCRYPTED: &str = "This PDF is protected with a password, which the viewer cannot open.";
 const INVALID: &str = "This file is not a PDF the viewer can read.";
 
-/// An open PDF document.
 pub struct Document {
     pdf: Pdf,
     settings: InterpreterSettings,
 }
 
-/// A rendered page: `width` × `height` pixels, RGBA, row by row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rendered {
     pub width: u32,
@@ -36,7 +32,6 @@ impl std::fmt::Debug for Document {
 }
 
 impl Document {
-    /// Opens the PDF in `bytes`; the error is a message for the user.
     pub fn open(bytes: Vec<u8>) -> Result<Self, String> {
         let pdf = Pdf::new(bytes).map_err(|err| match err {
             LoadPdfError::Decryption(_) => ENCRYPTED.to_owned(),
@@ -55,7 +50,6 @@ impl Document {
         self.pdf.pages().len()
     }
 
-    /// The size of every page, in points.
     pub fn page_sizes(&self) -> Vec<PageSize> {
         self.pdf
             .pages()
@@ -67,14 +61,10 @@ impl Document {
             .collect()
     }
 
-    /// Page `index` (from 0) at `scale` pixels per point, on white; `None` past the last page.
-    /// The scale is lowered to keep the page within the limits of [`PageSize::clamp_scale`].
     pub fn render(&self, index: usize, scale: f32) -> Option<Rendered> {
         let page = self.pdf.pages().get(index)?;
         let (width, height) = page.render_dimensions();
         let scale = PageSize { width, height }.clamp_scale(scale);
-        // A cache borrows the document, so it lives for one page; the pages the user looks at
-        // are rendered once per zoom level, which keeps this cheap enough.
         let cache = RenderCache::new();
         let pixmap = render(
             page,
@@ -90,8 +80,6 @@ impl Document {
         Some(Rendered {
             width: u32::from(pixmap.width()),
             height: u32::from(pixmap.height()),
-            // The page is painted on opaque white, so premultiplied and straight alpha agree,
-            // and the pixmap's buffer is handed over as it is, without a copy.
             rgba: pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied),
         })
     }
@@ -119,7 +107,6 @@ mod tests {
         let page = document.render(0, 2.0).expect("page");
         assert_eq!((page.width, page.height), (400, 200));
         assert_eq!(page.rgba.len(), 400 * 200 * 4);
-        // The top-left corner is the white page; the square is painted near the bottom left.
         assert_eq!(&page.rgba[..4], &[255, 255, 255, 255]);
         let row = 200 - 40;
         let at = (row * 400 + 40) * 4;

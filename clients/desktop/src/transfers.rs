@@ -68,7 +68,6 @@ const DOCUMENT_EXTENSIONS: &[&str] = &["pdf", "txt", "md", "rtf", "doc", "docx",
 
 pub(crate) type TransferId = u64;
 
-/// Which way bytes flow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
     Upload,
@@ -81,9 +80,7 @@ enum TransferState {
     Active,
     Done,
     Failed(String),
-    /// Held by Pause; Continue queues it again and it starts over.
     Paused,
-    /// Dropped by Stop.
     Cancelled,
 }
 
@@ -102,7 +99,6 @@ impl Transfer {
         matches!(self.state, TransferState::Queued | TransferState::Active)
     }
 
-    /// Whether the transfer is over, one way or another.
     fn is_finished(&self) -> bool {
         matches!(self.state, TransferState::Done | TransferState::Cancelled)
     }
@@ -116,7 +112,6 @@ impl Transfer {
     }
 }
 
-/// A local file to upload, with the folder path it goes into relative to the target.
 #[derive(Debug, Clone)]
 pub struct UploadFile {
     path: PathBuf,
@@ -124,7 +119,6 @@ pub struct UploadFile {
     size: u64,
 }
 
-/// Folders to create (parents first) and files to upload.
 #[derive(Debug, Clone, Default)]
 pub struct UploadPlan {
     folders: Vec<Vec<String>>,
@@ -132,14 +126,11 @@ pub struct UploadPlan {
 }
 
 impl UploadPlan {
-    /// Whether the plan has nothing to do.
     pub fn is_empty(&self) -> bool {
         self.folders.is_empty() && self.files.is_empty()
     }
 }
 
-/// A local file of a transfer to a device: its path in the transfer, `Trip/day 1/a.jpg`, and
-/// where it is on this computer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendFile {
     pub path: String,
@@ -153,30 +144,24 @@ impl SendFile {
     }
 }
 
-/// What a picked file or folder holds for a transfer: its folders (by their paths in the
-/// transfer, parents first) and its files.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SendPlan {
     pub folders: Vec<String>,
     pub files: Vec<SendFile>,
 }
 
-/// What to do when a download target already exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Existing {
     Replace,
     Fail,
 }
 
-/// What happens to a file once it is downloaded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Then {
     Keep,
-    /// Opens it with the system's default app.
     Open,
 }
 
-/// A remote file and where to save it.
 #[derive(Debug, Clone)]
 pub struct DownloadFile {
     id: NodeId,
@@ -185,12 +170,10 @@ pub struct DownloadFile {
     size: u64,
     existing: Existing,
     then: Then,
-    /// The protected folder it is in, whose keys decrypt it.
     inside: Option<Inside>,
 }
 
 impl DownloadFile {
-    /// Downloads `node` to `target`, replacing it; the user already confirmed the overwrite.
     pub fn replacing(node: &Node, target: PathBuf) -> Self {
         Self {
             id: node.id,
@@ -203,12 +186,10 @@ impl DownloadFile {
         }
     }
 
-    /// Decrypts it with the keys of the protected folder it is in, if it is in one.
     pub fn decrypting(self, inside: Option<Inside>) -> Self {
         Self { inside, ..self }
     }
 
-    /// Downloads `node` to `target`, replacing it, and then opens it with the default app.
     pub fn opening(node: &Node, target: PathBuf) -> Self {
         Self {
             then: Then::Open,
@@ -217,18 +198,14 @@ impl DownloadFile {
     }
 }
 
-/// A unit of work run as one sequential task.
 #[derive(Debug, Clone)]
 pub enum Batch {
     Upload {
         parent: Option<NodeId>,
         plan: UploadPlan,
-        /// The unlocked protected folder it goes into, whose keys seal the names and whose
-        /// public key the files are encrypted to.
         inside: Option<Inside>,
     },
     Download(Vec<DownloadFile>),
-    /// The files of a transfer to a device, each with the item of the transfer it fills.
     Send(Vec<(Uuid, SendFile)>),
 }
 
@@ -240,9 +217,6 @@ impl Batch {
         }
     }
 
-    /// What is left of the batch once only the transfers in `ids` that `keep` accepts remain;
-    /// `None` when nothing is left. An upload keeps all its folders, which are created again
-    /// without harm.
     fn remaining(
         self,
         ids: &[TransferId],
@@ -323,15 +297,11 @@ pub enum Message {
     ToggleExpanded,
     ClearCompleted,
     Close,
-    /// Holds every unfinished transfer; the one under way starts over on Continue.
     Pause,
-    /// Continues after Pause.
     Resume,
-    /// Cancels every unfinished transfer.
     Stop,
 }
 
-/// The batch under way, kept so that Pause can queue what is left of it again.
 #[derive(Debug)]
 struct Running {
     batch: Batch,
@@ -339,7 +309,6 @@ struct Running {
     token: CancellationToken,
 }
 
-/// The transfer queue: one batch runs at a time, the rest wait.
 #[derive(Debug, Default)]
 pub struct Transfers {
     items: Vec<Transfer>,
@@ -351,7 +320,6 @@ pub struct Transfers {
 }
 
 impl Transfers {
-    /// Queues `batch` and starts it when nothing else runs.
     pub fn enqueue(&mut self, client: &Client, batch: Batch) -> Task<Message> {
         let direction = batch.direction();
         let ids: Vec<TransferId> = batch
@@ -375,7 +343,6 @@ impl Transfers {
         self.start_next(client)
     }
 
-    /// Shows a send that uploads nothing, such as of files already on the server, as done.
     pub fn note_sent(&mut self, name: String) {
         let id = self.next_id;
         self.next_id += 1;
@@ -389,7 +356,6 @@ impl Transfers {
         });
     }
 
-    /// Applies a progress or panel message.
     pub fn update(&mut self, client: &Client, message: Message) -> Task<Message> {
         match message {
             Message::Started(id) => {
@@ -479,7 +445,6 @@ impl Transfers {
         }
     }
 
-    /// Whether the panel has anything to show.
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
@@ -488,7 +453,6 @@ impl Transfers {
         self.current.is_some() || self.items.iter().any(Transfer::is_pending)
     }
 
-    /// Whether Pause holds transfers that Continue would pick up again.
     fn is_paused(&self) -> bool {
         self.paused
             && self
@@ -533,7 +497,6 @@ impl Transfers {
         }
     }
 
-    /// The floating progress panel.
     pub fn view(&self) -> Element<'_, Message> {
         let has_done = self.items.iter().any(Transfer::is_finished);
         let controls: Option<Element<'_, Message>> = if self.is_paused() {
@@ -570,7 +533,6 @@ impl Transfers {
         });
         let header = container(
             row![
-                // One line, clipped rather than wrapped, so the header keeps its height.
                 container(
                     text(summarize(&self.items, self.is_paused()))
                         .font(theme::MEDIUM)
@@ -625,7 +587,6 @@ impl Transfers {
     }
 }
 
-/// An icon button of the header, named in a tooltip.
 fn control(icon: Icon, label: &'static str, message: Message) -> Element<'static, Message> {
     tooltip(
         button(icon.view(ICON_SIZE, Tint::Muted))
@@ -711,7 +672,6 @@ fn item_view(item: &Transfer) -> Element<'_, Message> {
     container(lines).padding(ITEM_PADDING).into()
 }
 
-/// The icon of a file known only by its name.
 fn file_icon(name: &str) -> Icon {
     let extension = Path::new(name)
         .extension()
@@ -773,7 +733,6 @@ fn display_name(path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
-/// Walks local files and folders into an upload plan, parents before children.
 pub async fn plan_upload(paths: Vec<PathBuf>) -> Result<UploadPlan, String> {
     walk_local(paths).await.map_err(|err| err.to_string())
 }
@@ -817,7 +776,6 @@ async fn walk_local(paths: Vec<PathBuf>) -> io::Result<UploadPlan> {
     Ok(plan)
 }
 
-/// Walks the local file or folder at `path` into what sending it takes, named by its own name.
 pub async fn plan_send(path: PathBuf) -> Result<SendPlan, String> {
     let plan = plan_upload(vec![path]).await?;
     let folders = plan.folders.iter().map(|folder| folder.join("/")).collect();
@@ -842,7 +800,6 @@ pub async fn plan_send(path: PathBuf) -> Result<SendPlan, String> {
     Ok(SendPlan { folders, files })
 }
 
-/// Creates local folders for `nodes` under `root` and lists every file to download.
 pub async fn plan_download(
     client: Client,
     nodes: Vec<Node>,
@@ -893,8 +850,6 @@ pub async fn plan_download(
     Ok(files)
 }
 
-/// Runs `batch` until it is done or `token` is cancelled. A transfer cut short by the token
-/// reports nothing, and the batch ends with [`Message::BatchDone`] either way.
 fn run_batch(
     client: Client,
     batch: Batch,
@@ -926,14 +881,12 @@ fn run_batch(
     )
 }
 
-/// Where an upload goes: the folder, and the protected folder that holds it, if one does.
 struct Target {
     parent: Option<NodeId>,
     inside: Option<Inside>,
 }
 
 impl Target {
-    /// The name to store `name` as in `parent`: sealed inside a protected folder.
     fn stored_name(
         &self,
         parent: Option<NodeId>,
@@ -1041,7 +994,6 @@ async fn upload_file(
             .map(drop)
             .map_err(|err| err.to_string());
     };
-    // Encrypted into the private folder first: a resumable upload reads its chunks again.
     let sealed = protected_files::work_path().map_err(|err| err.to_string())?;
     let stored =
         match protected_files::encrypt_file(inside.recipient(), file.path.clone(), sealed.clone())
@@ -1057,11 +1009,8 @@ async fn upload_file(
     stored
 }
 
-/// Hears how many bytes of an upload went so far.
 pub(crate) type Uploaded = Arc<dyn Fn(u64) + Send + Sync>;
 
-/// Uploads the file at `path`, of `size` bytes, into `parent` as `name`, in chunks when it
-/// is large; `progress` hears how far it got.
 pub(crate) async fn store_file(
     client: &Client,
     parent: Option<NodeId>,
@@ -1101,7 +1050,6 @@ pub(crate) async fn store_file(
     }
 }
 
-/// The whole file at `path` as a request body, telling `progress` how far it got.
 fn upload_body(path: &Path, progress: Option<Uploaded>) -> reqwest::Body {
     match std::fs::File::open(path) {
         Ok(file) => {
@@ -1176,13 +1124,10 @@ async fn download_all(
     }
 }
 
-/// Opens `path` with the system's default app.
 pub fn open_file(path: &Path) -> Result<(), String> {
     open::that_detached(path).map_err(|err| format!("could not open {}: {err}", path.display()))
 }
 
-/// Downloads `file` next to its target and moves it into place; `None` when `token` cut it
-/// short, in which case the partial file is removed.
 async fn download_file(
     client: &Client,
     file: &DownloadFile,
@@ -1222,7 +1167,6 @@ async fn download_file(
     Some(result)
 }
 
-/// Decrypts the downloaded `part` next to `target` and moves it into place.
 async fn decrypt_part(inside: &Inside, part: &Path, target: &Path) -> Result<(), String> {
     let plain = part_path(part);
     let result = match protected_files::decrypt_file(
@@ -1262,8 +1206,6 @@ async fn write_part(
     out.flush().await
 }
 
-/// Counts the bytes of a transfer, saying when the count is due to be reported: at most every
-/// `PROGRESS_INTERVAL`, so that a fast transfer does not flood the interface.
 #[derive(Debug, Default)]
 pub(crate) struct Meter {
     done: u64,
@@ -1271,7 +1213,6 @@ pub(crate) struct Meter {
 }
 
 impl Meter {
-    /// Adds `bytes`; the count so far when it is due.
     pub(crate) fn advance(&mut self, bytes: usize) -> Option<u64> {
         self.done = self
             .done
@@ -1331,7 +1272,6 @@ mod tests {
         Client::new("http://localhost")
     }
 
-    /// A download of three files, the first done, the second under way and the third waiting.
     fn running_download() -> Transfers {
         let file = |name: &str| DownloadFile::replacing(&file_node(), PathBuf::from(name));
         Transfers {

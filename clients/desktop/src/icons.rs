@@ -8,23 +8,18 @@ use protocol::Node;
 
 use crate::theme;
 
-/// Default edge length of an icon in logical pixels.
 pub const ICON_SIZE: f32 = 20.0;
 
-/// The Material Symbols icons bundled with the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Folder,
     FolderOutline,
-    /// Shared with the user by someone else.
     FolderShared,
     Back,
-    /// Waiting for its turn.
     Schedule,
     Laptop,
     Language,
     Smartphone,
-    /// The app's mark.
     Home,
     Search,
     MoreVert,
@@ -38,7 +33,6 @@ pub enum Icon {
     Move,
     Delete,
     Restore,
-    /// Lost & Found.
     Inventory,
     EmptyBin,
     Refresh,
@@ -47,93 +41,57 @@ pub enum Icon {
     Info,
     Check,
     Down,
-    /// A server.
     Dns,
-    /// Single sign-on.
     Key,
-    /// Shows a password.
     Visibility,
-    /// Hides a password.
     VisibilityOff,
-    /// The server cannot be reached.
     CloudOff,
-    /// Opens what is folded away.
     ExpandMore,
-    /// Folds away what is open.
     ExpandLess,
-    /// Goes into a folder.
     Chevron,
-    /// Goes to the previous item.
     ChevronLeft,
-    /// Sync badge: syncing failed.
     Error,
     More,
     Sync,
     FolderOpen,
-    /// Sync badge: in sync.
     Synced,
-    /// The sync as a whole has a problem.
     SyncProblem,
-    /// Sync badge: set to not sync.
     SyncDisabled,
-    /// Opens something in the web browser.
     Web,
-    /// Waiting for the sync.
     Update,
     SignOut,
-    /// The user's devices.
     Devices,
-    /// Pauses the transfers.
     Pause,
-    /// Continues paused transfers.
     Resume,
-    /// Stops the transfers for good.
     Stop,
-    /// Clears finished rows from a list.
     ClearAll,
-    /// A device only its owner can send to; a locked protected folder.
     Lock,
-    /// An unlocked protected folder.
     LockOpen,
-    /// A device everyone can send to.
     Public,
-    /// A device some users can send to.
     Group,
     PersonAdd,
-    /// Transfers between devices.
     SwapVert,
-    /// Saves a transfer on the server.
     SaveToServer,
-    /// Uploads a folder with everything in it.
     UploadFolder,
-    /// Sends files to a device.
     Send,
-    /// A user.
     Person,
     Add,
-    /// Shares files through a link.
     Share,
     Link,
-    /// Stops a link working.
     LinkOff,
-    /// Stops sharing with people.
     PersonRemove,
     Copy,
-    /// A date.
     Event,
     ZoomIn,
     ZoomOut,
-    /// The settings page.
     Settings,
 }
 
-/// How an icon is tinted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tint {
     Text,
     Muted,
     Accent,
-    /// A folder that is left out of the sync.
     AccentFaded,
     OnAccent,
     Success,
@@ -221,7 +179,6 @@ impl Icon {
         }
     }
 
-    /// The icon at `size`, tinted from the current theme.
     pub fn view<'a, Message: 'a>(self, size: f32, tint: Tint) -> Element<'a, Message> {
         svg(Handle::from_memory(self.bytes()))
             .width(size)
@@ -243,12 +200,10 @@ fn tint_color(theme: &Theme, tint: Tint) -> Color {
         Tint::OnAccent => t.on_accent,
         Tint::Success => t.success,
         Tint::Danger => t.danger,
-        // The svg tint drops alpha, so blend with the background into an opaque colour.
         Tint::Disabled => mix(t.surface, t.text, theme::DISABLED_ALPHA),
     }
 }
 
-/// `from` moved `amount` of the way towards `to`.
 fn mix(from: Color, to: Color, amount: f32) -> Color {
     let channel = |a: f32, b: f32| a + (b - a) * amount;
     Color::from_rgb(
@@ -258,17 +213,14 @@ fn mix(from: Color, to: Color, amount: f32) -> Color {
     )
 }
 
-/// The icon that represents `node`.
 pub fn node_icon(node: &Node) -> Icon {
     kind_icon(node.kind, &node.mime)
 }
 
-/// The icon of a file or folder of `kind` with `mime`.
 pub fn kind_icon(kind: protocol::NodeKind, mime: &str) -> Icon {
     match client_core::icon::kind_icon(kind, mime) {
         NodeIcon::Folder => Icon::Folder,
         NodeIcon::Image => Icon::Image,
-        // Video opens with the system's player; it shares the icon of other files for now.
         NodeIcon::Video => Icon::Other,
         NodeIcon::Document => Icon::Document,
         NodeIcon::Other => Icon::Other,

@@ -1,6 +1,3 @@
-//! Users, their devices and their vault: what a user sees of their own account, and what administrators
-//! manage. Each service works within one tenant.
-
 mod accounts;
 mod devices;
 mod error;

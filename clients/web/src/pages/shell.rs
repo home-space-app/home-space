@@ -27,8 +27,6 @@ pub fn Shell(auth: Auth) -> impl IntoView {
     }
 }
 
-/// A reminder to make new recovery codes once few are left, so the user can still sign in
-/// when they lose the authenticator app.
 #[component]
 fn FewRecoveryCodes(auth: Auth) -> impl IntoView {
     let left = move || {
@@ -54,7 +52,6 @@ fn FewRecoveryCodes(auth: Auth) -> impl IntoView {
     }
 }
 
-/// A row of links between the pages of one section, e.g. the settings.
 #[component]
 pub fn Tabs(children: Children) -> impl IntoView {
     view! {
@@ -64,7 +61,6 @@ pub fn Tabs(children: Children) -> impl IntoView {
     }
 }
 
-/// One link of [`Tabs`]; marked current when its path is open.
 #[component]
 pub fn Tab(href: &'static str, icon: &'static str, label: &'static str) -> impl IntoView {
     view! {

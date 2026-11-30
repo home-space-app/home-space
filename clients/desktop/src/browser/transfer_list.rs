@@ -1,8 +1,3 @@
-//! The Transfers page: what other devices sent to this one, and what the user sent.
-//!
-//! It lives as long as the browser, not only while it is shown, so downloads go on in the
-//! background and the sidebar can count what is waiting.
-
 use std::{
     collections::HashMap,
     io,
@@ -59,12 +54,9 @@ const PILL_GAP: f32 = 6.0;
 const STOP_BUTTON: f32 = 32.0;
 const CHANNEL_SIZE: usize = 64;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
-/// What the downloads folder is called in the user's Downloads.
 const DOWNLOAD_FOLDER: &str = "Home Space";
 const DOWNLOADS: &str = "Downloads";
-/// Where a download is put together, inside the downloads folder, until it is complete.
 const STAGING_SUFFIX: &str = ".part";
-/// HTTP status of a route the server does not have.
 const NOT_FOUND_STATUS: u16 = 404;
 const IMAGE_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "png", "gif", "heic", "heif", "webp", "bmp", "tif", "tiff", "svg", "avif",
@@ -85,65 +77,42 @@ const LINK_URI_PADDING: f32 = 10.0;
 pub enum Message {
     Refresh,
     Loaded(Result<Lists, ApiError>),
-    /// A minute passed, so the times left are said again.
     Tick,
-    /// Asks where on the server to save a transfer.
     Save(Uuid),
     SaveDialog(transfer_save::Message),
-    /// Downloads a transfer into the downloads folder.
     Download(Uuid),
     Progress(Uuid, u64),
-    /// A download finished, at the path of what it put at the top.
     Downloaded(Uuid, Result<PathBuf, String>),
     StopDownload(Uuid),
     Decline(Uuid),
-    /// The sender takes back a transfer that has not been received.
     Cancel(Uuid),
-    /// The server took a decline, a cancel or the confirmation of a download.
     Done(Result<(), ApiError>),
-    /// Opens the downloads folder.
     ShowDownloads,
-    /// Opens what a download put in the downloads folder with the system's default app.
     OpenDownloaded(PathBuf),
-    /// Hides the note about the last download.
     Dismiss,
-    /// A transfer arrived for this device while another page is shown.
     Received(TransferSummary),
-    /// Downloads the transfer the toast announced, following it in the toast.
     ToastDownload(Uuid),
-    /// Hides the toast.
     CloseToast,
-    /// Reads the link a received transfer holds, to ask whether to open it.
     Open(Uuid),
-    /// The body of a transfer read to open it.
     LinkRead(Uuid, Result<Vec<u8>, ApiError>),
-    /// The user said yes to the link shown.
     ConfirmOpen,
-    /// The user said no: nothing opens and the transfer stays.
     CancelOpen,
 }
 
-/// The toast in the corner of the window, over pages other than Transfers.
 #[derive(Debug, Clone)]
 enum Toast {
-    /// A transfer that just arrived, until the user answers.
     Received(Box<TransferSummary>),
-    /// The download the toast started.
     Downloading(Uuid),
-    /// Where that download went.
     Downloaded(PathBuf),
-    /// Why it failed.
     Failed(String),
 }
 
-/// The transfers waiting for this device and those the user sent.
 #[derive(Debug, Clone, Default)]
 pub struct Lists {
     incoming: Vec<TransferSummary>,
     sent: Vec<TransferSummary>,
 }
 
-/// A transfer being downloaded.
 struct Download {
     done: u64,
     total: u64,
@@ -157,13 +126,10 @@ pub struct TransferList {
     loading: bool,
     error: Option<String>,
     downloads: HashMap<Uuid, Download>,
-    /// What the last download put in the downloads folder.
     downloaded: Option<PathBuf>,
     saving: Option<transfer_save::TransferSave>,
     toast: Option<Toast>,
-    /// The transfer whose link is being read, to open it.
     opening: Option<Uuid>,
-    /// A received link shown to the user before it opens, with its transfer.
     link: Option<(Uuid, LinkPreview)>,
     now: OffsetDateTime,
 }
@@ -199,7 +165,6 @@ impl TransferList {
         )
     }
 
-    /// How many transfers wait for the user to save, download or decline them.
     pub fn waiting(&self) -> usize {
         self.lists
             .incoming
@@ -210,12 +175,10 @@ impl TransferList {
             .count()
     }
 
-    /// Whether the save dialog is open, which Escape leaves first.
     pub fn is_asking(&self) -> bool {
         self.saving.is_some()
     }
 
-    /// Whether a received link waits for the user to say it may open; over any page.
     pub fn is_confirming_link(&self) -> bool {
         self.link.is_some()
     }
@@ -230,7 +193,6 @@ impl TransferList {
                     Ok(lists) => {
                         self.lists = lists;
                         self.error = None;
-                        // Dealt with elsewhere, such as on another device.
                         if let Some(Toast::Received(shown)) = &self.toast
                             && self
                                 .incoming(shown.id)
@@ -414,15 +376,11 @@ impl TransferList {
         }
     }
 
-    /// Says why something failed: on the page, and in the toast for the other pages.
     fn fail(&mut self, message: String) {
         self.toast = Some(Toast::Failed(message.clone()));
         self.error = Some(message);
     }
 
-    /// Asks before a received link opens, so that the user can refuse one that looks wrong:
-    /// where it goes, with the host as the system will see it (a look-alike name shows as
-    /// `xn--…`), and the whole link.
     pub fn link_dialog(&self) -> Option<Element<'_, Message>> {
         let (_, link) = self.link.as_ref()?;
         let (lead, place) = match (&link.host, link.web) {
@@ -463,12 +421,10 @@ impl TransferList {
         ))
     }
 
-    /// Hides the toast, as the Transfers page says all it would.
     pub fn clear_toast(&mut self) {
         self.toast = None;
     }
 
-    /// The toast, while there is one.
     pub fn toast(&self) -> Option<Element<'_, Message>> {
         let (icon, tint, title, detail, actions): (_, _, String, Element<'_, Message>, Vec<_>) =
             match self.toast.as_ref()? {
@@ -484,7 +440,6 @@ impl TransferList {
                             "Save",
                             Some(Message::Save(transfer.id)),
                         ),
-                        // A link is for opening; there is no room for both in the toast.
                         if can_open(transfer) {
                             small_primary(Icon::Web, "Open", Some(Message::Open(transfer.id)))
                         } else {
@@ -603,7 +558,6 @@ impl TransferList {
         Task::run(download(client.clone(), id, root, token), |message| message)
     }
 
-    /// What the page's top line offers.
     pub fn action(&self) -> Element<'_, Message> {
         page_action(
             self.loading,
@@ -611,7 +565,6 @@ impl TransferList {
         )
     }
 
-    /// The save dialog, while it is open.
     pub fn dialog(&self) -> Option<Element<'_, Message>> {
         self.saving
             .as_ref()
@@ -763,17 +716,14 @@ impl TransferList {
     }
 }
 
-/// Where downloads go: a folder of its own in the user's Downloads.
 pub(super) fn downloads_folder() -> Option<PathBuf> {
     std::env::home_dir().map(|home| home.join(DOWNLOADS).join(DOWNLOAD_FOLDER))
 }
 
-/// The downloads folder as the user knows it.
 fn display_folder() -> String {
     format!("{DOWNLOADS}/{DOWNLOAD_FOLDER}")
 }
 
-/// Something the last download put in the downloads folder, as the user knows it.
 pub(super) fn display_download(path: &Path) -> String {
     match path.file_name() {
         Some(name) => format!("{}/{}", display_folder(), name.to_string_lossy()),
@@ -781,7 +731,6 @@ pub(super) fn display_download(path: &Path) -> String {
     }
 }
 
-/// The line under a toast's title, indented to line up with it.
 fn toast_detail<'a>(detail: String) -> Element<'a, Message> {
     container(text(detail).size(SECOND_LINE_SIZE).style(theme::muted_text))
         .padding(iced::Padding::ZERO.left(ICON_SIZE + TOAST_TITLE_GAP))
@@ -795,7 +744,6 @@ fn percent(done: u64, total: u64) -> u64 {
     }
 }
 
-/// What a state is called, its colours and what is worth saying next to it.
 fn state_words(
     state: TransferState,
     transfer: &TransferSummary,
@@ -820,7 +768,6 @@ fn state_words(
     }
 }
 
-/// The icon of what a transfer holds: a file's kind, or a folder for anything more.
 fn transfer_icon(transfer: &TransferSummary) -> (Icon, Tint) {
     if is_uri_list(transfer) {
         return (Icon::Language, Tint::Accent);
@@ -862,7 +809,6 @@ fn header<'a>(name: &str, state: &str, time: &str) -> Element<'a, Message> {
     )
 }
 
-/// A box with `header` over a row for each of `transfers`, or `hint` when there are none.
 fn table<'a>(
     header: Element<'a, Message>,
     transfers: &'a [TransferSummary],
@@ -904,7 +850,6 @@ fn name_cell<'a>(
     .into()
 }
 
-/// The state in a pill, with `note` next to it.
 fn state_cell(label: &str, tone: Tone, note: Option<String>) -> Element<'_, Message> {
     let pill = container(text(label).size(PILL_SIZE).font(theme::SEMIBOLD))
         .padding(PILL_PADDING)
@@ -922,7 +867,6 @@ fn state_cell(label: &str, tone: Tone, note: Option<String>) -> Element<'_, Mess
         .into()
 }
 
-/// A row of a table, with an × at its end when `stop` is something to do.
 fn row_of<'a>(
     name: Element<'a, Message>,
     state: Element<'a, Message>,
@@ -951,8 +895,6 @@ fn row_of<'a>(
     .into()
 }
 
-/// Downloads transfer `id` into `root`, reporting progress, until it is done or `token` is
-/// cancelled. Nothing is left behind unless it completes.
 fn download(
     client: Client,
     id: Uuid,
@@ -974,8 +916,6 @@ fn download(
     )
 }
 
-/// Fetches every file of transfer `id` into `staging`, checks it, and then moves what is at
-/// the top into `root` beside what is already there. Answers where the first of those went.
 async fn fetch(
     client: &Client,
     id: Uuid,
@@ -1047,7 +987,6 @@ async fn fetch(
     Ok(first.unwrap_or_else(|| root.to_path_buf()))
 }
 
-/// The folders and name of a transfer path, each made safe for the file system.
 fn components(path: &str) -> Vec<String> {
     path.split('/')
         .filter(|component| !component.is_empty())
@@ -1055,7 +994,6 @@ fn components(path: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether the file at `path` hashes to `expected`.
 async fn check(path: &Path, expected: &str, shown: &str) -> Result<(), String> {
     let file = path.to_path_buf();
     let actual =
@@ -1070,7 +1008,6 @@ async fn check(path: &Path, expected: &str, shown: &str) -> Result<(), String> {
     }
 }
 
-/// `root/name`, or `root/name (2).ext` and so on when that is taken.
 pub(super) async fn free_path(root: &Path, name: &str) -> PathBuf {
     let first = root.join(name);
     if !fs::try_exists(&first).await.unwrap_or(false) {
@@ -1093,7 +1030,6 @@ pub(super) async fn free_path(root: &Path, name: &str) -> PathBuf {
     unreachable!("the numbers ran out")
 }
 
-/// What to say when the lists could not be loaded; a server from before transfers has no such routes.
 fn load_error(err: &ApiError) -> String {
     let missing = match err {
         ApiError::Api { code, .. } => *code == ErrorCode::NotFound,

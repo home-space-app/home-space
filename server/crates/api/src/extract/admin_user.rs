@@ -6,14 +6,9 @@ use uuid::Uuid;
 use super::{AuthUser, Tenant};
 use crate::{ApiError, AppState};
 
-/// An authenticated administrator of the request's tenant; anyone else is refused with 403.
-///
-/// Checked against the database on every request, so revoking the role takes effect at once.
 #[derive(Clone, Copy, Debug)]
 pub struct AdminUser {
-    /// The administrator's own id.
     pub id: UserId,
-    /// The session the administrator signed in with.
     pub session_id: Uuid,
 }
 

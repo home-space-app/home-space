@@ -1,19 +1,14 @@
-//! Shares other users made for the signed-in user (`/shared`): read-only, browsed, downloaded,
-//! and copied into the user's own files.
-
 use protocol::{CopyShared, Node, NodeId, ReceivedShare, SharedFolderQuery, SharedNode, paths};
 use uuid::Uuid;
 
 use crate::{ApiError, Client};
 
 impl Client {
-    /// The shares made for the user that still work, newest first.
     pub async fn shared_with_me(&self) -> Result<Vec<ReceivedShare>, ApiError> {
         self.send_json(|| self.http().get(self.url(paths::SHARED)))
             .await
     }
 
-    /// The children of folder `parent`, a shared folder or one inside it.
     pub async fn shared_children(
         &self,
         share: Uuid,
@@ -28,8 +23,6 @@ impl Client {
         .await
     }
 
-    /// Saves copies of `node_ids` of the share into the user's folder `parent` (their root when
-    /// `None`); answers the copies at the top.
     pub async fn copy_shared(
         &self,
         share: Uuid,
@@ -48,7 +41,6 @@ impl Client {
         .await
     }
 
-    /// URL that downloads a shared file when opened, authenticated by `ticket`.
     pub fn received_file_url(&self, share: Uuid, node: NodeId, ticket: &str) -> String {
         format!(
             "{}?{}={ticket}",
@@ -57,8 +49,6 @@ impl Client {
         )
     }
 
-    /// URL that downloads a share, or its folder `folder`, as one zip when opened,
-    /// authenticated by `ticket`.
     pub fn received_archive_url(
         &self,
         share: Uuid,
@@ -76,7 +66,6 @@ impl Client {
         }
     }
 
-    /// Starts downloading a shared file.
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn download_shared(
         &self,

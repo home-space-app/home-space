@@ -1,10 +1,3 @@
-//! The Account screen: who is signed in, the password, two-factor sign-in and the sign-in keys,
-//! as the desktop's Settings → Account has them. Encryption keys are in [`crate::vault`].
-//!
-//! A change the server wants confirmed first fails with
-//! [`CoreError::ReauthenticationRequired`]; the app asks with [`CoreClient::confirm_with_password`]
-//! or [`CoreClient::confirm_with_code`], then sends the change again.
-
 use std::time::SystemTime;
 
 use api_client::Confirmation;
@@ -14,39 +7,26 @@ use uuid::Uuid;
 
 use crate::{CoreClient, CoreError, off_ui_thread};
 
-/// The longest name a sign-in key may have, as on the server.
 const MAX_KEY_NAME_CHARS: usize = protocol::MAX_KEY_NAME_LEN;
 const EMPTY_KEY_NAME: &str = "A key needs a name.";
 const INVALID_CODE: &str = "invalid";
 
-/// The signed-in account, for the Account screen.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Account {
     pub username: String,
     pub is_admin: bool,
-    /// Signed in by the identity provider, which keeps its password and second factors: it has
-    /// no password, authenticator app, recovery codes or sign-in keys here.
     pub external: bool,
-    /// An authenticator app is set up.
     pub authenticator_app: bool,
-    /// Passkeys and security keys that sign in.
     pub sign_in_keys: u32,
-    /// Recovery codes not used yet.
     pub recovery_codes_left: u32,
-    /// The server has authenticator apps and recovery codes.
     pub two_factor: bool,
-    /// The server has passkeys and sign-in keys.
     pub passkeys: bool,
-    /// The server has protected folders, so encryption keys.
     pub encryption: bool,
 }
 
-/// A new authenticator app, waiting for its first code.
 #[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AppEnrolment {
-    /// The secret in groups of four, for typing into the app.
     pub secret: String,
-    /// The `otpauth://` address the QR code holds.
     pub uri: String,
     pub qr: QrMatrix,
 }
@@ -57,37 +37,27 @@ impl std::fmt::Debug for AppEnrolment {
     }
 }
 
-/// A QR code as modules, row by row: `dark[y * size + x]`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct QrMatrix {
     pub size: u32,
     pub dark: Vec<bool>,
 }
 
-/// A passkey or security key that signs in.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SignInKey {
     pub id: String,
     pub name: String,
-    /// A passkey signs in on its own; a security key only after the password.
     pub passkey: bool,
     pub added_at: SystemTime,
     pub last_used_at: Option<SystemTime>,
-    /// The site it was made for.
     pub rp_id: String,
-    /// It was made for this server's address, so it works here. Browsers offer a key only on
-    /// the site it was made for.
     pub works_here: bool,
 }
 
-/// How the user can confirm it is them, as the server asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ConfirmMethod {
-    /// Their current password.
     Password,
-    /// A code from their authenticator app.
     Code,
-    /// A passkey or security key, which only the web app can ask for.
     Passkey,
 }
 
@@ -104,21 +74,18 @@ impl ConfirmMethod {
 
 #[uniffi::export]
 impl CoreClient {
-    /// The signed-in account and what the server offers for it.
     pub async fn account(&self) -> Result<Account, CoreError> {
         let inner = self.inner.clone();
         let me = off_ui_thread(async move { inner.me().await }).await?;
         Ok(self.account_of(&me))
     }
 
-    /// Changes the password. Other sessions end; this one carries on.
     pub async fn change_password(&self, current: String, new: String) -> Result<(), CoreError> {
         let inner = self.inner.clone();
         off_ui_thread(async move { inner.change_password(&current, &new).await }).await?;
         Ok(())
     }
 
-    /// Confirms it is the user with their password, for the next few minutes.
     pub async fn confirm_with_password(&self, password: String) -> Result<(), CoreError> {
         let inner = self.inner.clone();
         off_ui_thread(async move {
@@ -130,7 +97,6 @@ impl CoreClient {
         Ok(())
     }
 
-    /// Confirms it is the user with a code from their authenticator app.
     pub async fn confirm_with_code(&self, code: String) -> Result<(), CoreError> {
         let code = code_digits(&code)?;
         let inner = self.inner.clone();
@@ -138,7 +104,6 @@ impl CoreClient {
         Ok(())
     }
 
-    /// Starts adding an authenticator app: its secret and QR code.
     pub async fn start_authenticator_app(&self) -> Result<AppEnrolment, CoreError> {
         let inner = self.inner.clone();
         let enrolment = off_ui_thread(async move { inner.start_totp().await }).await?;
@@ -149,8 +114,6 @@ impl CoreClient {
         })
     }
 
-    /// Finishes adding the authenticator app with its first code. Returns the recovery codes,
-    /// shown only now; empty when the account had a second factor already.
     pub async fn confirm_authenticator_app(&self, code: String) -> Result<Vec<String>, CoreError> {
         let code = code_digits(&code)?;
         let inner = self.inner.clone();
@@ -158,21 +121,18 @@ impl CoreClient {
         Ok(codes.codes)
     }
 
-    /// Removes the authenticator app.
     pub async fn remove_authenticator_app(&self) -> Result<(), CoreError> {
         let inner = self.inner.clone();
         off_ui_thread(async move { inner.remove_totp().await }).await?;
         Ok(())
     }
 
-    /// New recovery codes, which replace the old ones; shown only now.
     pub async fn new_recovery_codes(&self) -> Result<Vec<String>, CoreError> {
         let inner = self.inner.clone();
         let codes = off_ui_thread(async move { inner.new_recovery_codes().await }).await?;
         Ok(codes.codes)
     }
 
-    /// The passkeys and security keys that sign in, as the server lists them.
     pub async fn sign_in_keys(&self) -> Result<Vec<SignInKey>, CoreError> {
         let inner = self.inner.clone();
         let keys = off_ui_thread(async move { inner.webauthn_keys().await }).await?;
@@ -183,8 +143,6 @@ impl CoreClient {
             .collect())
     }
 
-    /// Renames a sign-in key. The name is trimmed; fails without asking the server when it is
-    /// empty or too long.
     pub async fn rename_sign_in_key(&self, id: String, name: String) -> Result<(), CoreError> {
         let id = key_id(&id)?;
         let name = key_name(&name)?;
@@ -193,7 +151,6 @@ impl CoreClient {
         Ok(())
     }
 
-    /// Removes a sign-in key.
     pub async fn remove_sign_in_key(&self, id: String) -> Result<(), CoreError> {
         let id = key_id(&id)?;
         let inner = self.inner.clone();
@@ -201,7 +158,6 @@ impl CoreClient {
         Ok(())
     }
 
-    /// The web app's settings, where passkeys and sign-in keys are added.
     pub fn web_settings_url(&self) -> String {
         self.inner.url(paths::WEB_SETTINGS)
     }
@@ -222,7 +178,6 @@ impl CoreClient {
         }
     }
 
-    /// The host of the server's address, which security keys are made for.
     pub(crate) fn host(&self) -> Option<String> {
         url::Url::parse(self.inner.base_url())
             .ok()?
@@ -243,7 +198,6 @@ fn sign_in_key(key: WebAuthnKey, host: Option<&str>) -> SignInKey {
     }
 }
 
-/// The key in groups of four, as apps show them, so it is easier to type.
 fn grouped(secret: &str) -> String {
     secret
         .as_bytes()
@@ -267,7 +221,6 @@ fn qr_matrix(data: &str) -> Result<QrMatrix, CoreError> {
     Ok(QrMatrix { size, dark })
 }
 
-/// A code as typed, without the spaces apps show in it.
 fn code_digits(code: &str) -> Result<String, CoreError> {
     let digits: String = code.chars().filter(|c| !c.is_whitespace()).collect();
     if digits.is_empty() {
@@ -315,7 +268,6 @@ mod tests {
         let qr = qr_matrix("otpauth://totp/Home%20Space:alice?secret=GEZDGNBVGY3TQOJQ").unwrap();
         assert!(qr.size >= 21);
         assert_eq!(qr.dark.len(), (qr.size * qr.size) as usize);
-        // The finder pattern's corner is dark.
         assert!(qr.dark[0]);
     }
 

@@ -50,32 +50,25 @@ pub enum Message {
     OpenLostAndFound(NodeId),
 }
 
-/// What the browser has to do after a recycle bin update.
 pub enum Outcome {
     Task(Task<Message>),
-    /// Some files could not be restored; the user decides how to go on.
     Conflicts {
         ids: Vec<NodeId>,
         response: Box<MoveResponse>,
     },
-    /// Ask for confirmation before permanently deleting this many files.
     ConfirmEmpty(usize),
-    /// Show the folder with this id.
     OpenFolder(NodeId),
 }
 
-/// The outcome of the last restore, for the notice above the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Restored {
     count: usize,
     folder: Option<NodeId>,
 }
 
-/// The recycle bin view: the binned files and what is selected.
 #[derive(Default)]
 pub struct State {
     items: Vec<TrashItem>,
-    /// The nodes of `items`, in the same order, for the selection.
     nodes: Vec<Node>,
     selection: Selection,
     loading: bool,
@@ -85,7 +78,6 @@ pub struct State {
 }
 
 impl State {
-    /// A bin view that is still waiting for its first listing.
     pub fn open() -> Self {
         Self {
             loading: true,
@@ -93,7 +85,6 @@ impl State {
         }
     }
 
-    /// Fetches the binned files.
     pub fn load(&mut self, client: &Client) -> Task<Message> {
         self.loading = true;
         let client = client.clone();
@@ -173,7 +164,6 @@ impl State {
         }
     }
 
-    /// Records a finished restore: shows the notice and drops the selection.
     pub fn restored_with(&mut self, response: &MoveResponse) {
         self.restoring.clear();
         self.error = None;
@@ -192,14 +182,12 @@ impl State {
             .collect()
     }
 
-    /// What the notice above the list says, if there is one.
     fn notice(&self) -> Option<String> {
         self.restored
             .as_ref()
             .map(|done| format!("Restored {} to {LOST_AND_FOUND}", files(done.count)))
     }
 
-    /// What the page's top line offers.
     pub fn action(&self) -> Element<'_, Message> {
         page_action(
             self.loading,
@@ -268,7 +256,6 @@ impl State {
     }
 }
 
-/// What can be done with the selected files, instead of the listing's toolbar.
 fn selection_bar<'a>(count: usize) -> Element<'a, Message> {
     container(
         row![

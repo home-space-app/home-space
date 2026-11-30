@@ -1,5 +1,3 @@
-//! The one place domain events turn into search index updates and websocket messages.
-
 use futures_util::future::BoxFuture;
 
 use events::{DomainEvent, EventSink};
@@ -9,7 +7,6 @@ use search::SearchIndex;
 
 use crate::support::convert::summary;
 
-/// Keeps the search index and the users' devices up to date with every change.
 #[derive(Clone, Debug)]
 pub struct EventDispatcher {
     hub: Hub,
@@ -79,7 +76,6 @@ impl EventDispatcher {
         }
     }
 
-    /// Tells the recipient a transfer is ready, and the sender that it is.
     fn transfer_ready(&self, transfer: db::Transfer) {
         let (id, sender, recipient) = (transfer.id, transfer.sender_id, transfer.recipient_id);
         self.hub.publish(
@@ -95,8 +91,6 @@ impl EventDispatcher {
         }
     }
 
-    /// Indexes a node's name. A failure is logged: the change itself succeeded, and the next
-    /// catch-up pass repairs the index.
     async fn index_name(&self, node: &db::Node) {
         if let Err(err) = self.search.index_name(node).await {
             tracing::warn!(node_id = %node.id, error = %err, "failed to index node name");

@@ -1,6 +1,3 @@
-//! The home-space design system (the web client's `styles/tokens.css`) for iced: the colour
-//! tokens and the style functions built on them. The designs are in Penpot (file "Home Space Client", page "Desktop").
-
 use iced::{
     Background, Border, Color, Font, Shadow, Theme, Vector,
     border::Radius,
@@ -10,11 +7,8 @@ use iced::{
     widget::{button, container, progress_bar, text, text_input},
 };
 
-/// Controls and menu items.
 const RADIUS_SM: f32 = 6.0;
-/// In-page boxes and menus.
 const RADIUS_MD: f32 = 10.0;
-/// Dialogs and floating panels.
 const RADIUS_LG: f32 = 16.0;
 const DISC_RADIUS: f32 = 28.0;
 const RADIUS_BIG_LOGO: f32 = 14.0;
@@ -31,25 +25,18 @@ const SHADOW_LG: Shadow = Shadow {
     offset: Vector::new(0.0, 12.0),
     blur_radius: 32.0,
 };
-/// Body text and labels.
 pub const TEXT_SIZE: f32 = 14.0;
 pub const DISABLED_ALPHA: f32 = 0.4;
 pub const FADED_ALPHA: f32 = 0.55;
 const CHECKBOX_BORDER: f32 = 1.5;
 const ACTIVE_BORDER: f32 = 2.0;
 const RADIUS_CHECKBOX: f32 = 4.0;
-/// Keeps a box's top corners inside the card's rounded border.
 const RADIUS_INNER: f32 = RADIUS_MD - 1.0;
-/// How far a disabled filled button fades.
 const BUTTON_DISABLED_ALPHA: f32 = 0.55;
-/// A colour's tint behind a pill, like the `_soft` tokens.
 const SOFT_ALPHA: f32 = 0.12;
-/// The tint of a chosen row, lighter than a selected one.
 const CHOSEN_ALPHA: f32 = 0.06;
 const RADIO_CHOSEN_BORDER: f32 = 5.0;
 
-/// The system's UI font, by name: the generic sans-serif family resolves to a font that exists
-/// nowhere but on some Linux systems, and elsewhere each weight falls back to a font of its own.
 #[cfg(target_os = "macos")]
 const UI_FONT: &str = "Helvetica Neue";
 #[cfg(target_os = "windows")]
@@ -73,18 +60,13 @@ const MONO_FONT: &str = "Consolas";
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const MONO_FONT: &str = "Noto Sans Mono";
 
-/// Paths on disk.
 pub const MONO: Font = Font {
     family: Family::Name(MONO_FONT),
     ..ui_font(Weight::Normal)
 };
-/// Body text.
 pub const FONT: Font = ui_font(Weight::Normal);
-/// Labels, buttons and sidebar items.
 pub const MEDIUM: Font = ui_font(Weight::Medium);
-/// Headings.
 pub const SEMIBOLD: Font = ui_font(Weight::Semibold);
-/// The user's initial and other short emphasis.
 pub const BOLD: Font = ui_font(Weight::Bold);
 
 #[derive(Debug, Clone, Copy)]
@@ -100,14 +82,11 @@ pub struct Tokens {
     pub accent: Color,
     pub accent_hover: Color,
     pub on_accent: Color,
-    /// Accent at 12%: selected rows, the active sidebar item.
     pub accent_soft: Color,
     pub danger: Color,
     pub on_danger: Color,
-    /// Danger at 12%.
     pub danger_soft: Color,
     pub success: Color,
-    /// Versions that differ but work together.
     pub warning: Color,
     pub backdrop: Color,
     pub shadow: Color,
@@ -157,8 +136,6 @@ const DARK: Tokens = Tokens {
     shadow: color!(0x000000, 0.45),
 };
 
-/// The iced theme of a mode. Built-in widgets, such as scrollables, take their colours from its
-/// palette; everything else uses [`tokens`].
 pub fn app(dark: bool) -> Theme {
     let t = if dark { DARK } else { LIGHT };
     let name = if dark {
@@ -173,7 +150,6 @@ pub fn app(dark: bool) -> Theme {
             text: t.text,
             primary: t.accent,
             success: t.success,
-            // The design system has no warning colour; iced needs one.
             warning: if dark {
                 color!(0xfbbf24)
             } else {
@@ -184,7 +160,6 @@ pub fn app(dark: bool) -> Theme {
     )
 }
 
-/// The tokens of the mode `theme` is in.
 pub fn tokens(theme: &Theme) -> Tokens {
     if theme.extended_palette().is_dark {
         DARK
@@ -215,7 +190,6 @@ fn outline(color: Color, radius: f32) -> Border {
     }
 }
 
-/// A button filled with `fill`, which `hover` replaces under the pointer.
 fn filled(status: button::Status, fill: Color, hover: Color, label: Color) -> button::Style {
     let (background, text_color) = match status {
         button::Status::Active => (fill, label),
@@ -233,19 +207,16 @@ fn filled(status: button::Status, fill: Color, hover: Color, label: Color) -> bu
     }
 }
 
-/// The one main action of a view.
 pub fn primary(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);
     filled(status, t.accent, t.accent_hover, t.on_accent)
 }
 
-/// A destructive action that needs no second thought any more, as in a confirmation.
 pub fn danger(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);
     filled(status, t.danger, t.danger, t.on_danger)
 }
 
-/// An outlined button, next to a [`primary`] one or on its own.
 pub fn secondary(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);
     let hover = t.surface_hover;
@@ -257,7 +228,6 @@ pub fn secondary(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// A grid row: transparent, tinted on hover, accent-tinted when selected.
 pub fn row(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
         let t = tokens(theme);
@@ -274,7 +244,6 @@ pub fn row(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     }
 }
 
-/// A folder's icon and name in a row, which open it.
 pub fn name_link(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);
     button::Style {
@@ -286,7 +255,6 @@ pub fn name_link(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// The sticky header above the grid.
 pub fn header(theme: &Theme) -> container::Style {
     let t = tokens(theme);
     container::Style {
@@ -297,7 +265,6 @@ pub fn header(theme: &Theme) -> container::Style {
     }
 }
 
-/// A column title that sorts: muted, darker under the pointer.
 pub fn column_title(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);
     button::Style {
@@ -309,7 +276,6 @@ pub fn column_title(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// A flat toolbar or menu button that highlights on hover.
 pub fn tool(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);
     let background = match status {
@@ -328,7 +294,6 @@ pub fn tool(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// Like [`tool`], with danger-coloured text.
 pub fn danger_tool(theme: &Theme, status: button::Status) -> button::Style {
     let base = tool(theme, status);
     match status {
@@ -340,7 +305,6 @@ pub fn danger_tool(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// A text field: outlined, with an accent outline while it has the focus.
 pub fn input(theme: &Theme, status: text_input::Status) -> text_input::Style {
     let t = tokens(theme);
     let (background, border) = match status {
@@ -358,7 +322,6 @@ pub fn input(theme: &Theme, status: text_input::Status) -> text_input::Style {
     }
 }
 
-/// A progress bar.
 pub fn progress(theme: &Theme) -> progress_bar::Style {
     let t = tokens(theme);
     progress_bar::Style {
@@ -368,7 +331,6 @@ pub fn progress(theme: &Theme) -> progress_bar::Style {
     }
 }
 
-/// The window behind everything.
 pub fn window(theme: &Theme) -> container::Style {
     let t = tokens(theme);
     container::Style {
@@ -378,7 +340,6 @@ pub fn window(theme: &Theme) -> container::Style {
     }
 }
 
-/// The dimmed layer behind a dialog.
 pub fn backdrop(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(tokens(theme).backdrop.into()),
@@ -386,7 +347,6 @@ pub fn backdrop(theme: &Theme) -> container::Style {
     }
 }
 
-/// A raised surface: dialogs and the transfer panel.
 pub fn panel(theme: &Theme) -> container::Style {
     let t = tokens(theme);
     container::Style {
@@ -398,7 +358,6 @@ pub fn panel(theme: &Theme) -> container::Style {
     }
 }
 
-/// A popup: context menus and tooltips.
 pub fn menu(theme: &Theme) -> container::Style {
     let t = tokens(theme);
     container::Style {
@@ -410,7 +369,6 @@ pub fn menu(theme: &Theme) -> container::Style {
     }
 }
 
-/// A hairline between two things.
 pub fn divider(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(tokens(theme).border.into()),
@@ -418,7 +376,6 @@ pub fn divider(theme: &Theme) -> container::Style {
     }
 }
 
-/// A single-line error message.
 pub fn error(theme: &Theme) -> container::Style {
     container::Style {
         text_color: Some(tokens(theme).danger),
@@ -426,7 +383,6 @@ pub fn error(theme: &Theme) -> container::Style {
     }
 }
 
-/// The disc behind a sync badge, so it stays readable over the icon it sits on.
 pub fn badge(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(tokens(theme).surface.into()),
@@ -435,7 +391,6 @@ pub fn badge(theme: &Theme) -> container::Style {
     }
 }
 
-/// Secondary text, such as where a folder syncs to.
 pub fn muted(theme: &Theme) -> container::Style {
     container::Style {
         text_color: Some(tokens(theme).muted),
@@ -443,35 +398,30 @@ pub fn muted(theme: &Theme) -> container::Style {
     }
 }
 
-/// Secondary text on its own, outside a [`muted`] container.
 pub fn muted_text(theme: &Theme) -> text::Style {
     text::Style {
         color: Some(tokens(theme).muted),
     }
 }
 
-/// Text in the main colour, inside something that mutes its text.
 pub fn strong_text(theme: &Theme) -> text::Style {
     text::Style {
         color: Some(tokens(theme).text),
     }
 }
 
-/// Text saying something went well.
 pub fn success_text(theme: &Theme) -> text::Style {
     text::Style {
         color: Some(tokens(theme).success),
     }
 }
 
-/// Text saying something went wrong.
 pub fn danger_text(theme: &Theme) -> text::Style {
     text::Style {
         color: Some(tokens(theme).danger),
     }
 }
 
-/// Text of something that cannot be used yet, such as a file waiting to be uploaded.
 pub fn disabled(theme: &Theme) -> container::Style {
     container::Style {
         text_color: Some(tokens(theme).text.scale_alpha(DISABLED_ALPHA)),
@@ -479,7 +429,6 @@ pub fn disabled(theme: &Theme) -> container::Style {
     }
 }
 
-/// The sidebar's background.
 pub fn sidebar(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(tokens(theme).sidebar.into()),
@@ -487,7 +436,6 @@ pub fn sidebar(theme: &Theme) -> container::Style {
     }
 }
 
-/// A place in the sidebar: accent-tinted while it is the one shown.
 pub fn nav(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
         let t = tokens(theme);
@@ -504,7 +452,6 @@ pub fn nav(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     }
 }
 
-/// The sync status in the sidebar, a button on a raised box, outlined while its page is shown.
 pub fn status_card(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
         let t = tokens(theme);
@@ -530,7 +477,6 @@ pub fn status_card(active: bool) -> impl Fn(&Theme, button::Status) -> button::S
     }
 }
 
-/// A breadcrumb that leads somewhere: muted next to the bold current one.
 pub fn crumb(theme: &Theme, status: button::Status) -> button::Style {
     button::Style {
         text_color: tokens(theme).muted,
@@ -538,14 +484,12 @@ pub fn crumb(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// The separator between breadcrumbs.
 pub fn crumb_separator(theme: &Theme) -> text::Style {
     text::Style {
         color: Some(tokens(theme).border_strong),
     }
 }
 
-/// A box resting on the window: the listing and the pages.
 pub fn card(theme: &Theme) -> container::Style {
     let t = tokens(theme);
     container::Style {
@@ -557,7 +501,6 @@ pub fn card(theme: &Theme) -> container::Style {
     }
 }
 
-/// The toolbar while several nodes are selected.
 pub fn selection_bar(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(tokens(theme).accent_soft.into()),
@@ -566,14 +509,12 @@ pub fn selection_bar(theme: &Theme) -> container::Style {
     }
 }
 
-/// Text in the accent colour.
 pub fn accent_text(theme: &Theme) -> text::Style {
     text::Style {
         color: Some(tokens(theme).accent),
     }
 }
 
-/// A keyboard shortcut drawn as a key.
 pub fn kbd(theme: &Theme) -> container::Style {
     let t = tokens(theme);
     container::Style {
@@ -583,7 +524,6 @@ pub fn kbd(theme: &Theme) -> container::Style {
     }
 }
 
-/// The count of what failed, on a sidebar item.
 pub fn danger_count(theme: &Theme) -> container::Style {
     let t = tokens(theme);
     container::Style {
@@ -594,7 +534,6 @@ pub fn danger_count(theme: &Theme) -> container::Style {
     }
 }
 
-/// The app's mark behind the home icon.
 pub fn logo(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(tokens(theme).accent.into()),
@@ -603,7 +542,6 @@ pub fn logo(theme: &Theme) -> container::Style {
     }
 }
 
-/// The app's mark on the sign-in card.
 pub fn big_logo(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(tokens(theme).accent.into()),
@@ -612,7 +550,6 @@ pub fn big_logo(theme: &Theme) -> container::Style {
     }
 }
 
-/// The disc with the user's initial.
 pub fn avatar(theme: &Theme) -> container::Style {
     let t = tokens(theme);
     container::Style {
@@ -623,7 +560,6 @@ pub fn avatar(theme: &Theme) -> container::Style {
     }
 }
 
-/// A checkbox's box, filled once anything is checked.
 pub fn checkbox(filled: bool) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let t = tokens(theme);
@@ -644,7 +580,6 @@ pub fn checkbox(filled: bool) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-/// The dash in a checkbox when only some of what it covers is checked.
 pub fn checkbox_dash(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(tokens(theme).on_accent.into()),
@@ -653,7 +588,6 @@ pub fn checkbox_dash(theme: &Theme) -> container::Style {
     }
 }
 
-/// A pill with a short fact, such as where a folder syncs to.
 pub fn chip(theme: &Theme) -> container::Style {
     let t = tokens(theme);
     container::Style {
@@ -664,7 +598,6 @@ pub fn chip(theme: &Theme) -> container::Style {
     }
 }
 
-/// The heading of a list's first group, following the box's corners.
 pub fn first_section(theme: &Theme) -> container::Style {
     container::Style {
         text_color: Some(tokens(theme).text),
@@ -672,7 +605,6 @@ pub fn first_section(theme: &Theme) -> container::Style {
     }
 }
 
-/// A heading between the groups of a list.
 pub fn section(theme: &Theme) -> container::Style {
     let t = tokens(theme);
     container::Style {
@@ -681,7 +613,6 @@ pub fn section(theme: &Theme) -> container::Style {
     }
 }
 
-/// A notice about what went wrong.
 pub fn alert_error(theme: &Theme) -> container::Style {
     let t = tokens(theme);
     container::Style {
@@ -692,7 +623,6 @@ pub fn alert_error(theme: &Theme) -> container::Style {
     }
 }
 
-/// A notice about how something went.
 pub fn alert_info(theme: &Theme) -> container::Style {
     let t = tokens(theme);
     container::Style {
@@ -703,7 +633,6 @@ pub fn alert_info(theme: &Theme) -> container::Style {
     }
 }
 
-/// A value shown like an input that cannot be typed in.
 pub fn field(theme: &Theme) -> container::Style {
     let t = tokens(theme);
     container::Style {
@@ -714,7 +643,6 @@ pub fn field(theme: &Theme) -> container::Style {
     }
 }
 
-/// A button drawn like a field that opens a drop-down, outlined in the accent on hover.
 pub fn combo(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);
     let border = match status {
@@ -729,7 +657,6 @@ pub fn combo(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// The disc behind the icon of a dialog that warns.
 pub fn danger_disc(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(tokens(theme).danger_soft.into()),
@@ -738,7 +665,6 @@ pub fn danger_disc(theme: &Theme) -> container::Style {
     }
 }
 
-/// What the listing turns into while files are dragged over the window.
 pub fn drop_zone(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(tokens(theme).accent_soft.into()),
@@ -747,7 +673,6 @@ pub fn drop_zone(theme: &Theme) -> container::Style {
     }
 }
 
-/// A short state, accent-tinted while it is on.
 pub fn pill(on: bool) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let t = tokens(theme);
@@ -765,13 +690,10 @@ pub fn pill(on: bool) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-/// No colours of its own, where a function has to pick between styles.
 pub fn plain(_theme: &Theme) -> container::Style {
     container::Style::default()
 }
 
-/// How strongly a state stands out, from the accent of something under way to the muted grey of
-/// something that is over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
     Accent,
@@ -780,7 +702,6 @@ pub enum Tone {
     Danger,
 }
 
-/// A short state in the colours of `tone`.
 pub fn tone_pill(tone: Tone) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let t = tokens(theme);
@@ -799,7 +720,6 @@ pub fn tone_pill(tone: Tone) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-/// The mark of a choice among several: a ring, thickened in the accent colour when chosen.
 pub fn radio(selected: bool) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let t = tokens(theme);
@@ -820,7 +740,6 @@ pub fn radio(selected: bool) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-/// A choice in a list, tinted while it is the one chosen.
 pub fn choice(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
         let t = tokens(theme);
@@ -837,7 +756,6 @@ pub fn choice(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Styl
     }
 }
 
-/// Text in the accent colour, for a container.
 pub fn accent(theme: &Theme) -> container::Style {
     container::Style {
         text_color: Some(tokens(theme).accent),
@@ -845,7 +763,6 @@ pub fn accent(theme: &Theme) -> container::Style {
     }
 }
 
-/// A chip among several where one is chosen, such as an expiry.
 pub fn filter_chip(chosen: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
         let t = tokens(theme);
@@ -865,7 +782,6 @@ pub fn filter_chip(chosen: bool) -> impl Fn(&Theme, button::Status) -> button::S
     }
 }
 
-/// The track of an on/off switch.
 pub fn switch(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, _status| {
         let t = tokens(theme);
@@ -881,7 +797,6 @@ pub fn switch(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     }
 }
 
-/// The thumb of an on/off switch.
 pub fn switch_thumb(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Color::WHITE.into()),
@@ -890,7 +805,6 @@ pub fn switch_thumb(_theme: &Theme) -> container::Style {
     }
 }
 
-/// The colour of a version state: green, yellow or red.
 fn version_color(t: &Tokens, tone: client_core::versions::Tone) -> Color {
     match tone {
         client_core::versions::Tone::Same => t.success,
@@ -899,7 +813,6 @@ fn version_color(t: &Tokens, tone: client_core::versions::Tone) -> Color {
     }
 }
 
-/// The version chip above the sync status, tinted by its state.
 pub fn version_chip(
     tone: client_core::versions::Tone,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
@@ -919,7 +832,6 @@ pub fn version_chip(
     }
 }
 
-/// The dot of a version state.
 pub fn version_dot(tone: client_core::versions::Tone) -> impl Fn(&Theme) -> container::Style {
     move |theme| container::Style {
         background: Some(version_color(&tokens(theme), tone).into()),
@@ -928,7 +840,6 @@ pub fn version_dot(tone: client_core::versions::Tone) -> impl Fn(&Theme) -> cont
     }
 }
 
-/// Text in the colour of a version state.
 pub fn version_text(tone: client_core::versions::Tone) -> impl Fn(&Theme) -> text::Style {
     move |theme| text::Style {
         color: Some(version_color(&tokens(theme), tone)),

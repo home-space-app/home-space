@@ -4,7 +4,6 @@ use uuid::Uuid;
 
 use crate::{Db, DbError, NodeId, UserId, accounts::lock_active_users};
 
-/// A resumable upload in progress.
 #[derive(Clone, Debug, PartialEq, FromRow)]
 pub struct Upload {
     pub id: Uuid,
@@ -15,21 +14,15 @@ pub struct Upload {
     pub size: i64,
     pub mime: Option<String>,
     pub modified_at: Option<OffsetDateTime>,
-    /// The device that started it, when the client named one.
     pub device_id: Option<Uuid>,
-    /// Keep a different file with the same name, rather than making this its new version.
     pub keep_both: bool,
-    /// With `keep_both`: the one file with the name that does get a new version.
     pub version_of: Option<NodeId>,
-    /// Record the device as the file's source.
     pub auto_upload: bool,
-    /// The transfer item the upload brings the bytes of, instead of a file in the tree.
     pub transfer_item_id: Option<Uuid>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
 
-/// What a new upload will store.
 #[derive(Clone, Debug)]
 pub struct NewUpload {
     pub id: Uuid,
@@ -54,8 +47,6 @@ macro_rules! upload_columns {
 }
 
 impl Db {
-    /// Records a new upload. `NotFound` while the owner, or the recipient of the transfer it
-    /// is for, is disabled or marked for deletion.
     pub async fn create_upload(&self, owner: UserId, new: NewUpload) -> Result<Upload, DbError> {
         let mut tx = self.pool().begin().await?;
         let mut users = vec![owner];
@@ -97,7 +88,6 @@ impl Db {
         Ok(upload)
     }
 
-    /// Fetches an upload of `owner`.
     pub async fn get_upload(&self, owner: UserId, id: Uuid) -> Result<Upload, DbError> {
         let upload = sqlx::query_as::<_, Upload>(concat!(
             "SELECT ",
@@ -111,7 +101,6 @@ impl Db {
         Ok(upload)
     }
 
-    /// The uploads of `owner`, only those of `device` when given, the oldest first.
     pub async fn uploads(
         &self,
         owner: UserId,
@@ -130,7 +119,6 @@ impl Db {
         Ok(uploads)
     }
 
-    /// Marks an upload as active now, postponing its expiry.
     pub async fn touch_upload(&self, id: Uuid) -> Result<(), DbError> {
         sqlx::query("UPDATE uploads SET updated_at = now() WHERE id = $1")
             .bind(id)
@@ -139,7 +127,6 @@ impl Db {
         Ok(())
     }
 
-    /// Deletes an upload record; a missing one is not an error.
     pub async fn delete_upload(&self, id: Uuid) -> Result<(), DbError> {
         sqlx::query("DELETE FROM uploads WHERE id = $1")
             .bind(id)
@@ -148,7 +135,6 @@ impl Db {
         Ok(())
     }
 
-    /// Lists every upload record (used to recognise orphaned upload files).
     pub async fn upload_ids(&self) -> Result<Vec<Uuid>, DbError> {
         let ids = sqlx::query_scalar::<_, Uuid>("SELECT id FROM uploads")
             .fetch_all(self.pool())
@@ -156,7 +142,6 @@ impl Db {
         Ok(ids)
     }
 
-    /// Deletes the uploads untouched since `before` and returns their ids.
     pub async fn expire_uploads(&self, before: OffsetDateTime) -> Result<Vec<Uuid>, DbError> {
         let ids =
             sqlx::query_scalar::<_, Uuid>("DELETE FROM uploads WHERE updated_at < $1 RETURNING id")

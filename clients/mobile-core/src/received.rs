@@ -1,6 +1,3 @@
-//! "Shared with me": what other users shared with the signed-in user, read-only. The apps list
-//! it, open its folders, save its files on the phone and save copies into the user's files.
-
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -24,23 +21,18 @@ use crate::{
     off_ui_thread, parse_id, viewers::app_viewers,
 };
 
-/// A file or folder shared with the user, at the top of a share or inside one of its folders.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SharedEntry {
-    /// The share it is reached through.
     pub share_id: String,
     pub id: String,
     pub kind: EntryKind,
     pub icon: EntryIcon,
     pub name: String,
     pub size: i64,
-    /// Empty for folders, otherwise e.g. `1.5 MB`.
     pub size_label: String,
     pub mime: String,
     pub updated_at: SystemTime,
-    /// Who shared it.
     pub owner: String,
-    /// When the share stops working; `None` when it never does.
     pub expires_at: Option<SystemTime>,
 }
 
@@ -86,7 +78,6 @@ fn share_id(id: &str) -> Result<Uuid, CoreError> {
 
 #[uniffi::export]
 impl CoreClient {
-    /// Everything shared with the user, one row per shared item: folders first, then by name.
     pub async fn shared_with_me(&self) -> Result<Vec<SharedEntry>, CoreError> {
         let inner = self.inner.clone();
         let shares = off_ui_thread(async move { inner.shared_with_me().await }).await?;
@@ -105,8 +96,6 @@ impl CoreClient {
             .collect())
     }
 
-    /// What `folder`, a folder reached through a shared one, holds: folders first, then by name.
-    /// Each row carries the share's owner and expiry from `folder`.
     pub async fn shared_children(
         &self,
         folder: SharedEntry,
@@ -123,8 +112,6 @@ impl CoreClient {
             .collect())
     }
 
-    /// Saves copies of `entries`, all of one share, into the user's folder `parent_id` (Home when
-    /// `None`); folders are copied with everything inside.
     pub async fn copy_shared(
         &self,
         entries: Vec<SharedEntry>,
@@ -144,23 +131,19 @@ impl CoreClient {
         Ok(())
     }
 
-    /// The text of shared `file`, for the read-only text viewer.
     pub async fn read_shared_text(&self, file: SharedEntry) -> Result<String, CoreError> {
         let bytes = self.read_shared(file).await?;
         Ok(TextDoc::decode(&bytes).text)
     }
 
-    /// The encoded picture of shared `file`, for the image viewer.
     pub async fn read_shared_image(&self, file: SharedEntry) -> Result<Vec<u8>, CoreError> {
         self.read_shared(file).await
     }
 
-    /// The document of shared `file`, for the PDF viewer.
     pub async fn read_shared_pdf(&self, file: SharedEntry) -> Result<Vec<u8>, CoreError> {
         self.read_shared(file).await
     }
 
-    /// A URL the video player can stream shared `file` from, like [`CoreClient::stream_url`].
     pub async fn shared_stream_url(&self, file: SharedEntry) -> Result<String, CoreError> {
         let share = share_id(&file.share_id)?;
         let id = parse_id(&file.id)?;
@@ -176,7 +159,6 @@ impl CoreClient {
         .await
     }
 
-    /// Downloads a shared file to `dest_path`, which ends up complete or not at all.
     pub async fn save_shared_copy(
         &self,
         file: SharedEntry,
@@ -205,7 +187,6 @@ impl CoreClient {
 }
 
 impl CoreClient {
-    /// The content of shared `file`, refused when it has no viewer or is over its limit.
     async fn read_shared(&self, file: SharedEntry) -> Result<Vec<u8>, CoreError> {
         let share = share_id(&file.share_id)?;
         let id = parse_id(&file.id)?;

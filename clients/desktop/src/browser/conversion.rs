@@ -1,6 +1,3 @@
-//! The card over the folder while its content is encrypted or decrypted: which file, which
-//! step, how much is done and about how long is left; or why it stopped, with Finish.
-
 use std::time::{Duration, Instant};
 
 use iced::{
@@ -25,30 +22,21 @@ const PROTECT_STOPPED: &str =
 const UNPROTECT_STOPPED: &str =
     "Decrypting the files of this folder stopped; choose Finish unprotecting to go on.";
 const OPENS_AFTER: &str = "The folder opens when this is done.";
-/// How long the bytes are counted before the time left is guessed from them.
 const SETTLING: Duration = Duration::from_secs(3);
 const BAR: f32 = 6.0;
 const GAP: f32 = 8.0;
 
-/// A folder whose content is being encrypted or decrypted, or whose conversion stopped.
 pub(super) struct Conversion {
     pub(super) folder: NodeId,
     pub(super) direction: Direction,
-    /// The folder's name, for the title.
     name: Option<String>,
-    /// Protecting waits for the sync to stop following the folder, which would otherwise
-    /// bring its sealed names to this computer and delete the plain files as they go.
     pub(super) leaving_sync: bool,
-    /// Why it stopped, once it has.
     pub(super) stopped: Option<String>,
     planned: Option<Planned>,
-    /// The file it works on: its plain name, which of the planned ones, and the step.
     file: Option<(String, usize, Step)>,
-    /// The bytes downloaded and uploaded so far.
     moved: u64,
 }
 
-/// What the conversion counted before the first file, and when.
 struct Planned {
     files: usize,
     bytes: u64,
@@ -74,7 +62,6 @@ impl Conversion {
         }
     }
 
-    /// Takes in how it goes; `Done` is the caller's.
     pub(super) fn advance(&mut self, progress: Progress) {
         match progress {
             Progress::Planned { files, bytes } => {
@@ -90,7 +77,6 @@ impl Conversion {
         }
     }
 
-    /// Notes that it stopped, and why.
     pub(super) fn stop(&mut self, why: impl std::fmt::Display) {
         let stopped = match self.direction {
             Direction::Protect => PROTECT_STOPPED,
@@ -99,8 +85,6 @@ impl Conversion {
         self.stopped = Some(format!("{stopped} {why}"));
     }
 
-    /// How much is done, between 0 and 1: by the bytes, each counted down and up, or by the
-    /// files when they are all empty.
     fn fraction(&self) -> f32 {
         let Some(planned) = &self.planned else {
             return 0.0;
@@ -114,7 +98,6 @@ impl Conversion {
         done as f32
     }
 
-    /// About how long is left, at the rate so far; `None` until it has run a little.
     fn time_left(&self, now: Instant) -> Option<Duration> {
         let planned = self.planned.as_ref()?;
         let elapsed = now.checked_duration_since(planned.at)?;
@@ -137,7 +120,6 @@ impl Conversion {
         }
     }
 
-    /// The line under the bar: what it does now, with the bytes and the time left.
     fn detail(&self, now: Instant) -> String {
         if self.leaving_sync {
             return LEAVING_SYNC.to_owned();
@@ -175,7 +157,6 @@ impl Conversion {
         parts.join(" · ")
     }
 
-    /// "File 3 of 12 · 42%", once it is counted.
     fn count(&self) -> Option<String> {
         let planned = self.planned.as_ref()?;
         let percent = (self.fraction() * 100.0).floor();
@@ -234,7 +215,6 @@ impl Conversion {
     }
 }
 
-/// "about 3 min left", rounded the way a person would say it.
 fn left(time: Duration) -> String {
     let seconds = time.as_secs();
     match seconds {

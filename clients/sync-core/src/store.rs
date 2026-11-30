@@ -50,8 +50,6 @@ const SCHEMA: &str = "
 const HOME: &str = "";
 const CURSOR: &str = "cursor";
 
-/// What the sync remembers between runs, for one account: the mappings, the last known
-/// remote tree with its change cursor, the bases, and the chunked uploads under way.
 pub struct Store {
     db: Mutex<Connection>,
 }
@@ -95,7 +93,6 @@ impl Store {
         rows.collect()
     }
 
-    /// Sets where `mapping.remote` syncs to, replacing an earlier mapping of it.
     pub fn set_mapping(&self, mapping: &Mapping) -> Result<()> {
         self.db().execute(
             "INSERT INTO mappings (remote, local) VALUES (?1, ?2) \
@@ -180,8 +177,6 @@ impl Store {
         Ok(nodes)
     }
 
-    /// Records changes to the remote tree: `upserted` nodes and `removed` ids, or with
-    /// `replace` the whole tree.
     pub fn update_remote(
         &self,
         replace: bool,
@@ -245,12 +240,10 @@ impl Store {
         Ok(bases)
     }
 
-    /// The base of `node`, if one is recorded.
     pub fn base(&self, node: NodeId) -> Result<Option<Base>> {
         Ok(self.bases()?.into_iter().find(|base| base.node == node))
     }
 
-    /// The last known state of `node`, if it is held.
     pub fn remote_node(&self, id: NodeId) -> Result<Option<RemoteNode>> {
         Ok(self.remote_nodes()?.into_iter().find(|node| node.id == id))
     }
@@ -271,7 +264,6 @@ impl Store {
         Ok(())
     }
 
-    /// Forgets the base of `node`; with `at`, only while it is still recorded at that path.
     pub fn forget_base(&self, node: NodeId, at: Option<&Path>) -> Result<()> {
         match at {
             Some(path) => self.db().execute(
@@ -286,7 +278,6 @@ impl Store {
         Ok(())
     }
 
-    /// The upload session saved for `path`, if any.
     pub fn saved_upload(&self, path: &Path) -> Result<Option<SavedUpload>> {
         self.db()
             .query_row(
@@ -307,7 +298,6 @@ impl Store {
         rows.filter_map(Result::transpose).collect()
     }
 
-    /// Saves `upload` so that it can be continued after a restart, replacing the one of its path.
     pub fn save_upload(&self, upload: &SavedUpload) -> Result<()> {
         self.db().execute(
             "INSERT OR REPLACE INTO uploads (path, id, node, parent, name, size, mtime, sha256) \
@@ -334,7 +324,6 @@ impl Store {
         Ok(())
     }
 
-    /// Moves the bases at and under `from` to `to`.
     pub fn rebase(&self, from: &Path, to: &Path) -> Result<()> {
         let moved: Vec<Base> = self
             .bases()?
@@ -356,7 +345,6 @@ impl Store {
     }
 }
 
-/// The upload of a row, or `None` for one whose ids cannot be read.
 fn saved_upload(row: &rusqlite::Row<'_>) -> Result<Option<SavedUpload>> {
     let path: String = row.get(0)?;
     let id: String = row.get(1)?;

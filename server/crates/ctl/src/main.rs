@@ -63,9 +63,7 @@ fn run_install(_: &cli::InstallArgs) -> Result<()> {
     anyhow::bail!("`homespace-ctl install` sets up a server on Linux only")
 }
 
-/// Where the database commands work: the database given, or the installation on this machine.
 pub struct Database {
-    /// The `--env-file` read, if any.
     env_file: Option<PathBuf>,
     url: Option<String>,
     password: Option<String>,
@@ -73,13 +71,10 @@ pub struct Database {
 }
 
 impl Database {
-    /// Whether a database was given, or an `--env-file` that should name one.
     fn is_given(&self) -> bool {
         self.env_file.is_some() || self.url.as_deref().is_some_and(|url| !url.is_empty())
     }
 
-    /// Connects to the database given. Without one the command is run inside the installation's
-    /// app container instead, and this process exits with its status.
     async fn connect(self) -> Result<Db> {
         let Some(url) = self.url.filter(|url| !url.is_empty()) else {
             if let Some(path) = self.env_file {
@@ -99,9 +94,6 @@ impl Database {
     }
 }
 
-/// Without a database URL, runs this command inside the app container of the installation on
-/// this machine, which reaches the database and the files, and exits with its status. It
-/// returns only an error.
 fn forward_to_installation<T>() -> Result<T> {
     let path = installation::config_path()?;
     let installation = Installation::load(&path)?.with_context(|| {

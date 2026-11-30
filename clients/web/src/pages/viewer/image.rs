@@ -1,6 +1,3 @@
-//! The image viewer: the picture, fitted to the page, with the previous and next pictures of
-//! its folder a button or a key away.
-
 use leptos::{ev, prelude::*, task::spawn_local};
 use leptos_router::{NavigateOptions, hooks::use_navigate};
 use wasm_bindgen::{JsCast, JsValue};
@@ -38,16 +35,12 @@ pub fn ImageViewer(
     node: RwSignal<Option<Node>>,
     viewer: Viewer,
     header: ViewerHeader,
-    /// The protected folder the picture is in: it and its neighbours are decrypted to show.
-    #[prop(optional_no_strip)]
-    protected: Option<NodeId>,
+    #[prop(optional_no_strip)] protected: Option<NodeId>,
 ) -> impl IntoView {
     let url = RwSignal::new(None::<String>);
     let error = RwSignal::new(None::<String>);
     let gallery = RwSignal::new(None::<Gallery>);
-    // The folder the gallery was listed from.
     let listed = StoredValue::new(None::<Option<NodeId>>);
-    // The content shown, as the file and the hash of the version it came from.
     let shown = StoredValue::new(None::<(NodeId, Option<String>)>);
 
     let show = move |file: Node| {
@@ -137,7 +130,6 @@ pub fn ImageViewer(
                 list(file);
             }
         }
-        // Names in a protected folder arrive sealed, so its pictures are listed and opened again.
         _ if protected.is_some() => {
             if let Some(file) = node.get_untracked() {
                 list(file);
@@ -258,7 +250,6 @@ pub fn ImageViewer(
     }
 }
 
-/// A `blob:` URL holding `bytes` as content of type `mime`.
 pub(super) fn object_url(bytes: &[u8], mime: &str) -> Result<String, String> {
     let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
     let options = BlobPropertyBag::new();
@@ -269,7 +260,6 @@ pub(super) fn object_url(bytes: &[u8], mime: &str) -> Result<String, String> {
 }
 
 pub(super) fn revoke(url: &str) {
-    // A URL that is already gone needs no revoking.
     let _ = Url::revoke_object_url(url);
 }
 
@@ -281,7 +271,6 @@ pub(super) fn has_modifier(event: &KeyboardEvent) -> bool {
     event.ctrl_key() || event.alt_key() || event.meta_key() || event.shift_key()
 }
 
-/// Whether the key went to a field the user types in.
 pub(super) fn is_typing(event: &KeyboardEvent) -> bool {
     event
         .target()

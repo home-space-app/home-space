@@ -1,14 +1,10 @@
-//! The dot on the icon: a badge drawn into its pixels.
-
 use super::Badge;
 
-/// The dot's share of the icon's width, and of the gap cut around it.
 const DOT: f32 = 0.25;
 const GAP: f32 = 0.08;
 const PAUSED: [u8; 3] = [0xF5, 0xA5, 0x24];
 const PROBLEM: [u8; 3] = [0xE5, 0x48, 0x4D];
 
-/// Paints the dot of `badge`, if it has one, into the RGBA image.
 pub fn draw(rgba: &mut [u8], width: u32, height: u32, badge: Badge) {
     let color = match badge {
         Badge::None => return,
@@ -18,8 +14,6 @@ pub fn draw(rgba: &mut [u8], width: u32, height: u32, badge: Badge) {
     draw_dot(rgba, width, height, color);
 }
 
-/// Paints a dot of `color` in the bottom right corner of the RGBA image, cutting a gap into
-/// the icon around it.
 fn draw_dot(rgba: &mut [u8], width: u32, height: u32, color: [u8; 3]) {
     let size = width.min(height) as f32;
     let radius = size * DOT;
@@ -49,8 +43,6 @@ fn draw_dot(rgba: &mut [u8], width: u32, height: u32, color: [u8; 3]) {
     }
 }
 
-/// How much of a pixel `distance` from a circle's centre the circle covers, smoothed over a
-/// pixel.
 fn coverage(radius: f32, distance: f32) -> f32 {
     (radius - distance + 0.5).clamp(0.0, 1.0)
 }

@@ -1,10 +1,3 @@
-//! Passkeys and security keys through `navigator.credentials`: making a credential for a
-//! challenge of the server, and answering one with it. Folder keys are made in the desktop and
-//! mobile apps only.
-//!
-//! The server's challenges and the browser's answers convert through `webauthn-rs-proto`, which
-//! turns the base64url fields into the buffers the browser wants and back.
-
 use js_sys::{Function, Promise, Reflect};
 use protocol::{
     CreationChallengeResponse, PublicKeyCredential, RegisterPublicKeyCredential,
@@ -16,19 +9,14 @@ use web_sys::{AbortSignal, CredentialCreationOptions, CredentialRequestOptions};
 
 const PUBLIC_KEY_CREDENTIAL: &str = "PublicKeyCredential";
 const CONDITIONAL_CHECK: &str = "isConditionalMediationAvailable";
-/// Why the browser gave no credential.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
-    /// The user closed the browser's dialog, it timed out, or the page stopped asking.
     Cancelled,
-    /// The authenticator already holds a credential of this account.
     AlreadyAdded,
-    /// Anything else, said for the user.
     Other(String),
 }
 
 impl Failure {
-    /// What the page shows; `None` when the user cancelled and nothing needs saying.
     pub fn message(&self) -> Option<String> {
         match self {
             Self::Cancelled => None,
@@ -40,8 +28,6 @@ impl Failure {
     }
 }
 
-/// Whether this browser can use passkeys here: it has WebAuthn and the page is a secure
-/// context (https, or localhost).
 pub fn available() -> bool {
     web_sys::window().is_some_and(|window| {
         window.is_secure_context()
@@ -50,7 +36,6 @@ pub fn available() -> bool {
     })
 }
 
-/// Whether the browser offers passkeys in the username field's autofill.
 pub async fn conditional_available() -> bool {
     let Some(window) = web_sys::window().filter(|_| available()) else {
         return false;
@@ -78,7 +63,6 @@ pub async fn conditional_available() -> bool {
         .is_ok_and(|available| available.is_truthy())
 }
 
-/// Makes a new credential for `challenge`; must follow a click closely.
 pub async fn create(
     challenge: CreationChallengeResponse,
 ) -> Result<RegisterPublicKeyCredential, Failure> {
@@ -93,9 +77,6 @@ pub async fn create(
     Ok(RegisterPublicKeyCredential::from(credential))
 }
 
-/// Answers `challenge` with one of the user's credentials. With `quietly`, the browser offers
-/// them in the username field's autofill instead of a dialog, until the user picks one or
-/// `quietly` is aborted.
 pub async fn get(
     challenge: RequestChallengeResponse,
     quietly: Option<&AbortSignal>,

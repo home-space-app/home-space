@@ -1,5 +1,3 @@
-//! Sending files to one of the user's devices, or to another user's device.
-
 use std::collections::BTreeSet;
 
 use leptos::{prelude::*, task::spawn_local};
@@ -27,16 +25,12 @@ use crate::{
 
 const TARGET_GROUP: &str = "send-target";
 
-/// What the dialog sends.
 #[derive(Clone)]
 pub enum SendSource {
-    /// Files and folders already on the server.
     Nodes(Vec<Node>),
-    /// Files and folders picked on this computer.
     Local,
 }
 
-/// A device that can be picked, by its owner and id.
 type Choice = (UserId, Uuid);
 
 fn find(targets: &[TransferTarget], choice: Choice) -> Option<(TransferTarget, TargetDevice)> {
@@ -45,7 +39,6 @@ fn find(targets: &[TransferTarget], choice: Choice) -> Option<(TransferTarget, T
     Some((target.clone(), device.clone()))
 }
 
-/// The subtitle of a send of server items: their size, and their names when there are several.
 fn nodes_subtitle(nodes: &[Node]) -> String {
     let bytes: i64 = nodes
         .iter()
@@ -64,7 +57,6 @@ fn names(nodes: &[Node]) -> Vec<String> {
     nodes.iter().map(|node| node.name.clone()).collect()
 }
 
-/// The entries of everything picked, for the transfer's manifest.
 fn local_entries(picked: &[Picked]) -> Vec<LocalEntry> {
     picked
         .iter()
@@ -84,7 +76,6 @@ fn local_entries(picked: &[Picked]) -> Vec<LocalEntry> {
         .collect()
 }
 
-/// The size line of a picked item: `220 KB`, or `124 files · 118 MB` for a folder.
 fn picked_detail(item: &Picked) -> String {
     let size = human_size(i64::try_from(item.bytes()).unwrap_or(i64::MAX));
     if item.folder {
@@ -94,7 +85,6 @@ fn picked_detail(item: &Picked) -> String {
     }
 }
 
-/// Asks where to send `source` and sends it; `on_close` runs when the dialog closes.
 #[component]
 pub fn SendDialog(source: SendSource, auth: Auth, on_close: Callback<()>) -> impl IntoView {
     let uploads = expect_context::<RwSignal<Vec<UploadItem>>>();
@@ -386,7 +376,6 @@ pub fn SendDialog(source: SendSource, auth: Auth, on_close: Callback<()>) -> imp
     }
 }
 
-/// The devices to send to: the user's own, or, a step further, other users' devices.
 #[component]
 fn DevicePicker(
     targets: RwSignal<Vec<TransferTarget>>,
