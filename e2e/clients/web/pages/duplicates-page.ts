@@ -2,7 +2,13 @@ import { expect, type Locator } from '@playwright/test';
 import { DeleteDialog } from '../components/delete-dialog.ts';
 import { AppPage } from './app-page.ts';
 
-/** Settings › Duplicates, `/settings/duplicates`: identical files and outdated copies. */
+const COPIES_TAB = /^Identical files/;
+const OUTDATED_TAB = /^Matches an old version/;
+
+/**
+ * Settings › Duplicates, `/settings/duplicates`: two tabs, identical files (shown first) and files
+ * that match an old version of another file.
+ */
 export class DuplicatesPage extends AppPage {
   protected readonly path = '/settings/duplicates';
 
@@ -18,13 +24,22 @@ export class DuplicatesPage extends AppPage {
     return this.page.getByText('No identical files.');
   }
 
+  /** The rows of the "Matches an old version" tab; empty while another tab is shown. */
   get outdated(): Locator {
-    return this.page.locator('section', { has: this.page.getByRole('heading', { name: 'Matches an old version' }) })
-      .locator('.node-table__row');
+    return this.page.getByRole('tabpanel', { name: OUTDATED_TAB }).locator('.node-table__row');
   }
 
   async expectLoaded() {
-    await expect(this.page.getByRole('heading', { name: 'Identical files' })).toBeVisible();
+    await expect(this.tab(COPIES_TAB)).toBeVisible();
+  }
+
+  async showOutdated() {
+    await this.tab(OUTDATED_TAB).click();
+    await expect(this.tab(OUTDATED_TAB)).toHaveAttribute('aria-selected', 'true');
+  }
+
+  private tab(name: RegExp): Locator {
+    return this.page.getByRole('tablist', { name: 'Show' }).getByRole('tab', { name });
   }
 
   /** The summary row of the group whose first file is `name`. */

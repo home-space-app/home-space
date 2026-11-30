@@ -53,6 +53,21 @@ pub struct Secret {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Database {
+    Postgres { user: String, password: Secret },
+    Sqlite,
+}
+
+impl Database {
+    pub fn password(&self) -> Option<&Secret> {
+        match self {
+            Self::Postgres { password, .. } => Some(password),
+            Self::Sqlite => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Oidc {
     pub issuer: String,
     pub client_id: String,
@@ -100,8 +115,7 @@ pub struct InstallPlan {
     pub project: String,
     pub secrets: SecretStore,
     pub storage: Storage,
-    pub db_user: String,
-    pub db_password: Secret,
+    pub database: Database,
     pub jwt_secret: Secret,
     pub secrets_key: Secret,
     pub proxy: Proxy,
@@ -132,6 +146,8 @@ pub mod defaults {
     pub const ACCESS_TTL_SECS: u64 = 900;
     pub const REFRESH_TTL_SECS: u64 = 2_592_000;
     pub const DB_IMAGE: &str = "docker.io/library/postgres:18";
+    pub const SQLITE_DIR: &str = "/db";
+    pub const SQLITE_URL: &str = "sqlite:///db/homespace.db";
     pub const APP_IMAGE: &str = concat!(
         "docker.io/homespaceapp/home-space:",
         env!("CARGO_PKG_VERSION")

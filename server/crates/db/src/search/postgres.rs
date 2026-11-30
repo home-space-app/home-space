@@ -67,8 +67,9 @@ pub(super) async fn search_nodes(
          CROSS JOIN to_tsquery('simple', $2) AS q(query) \
          WHERE e.owner_id = $1 AND n.owner_id = $1 AND e.tsv @@ q.query AND ",
         searchable!(postgres),
-        " ORDER BY rank DESC, n.kind, n.name \
-         LIMIT $3"
+        " ORDER BY rank DESC, n.kind, ",
+        name_order!("n.name"),
+        " LIMIT $3"
     ))
     .bind(owner)
     .bind(query.to_tsquery())

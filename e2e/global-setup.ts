@@ -6,7 +6,8 @@ import { paths } from './fixtures/paths.ts';
 
 /**
  * Once per run: builds the server and the web client, and starts one Postgres that every
- * worker makes its own database in. Workers read what is set on `process.env` here.
+ * worker makes its own database in (none with `E2E_DATABASE=sqlite`, where each worker gets a
+ * SQLite file). Workers read what is set on `process.env` here.
  */
 export default async function globalSetup(_config: FullConfig) {
   process.env.E2E_RUN_ID ??= randomBytes(3).toString('hex');
@@ -21,7 +22,7 @@ export default async function globalSetup(_config: FullConfig) {
     }
   }
 
-  if (process.env.E2E_DATABASE_URL) {
+  if (usesSqlite() || process.env.E2E_DATABASE_URL) {
     return;
   }
   useContainerRuntime();
@@ -36,6 +37,10 @@ export default async function globalSetup(_config: FullConfig) {
   return async () => {
     await postgres.stop();
   };
+}
+
+function usesSqlite(): boolean {
+  return process.env.E2E_DATABASE === 'sqlite';
 }
 
 function run(command: string, args: string[], cwd: string) {

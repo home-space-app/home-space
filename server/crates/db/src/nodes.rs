@@ -86,7 +86,8 @@ impl Db {
                 " FROM nodes \
                  WHERE owner_id = $1 AND parent_id IS NOT DISTINCT FROM $2 AND ",
                 visible!("nodes"),
-                " ORDER BY kind, name"
+                " ORDER BY kind, ",
+                name_order!("name")
             )
         )
         .bind(owner)

@@ -6,8 +6,8 @@
 # - server: Docker image (server + web client) for linux/amd64 and linux/arm64, pushed to Docker
 #   Hub as homespaceapp/home-space. Each platform builds on a native runner (emulating arm64 to
 #   compile Rust takes hours) and is pushed by digest; server-manifest then tags the multi-arch list.
-# - ctl: homespace-ctl, the administration tool, for Linux (x86_64, static musl), Windows
-#   (x86_64) and macOS (Apple Silicon), as .tar.gz / .zip. Not part of the server image.
+# - ctl: homespace-ctl, the administration tool, for Linux (x86_64 and arm64, static musl),
+#   Windows (x86_64) and macOS (Apple Silicon), as .tar.gz / .zip. Not part of the server image.
 # - desktop: macOS .dmg (Apple Silicon), Windows .zip (x86_64), Linux .tar.gz, .deb, .rpm and
 #   .flatpak (x86_64)
 # - android: .apk (to install directly) and .aab (to upload to Google Play)
@@ -176,6 +176,10 @@ jobs:
             target: x86_64-unknown-linux-musl
             platform: linux-x86_64
             archive: tar.gz
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            platform: linux-arm64
+            archive: tar.gz
           - runner: windows-latest
             target: x86_64-pc-windows-msvc
             platform: windows-x86_64
@@ -195,7 +199,7 @@ jobs:
           workspaces: server
           key: ctl-${{ matrix.target }}
       - name: Install musl
-        if: matrix.target == 'x86_64-unknown-linux-musl'
+        if: endsWith(matrix.target, '-linux-musl')
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends musl-tools

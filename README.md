@@ -21,7 +21,7 @@ Pages:
 
 ## Server
 
-Rust workspace in `server/`: `db` (sqlx/Postgres), `auth` (argon2 + JWT access/refresh tokens, optional OpenID Connect sign-in),
+Rust workspace in `server/`: `db` (sqlx: Postgres or SQLite), `auth` (argon2 + JWT access/refresh tokens, optional OpenID Connect sign-in),
 `files` (blobs on disk + ownership-scoped tree), `search` (full-text index), `notifications`
 (per-user websocket events), `api` (axum REST + `/ws`), `app` (the `homespace` server binary),
 `ctl` (`homespace-ctl`, the administration commands).
@@ -29,7 +29,8 @@ Rust workspace in `server/`: `db` (sqlx/Postgres), `auth` (argon2 + JWT access/r
 ```sh
 cd server
 cp .env.example .env            # set HOMESPACE_JWT_SECRET: openssl rand -base64 48
-./scripts/db.sh up              # Postgres in podman (down | destroy | psql | logs)
+./scripts/db.sh up              # Postgres in podman (down | destroy | psql | logs),
+                                # or DATABASE_URL=sqlite://./homespace.db in .env, no service needed
 cargo run -p app                # http://127.0.0.1:8080/api/v1; migrates the database on start
 cargo run -p ctl -- --env-file .env user add me --admin # in another terminal; prompts for a password (8-1024 characters); there is no public signup
 ```
@@ -41,6 +42,7 @@ administrators, disabled users and users marked for deletion.
 
 | Variable | Default | |
 |---|---|---|
+| `DATABASE_URL` | required | `postgres://user@host:5432/homespace`, or `sqlite:///path/to/homespace.db` for SQLite (the file is created on first start). See [SQLite](#sqlite). |
 | `HOMESPACE_BIND` | `127.0.0.1:8080` | Address the server listens on (`0.0.0.0:8080` in the container). |
 | `HOMESPACE_TRUST_FORWARDED_FOR` | `false` | Take the client's address from `X-Forwarded-For`. Set it to `true` behind a reverse proxy that sets the header (the [nginx example](docs/nginx/example.domain.com.conf) does): wrong passwords are counted per client address, and without it everyone behind the proxy counts as one client. Leave it off when clients reach the server directly, since they could forge the header. |
 | `HOMESPACE_STORAGE` | `local` | Where file content is kept. Only `local` exists today; object storage is planned ([docs/todo/object-storage.md](docs/todo/object-storage.md)). |
@@ -48,13 +50,32 @@ administrators, disabled users and users marked for deletion.
 | `HOMESPACE_PORT` | unset | Host port the container is published on. Compose maps it to the container's 8080; the server only shows it on the Administration page. |
 | `HOMESPACE_DB_PASSWORD`, `HOMESPACE_DB_PASSWORD_FILE` | unset | Password of the database user, used instead of one in `DATABASE_URL` (so the URL can stay free of secrets and the password needs no URL encoding). The `_FILE` form reads it from a file, such as a Docker/Podman secret. `homespace-ctl` reads them too. |
 
-Tests need the database running and `DATABASE_URL` set (`.env` is picked up):
-`cargo test --workspace`.
+Every database test runs twice, as `<case>::postgres` and `<case>::sqlite`. The Postgres half
+needs the database running and `DATABASE_URL` set (`.env` is picked up); the SQLite half makes its
+own file in a temporary directory. `cargo test --workspace` runs both, and
+`cargo test --workspace -- sqlite` only the SQLite half, which needs no service.
+
+### SQLite
+
+Postgres is the recommended database. SQLite is for small machines, such as a Raspberry Pi: the
+database is one file, with no database server, container or password, and it needs little memory.
+Set `DATABASE_URL=sqlite:///path/to/homespace.db`; the server creates the file and migrates it on
+start. Everything works the same on both, clients cannot tell them apart, and the Administration
+page names the database, its version and its size.
+
+- **Where:** keep the file on the same disk as the files, not on an SD card, which a database
+  wears out. `homespace-ctl install` warns when the database would land on one. In the container
+  the file goes in `/db` (`sqlite:///db/homespace.db`), a directory or volume of its own.
+- **Files:** next to `homespace.db` SQLite keeps `homespace.db-wal` and `homespace.db-shm`. Back
+  up the three together while the server is stopped, or use `sqlite3 homespace.db ".backup copy.db"`
+  while it runs.
+- **Writes:** one at a time, which is plenty for a household. Reads run in parallel.
+- **Switching:** there is no conversion between Postgres and SQLite yet; pick one when installing.
 
 ### Search
 
-Names are indexed in Postgres (`search_entries`: a weighted `tsvector` with a GIN index) when a
-node is created or renamed; deleting a node removes its entry. Files in the recycle bin are not
+Names are indexed in Postgres (`search_entries`: a weighted `tsvector` with a GIN index), or in an
+FTS5 table on SQLite (`search_fts`, ranked with `bm25`), when a node is created or renamed; deleting a node removes its entry. Files in the recycle bin are not
 indexed (nor is the bin itself) and are indexed again when restored. On startup the server indexes
 anything missing, and `cargo run -p ctl -- --env-file .env search reindex [--all]` does the same on demand
 (`--all` drops the index first).
@@ -458,14 +479,17 @@ homespace-ctl install             # add --dry-run to see the files without chang
 It asks for the container engine (when both are installed), the directory for `compose.yaml`
 (default `/opt/homespace`), and whether secrets go into `.env` or into secret files under
 `secrets/`. Storage can be container volumes, or host directories owned by a dedicated user, by
-default a new `homespace` system user. Then come the database user, the database password and the
-JWT secret (generated unless you give your own), whether a reverse proxy sits in front (for nginx it
+default a new `homespace` system user. Then come the database, PostgreSQL (recommended) or SQLite
+for small machines (no database container), with the database user and password for PostgreSQL,
+the JWT secret (generated unless you give your own), whether a reverse proxy sits in front (for nginx it
 writes an example site to `nginx/<server name>.conf`, which you then install yourself), the public
 URL, and passwords or single sign-on. The installation directory and the data directories must
 not exist yet: the installer creates them and never takes over a directory that is there already. The server is published on a free port on `127.0.0.1`, or on
 all interfaces when no proxy is used and the public URL is not local. The database is reachable
-only inside the compose network. The server image is the release of the same version as
-`homespace-ctl` (`homespaceapp/home-space:<version>`). With host directories, the host's
+only inside the compose network. SQLite keeps its file in the database directory (or a `db`
+volume), mounted at `/db` in the app container; when that directory, or the engine's volumes, sit
+on an SD card the installer warns. The server image is the release of the same version as
+`homespace-ctl` (`homespaceapp/home-space:<version>`). With host directories and PostgreSQL, the host's
 `/etc/passwd` is mounted read-only into the Postgres container so it accepts the service user's
 uid, which lets it see the host's user names. Steps that need root, such as creating the user and
 directories, go through `sudo`. With rootless Podman the containers run

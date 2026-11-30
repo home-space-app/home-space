@@ -8,6 +8,11 @@ pub enum DbError {
     Stale,
     #[error("invalid value")]
     Invalid,
+    #[error(
+        "a SQLite database takes no password: unset HOMESPACE_DB_PASSWORD and \
+         HOMESPACE_DB_PASSWORD_FILE"
+    )]
+    PasswordForSqlite,
     #[error("migration failed: {0}")]
     Migrate(#[from] sqlx::migrate::MigrateError),
     #[error("database error: {0}")]

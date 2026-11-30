@@ -1,12 +1,13 @@
 # End-to-end tests
 
-The real server binary and web build, a throwaway Postgres, and real clients, driven from one
-test. A test can use several clients at once: send a file from the web and check that it arrives
+The real server binary and web build, a throwaway Postgres (or SQLite), and real clients, driven
+from one test. A test can use several clients at once: send a file from the web and check that it arrives
 on an Android emulator.
 
 - **Runner and web driver:** [Playwright Test](https://playwright.dev).
 - **Mobile:** [Appium 4](https://appium.io) through WebdriverIO, with the UiAutomator2 driver for Android.
-- **Database:** Postgres from [Testcontainers](https://node.testcontainers.org).
+- **Database:** Postgres from [Testcontainers](https://node.testcontainers.org), or a SQLite file
+  per worker with `E2E_DATABASE=sqlite`.
 
 ## Running
 
@@ -15,6 +16,7 @@ cd e2e
 npm ci
 npx playwright install chromium
 npm run test:web            # web only, in parallel
+npm run test:web:sqlite     # the same against SQLite: no container needed
 ```
 
 The first run builds the server (`cargo build -p app -p ctl`) and the web client (`trunk build`). Set
@@ -49,8 +51,8 @@ Testcontainers needs Docker or podman.
 
 | When | What | Where |
 | --- | --- | --- |
-| Once per run | Build, start Postgres | `global-setup.ts` |
-| Per worker | A database, `homespace` on a free port (it migrates), then `homespace-ctl user add --password-stdin` for the admin | `fixtures/server.ts` |
+| Once per run | Build, start Postgres (not on SQLite) | `global-setup.ts` |
+| Per worker | A database (or a SQLite file), `homespace` on a free port (it migrates), then `homespace-ctl user add --password-stdin` for the admin | `fixtures/server.ts` |
 | Per test | Fresh users through the admin API, so tests share a server without a reset | `fixtures/index.ts` (`users`) |
 | Per test | The server log, attached when the test fails | `fixtures/index.ts` (`serverLog`) |
 | Android, per worker | Appium and one session | `fixtures/android-test.ts` |
@@ -99,8 +101,9 @@ agree, such as a transfer from the web arriving on the phone. The `android` proj
 | Variable | Default | |
 | --- | --- | --- |
 | `E2E_SKIP_BUILD` | unset | `1`: don't build the server and web client |
+| `E2E_DATABASE` | `postgres` | `sqlite`: each worker gets a SQLite file instead |
 | `E2E_DATABASE_URL` | a Testcontainers Postgres | Postgres to create the databases on |
-| `E2E_KEEP_DATABASES` | unset | `1`: keep each worker's database after the run |
+| `E2E_KEEP_DATABASES` | unset | `1`: keep each worker's database (or SQLite file) after the run |
 | `E2E_RUST_LOG` | `info,homespace=debug,api=debug,tower_http=debug` | the server's `RUST_LOG` |
 | `E2E_ANDROID_SERIAL` | the only device adb sees | which device to test on |
 | `E2E_ANDROID_APK` | the debug APK | the APK to install |

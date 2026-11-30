@@ -1,8 +1,8 @@
 # SQLite next to Postgres
 
-> **Status (2026-11-30):** phases 1 (spike), 2 (split) and 3 (port) done, see
-> [Phase 1 findings](#phase-1-findings), [Phase 2 findings](#phase-2-findings) and
-> [Phase 3 findings](#phase-3-findings). Phase 4 (ship) is next. It is
+> **Status (2026-11-30):** phases 1 (spike), 2 (split), 3 (port) and 4 (ship) done, see
+> [Phase 1 findings](#phase-1-findings), [Phase 2 findings](#phase-2-findings),
+> [Phase 3 findings](#phase-3-findings) and [Phase 4 findings](#phase-4-findings). It is
 > the first of two connected stories; the second, primary and secondary instances that keep the
 > same data, is [replication.md](replication.md).
 
@@ -321,6 +321,42 @@ both, about 50 have a SQLite text next to the Postgres one (`on_backend!` with `
   transaction.
 - `homespace-ctl` install choice, docs, the admin card's size, the SD card warning, and the web
   e2e suite against a SQLite server.
+
+## Phase 4 findings
+
+**Done.**
+
+- **Install choice.** `homespace-ctl install` asks "PostgreSQL (recommended)" or "SQLite (small
+  machines)" before the storage question. For SQLite the compose file has no `db` service, no
+  `depends_on`, no database user or password (neither in `.env` nor in `secrets/`), and the app
+  gets `DATABASE_URL: sqlite:///db/homespace.db` with the database directory (host folders) or a
+  `db` volume mounted at `/db`. The image now has `/db` owned by the app user, so a fresh named
+  volume is writable. `homespace-ctl` is also released for `linux-arm64`, so the installer runs
+  on a Pi.
+- **SD card warning.** The installer reads `/proc/self/mountinfo` for the mount that holds the
+  database directory, or the engine's volume directory (`podman info` / `docker info`), and warns
+  when it is an MMC device (major 179, or a `/dev/mmcblk*` source, which also catches btrfs and
+  Raspberry Pi OS's `/dev/root`).
+- **Admin card.** `DatabaseStatus` has `size_bytes` (`pg_database_size`, or
+  `page_count * page_size` on SQLite; the WAL file is not counted), shown as "SQLite 3.54.0 ·
+  120.0 MB · 1 migrations applied". New feature `database_size`; no client requires it.
+- **Name order** is decided: SQLite registers a collation named `default` that compares
+  case-folded names, lowercase first on ties. Every `ORDER BY` on a name or username writes
+  `COLLATE "default"` (`name_order!`), which on Postgres is the database's own collation, so
+  the SQL stays shared and Postgres behaves as before. Unicode letters fold, but accents still
+  sort by code point, unlike `en_US.utf8`.
+- **Clear error** when `HOMESPACE_DB_PASSWORD` is set with a SQLite URL
+  (`DbError::PasswordForSqlite`) instead of "invalid value".
+- **e2e on SQLite.** `E2E_DATABASE=sqlite` (`npm run test:web:sqlite`) gives each worker a SQLite
+  file and skips the Postgres container; the CI web job runs both databases in a matrix. All 34
+  web tests pass on SQLite, after `duplicates.spec.ts` was brought up to the tabbed duplicates
+  page (it failed on Postgres too).
+- **Docs.** README (SQLite section, `DATABASE_URL`, tests, install), e2e README, and the product
+  site (a "SQLite for small machines" guide with its compose files).
+
+**Left open:** the protected-folder CTE cost on a large tree (measure), `homespace-ctl db
+convert` between backends (open question 3), and backups of a running SQLite server from inside
+the image, which has no `sqlite3` (the docs stop the server for a copy).
 
 ## Open questions
 

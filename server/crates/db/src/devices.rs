@@ -149,10 +149,11 @@ impl Db {
         let rows = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<
             _,
             (Uuid, UserId, String),
-        >(
+        >(concat!(
             "SELECT v.device_id, u.id, u.username FROM device_viewers v \
-             JOIN users u ON u.id = v.viewer_id WHERE v.owner_id = $1 ORDER BY u.username",
-        )
+             JOIN users u ON u.id = v.viewer_id WHERE v.owner_id = $1 ORDER BY ",
+            name_order!("u.username")
+        ))
         .bind(user)
         .fetch_all(pool)
         .await)?;
@@ -250,7 +251,9 @@ impl Db {
                      AND s.device_id = d.id AND s.expires_at > $2) AS signed_in \
              FROM devices d JOIN users u ON u.id = d.user_id WHERE ",
             can_see_device!("$1"),
-            " ORDER BY d.user_id <> $1, u.username, signed_in DESC, d.last_seen_at DESC, d.id"
+            " ORDER BY d.user_id <> $1, ",
+            name_order!("u.username"),
+            ", signed_in DESC, d.last_seen_at DESC, d.id"
         ))
         .bind(viewer)
         .bind(DbTime::now())

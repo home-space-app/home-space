@@ -165,6 +165,7 @@ async fn status(
         config: state.info.config.clone(),
         database: DatabaseStatus {
             version: report.database.version,
+            size_bytes: u64::try_from(report.database.size_bytes).ok(),
             migrations: report.database.migrations,
         },
     }))

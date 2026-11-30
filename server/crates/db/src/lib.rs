@@ -46,6 +46,12 @@ macro_rules! in_protected_folder {
     };
 }
 
+macro_rules! name_order {
+    ($column:literal) => {
+        concat!($column, " COLLATE \"default\"")
+    };
+}
+
 macro_rules! unprotected {
     ($backend:ident, $alias:literal) => {
         concat!("NOT ", in_protected_folder!($backend, $alias))
@@ -66,6 +72,7 @@ mod error;
 mod login_attempts;
 mod login_codes;
 mod models;
+mod name_order;
 mod nodes;
 mod oidc;
 mod params;
@@ -128,7 +135,6 @@ pub use webauthn::{
     Ceremony, CeremonyKind, MAX_WEBAUTHN_CREDENTIALS, NewCeremony, NewCredential, StoredCredential,
 };
 
-use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::backend::{Backend, DbTx};
@@ -157,7 +163,7 @@ impl Db {
     }
 
     #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn from_pool(pool: PgPool) -> Self {
+    pub(crate) fn from_pool(pool: sqlx::PgPool) -> Self {
         Self {
             backend: Backend::Postgres(pool),
             device: None,

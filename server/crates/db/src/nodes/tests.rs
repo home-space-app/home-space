@@ -70,6 +70,29 @@ async fn cursor(db: &Db, owner: UserId) -> i64 {
 }
 
 #[db::test]
+async fn children_are_listed_by_kind_then_by_name_whatever_the_case(db: Db) {
+    let alice = user(&db, "alice").await;
+    let parent = folder(&db, alice, None, "mixed").await.expect("mixed").id;
+    for name in ["banana", "Cherry", "apple"] {
+        file(&db, alice, Some(parent), name).await;
+    }
+    folder(&db, alice, Some(parent), "Zeta")
+        .await
+        .expect("Zeta");
+    folder(&db, alice, Some(parent), "alpha")
+        .await
+        .expect("alpha");
+
+    let children = db
+        .list_children(alice, Some(parent))
+        .await
+        .expect("children");
+
+    let names: Vec<&str> = children.iter().map(|node| node.name.as_str()).collect();
+    assert_eq!(names, ["apple", "banana", "Cherry", "alpha", "Zeta"]);
+}
+
+#[db::test]
 async fn names_are_unique_among_siblings_at_the_root_and_below(db: Db) {
     let alice = user(&db, "alice").await;
     let docs = folder(&db, alice, None, "docs").await.expect("docs");

@@ -4,8 +4,8 @@ use time::{Duration, OffsetDateTime};
 use api_client::ApiError;
 use client_core::shared_link::initial;
 use client_core::storage::{
-    UserColumn, UserSort, bytes, disk_breakdown, duration, fraction, uptime, usage_breakdown,
-    users_total,
+    UserColumn, UserSort, bytes, database_summary, disk_breakdown, duration, fraction, uptime,
+    usage_breakdown, users_total,
 };
 use protocol::{ErrorCode, ServerConfig, ServerStatus, StorageBackend, UserStorage};
 
@@ -438,10 +438,7 @@ fn UserRow(user: UserStorage, largest: u64, you: Option<protocol::UserId>) -> im
 
 #[component]
 fn ConfigCard(status: ServerStatus) -> impl IntoView {
-    let database = format!(
-        "{} · {} migrations applied",
-        status.database.version, status.database.migrations
-    );
+    let database = database_summary(&status.database);
     let groups = config_groups(&status.config, &status.disk.path, &database);
     view! {
         <section class="card card--table">

@@ -46,6 +46,21 @@ fn succeeds(program: &str, args: &[&str]) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+pub fn volumes_dir(engine: Engine) -> Option<PathBuf> {
+    let format = match engine {
+        Engine::Podman => "{{.Store.VolumePath}}",
+        Engine::Docker => "{{.DockerRootDir}}",
+    };
+    let out = Command::new(engine.program())
+        .args(["info", "--format", format])
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())?;
+    let dir = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (!dir.is_empty()).then(|| PathBuf::from(dir))
+}
+
 pub fn project_dir(engine: Engine, project: &str) -> Option<PathBuf> {
     let out = Command::new(engine.program())
         .args([
