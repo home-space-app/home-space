@@ -1,28 +1,20 @@
-//! The "New version available" toast for administrators: the web client is the server, so it
-//! compares the server's version with the latest release and links to the update guide.
-
 use leptos::prelude::*;
 
 use client_core::update;
 
 use crate::{icon::Icon, session::Auth, session::storage};
 
-/// This server's version, which the web client is built with.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// The release the administrator skipped, in this browser's storage.
 const SKIPPED_KEY: &str = "update.skipped_version";
-/// `"off"` when the administrator turned the check off in this browser.
 const CHECK_KEY: &str = "update.check";
 const CHECK_OFF: &str = "off";
 
-/// Whether this browser checks for new versions; on unless turned off.
 pub fn checks() -> bool {
     storage()
         .and_then(|storage| storage.get_item(CHECK_KEY).ok().flatten())
         .is_none_or(|value| value != CHECK_OFF)
 }
 
-/// Turns the check on or off for this browser.
 pub fn set_checks(on: bool) {
     if let Some(storage) = storage() {
         let _ = if on {
@@ -43,7 +35,6 @@ fn skip(version: &str) {
     }
 }
 
-/// The toast, for administrators only, once the latest release is known to be newer.
 #[component]
 pub fn UpdateToast(auth: Auth) -> impl IntoView {
     let offered = RwSignal::new(None::<String>);

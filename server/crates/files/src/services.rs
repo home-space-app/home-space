@@ -1,5 +1,3 @@
-//! All file services, built over one store.
-
 use std::time::Duration;
 
 use db::{Db, UserId};
@@ -10,25 +8,17 @@ use crate::{
     UploadService, VersionService, content::ContentStore,
 };
 
-/// Default size of one chunk of a resumable upload, well under the 100 MB request limit of
-/// proxies like Cloudflare.
 pub const DEFAULT_CHUNK_BYTES: u64 = 32 * 1024 * 1024;
 
-/// How the file services are set up.
 #[derive(Clone, Copy, Debug)]
 pub struct FilesConfig {
-    /// The largest file a single upload may hold.
     pub max_upload_bytes: u64,
-    /// The chunk size resumable uploads ask clients for.
     pub chunk_bytes: u64,
-    /// How long transfers are kept.
     pub transfer_ttl: Duration,
-    /// The most bytes one transfer may hold; `None` for no limit.
     pub max_transfer_bytes: Option<u64>,
 }
 
 impl FilesConfig {
-    /// Files of up to `max_upload_bytes`, and the defaults for everything else.
     pub fn new(max_upload_bytes: u64) -> Self {
         Self {
             max_upload_bytes,
@@ -39,7 +29,6 @@ impl FilesConfig {
     }
 }
 
-/// Every file service, sharing one database, blob store and event sink. Cheap to clone.
 #[derive(Clone, Debug)]
 pub struct FileServices {
     pub nodes: NodeService,
@@ -71,27 +60,19 @@ impl FileServices {
         }
     }
 
-    /// The blob store files are kept in.
     pub fn store(&self) -> &BlobStore {
         &self.content.store
     }
 
-    /// Whether the database answers.
     pub async fn ping(&self) -> Result<(), FilesError> {
         Ok(self.content.db.ping().await?)
     }
 
-    /// Deletes every user whose deletion is due, with all their files, versions, transfers
-    /// and unfinished uploads. Returns the users deleted.
-    ///
-    /// The files go first and the user's rows last, so that a failure leaves the user in
-    /// place and the next run retries. One user failing does not hold up the others.
     pub async fn delete_due_users(&self) -> Result<Vec<UserId>, FilesError> {
         let mut deleted = Vec::new();
         for user in self.content.db.due_deletions().await? {
             match self.delete_user(user).await {
                 Ok(true) => deleted.push(user),
-                // The deletion was cancelled since it was listed.
                 Ok(false) => {}
                 Err(err) => {
                     tracing::error!(%user, error = %err, "deleting a user failed; will retry");

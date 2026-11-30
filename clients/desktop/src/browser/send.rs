@@ -1,5 +1,3 @@
-//! Sending files to one of the user's devices, or to another user's device.
-
 use std::{collections::BTreeSet, path::PathBuf};
 
 use iced::{
@@ -44,16 +42,12 @@ const NOTE_PADDING: f32 = 16.0;
 const SENDING: &str = "Sending…";
 const NO_DEVICES: &str = "None of your other devices can receive files. Sign in on one, or check its visibility in Devices.";
 
-/// What the dialog sends.
 #[derive(Debug, Clone)]
 pub enum Source {
-    /// Files and folders already on the server.
     Nodes(Vec<Node>),
-    /// Files and folders picked on this computer.
     Local,
 }
 
-/// A file or folder picked on this computer, by the name it has at the top of the transfer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picked {
     name: String,
@@ -66,7 +60,6 @@ impl Picked {
         self.plan.files.iter().map(|file| file.size).sum()
     }
 
-    /// Sends it under `name` instead, with everything inside it.
     fn rename(&mut self, name: String) {
         for folder in &mut self.plan.folders {
             *folder = with_top(folder, &name);
@@ -91,7 +84,6 @@ impl Picked {
         folders.chain(files)
     }
 
-    /// The size line of its row: `220 KB`, or `124 files · 118 MB` for a folder.
     fn detail(&self) -> String {
         let size = human_size(i64::try_from(self.bytes()).unwrap_or(i64::MAX));
         if self.folder {
@@ -102,16 +94,13 @@ impl Picked {
     }
 }
 
-/// A device that can be picked, by its owner and id.
 type Choice = (UserId, Uuid);
 
 #[derive(Debug, Clone)]
 pub enum Message {
     Targets(Result<Vec<TransferTarget>, ApiError>),
     Choose(Choice),
-    /// Opens the list of devices instead of the one chosen.
     ShowDevices,
-    /// Shows other users' devices, or the user's own again.
     Others(bool),
     AddFiles,
     AddFolder,
@@ -122,11 +111,9 @@ pub enum Message {
     Cancel,
 }
 
-/// What the browser should do after an update.
 pub enum Outcome {
     Task(Task<Message>),
     Closed,
-    /// The transfer is made: the browser uploads `files` into it, and says it went to `label`.
     Sent {
         created: CreatedTransfer,
         files: Vec<SendFile>,
@@ -134,13 +121,11 @@ pub enum Outcome {
     },
 }
 
-/// The dialog asking where to send something, which then sends it.
 pub struct SendDialog {
     source: Source,
     targets: Vec<TransferTarget>,
     loaded: bool,
     chosen: Option<Choice>,
-    /// Whether the list of devices shows, rather than only the one chosen.
     choosing: bool,
     others: bool,
     picked: Vec<Picked>,
@@ -169,12 +154,10 @@ impl SendDialog {
         (state, task)
     }
 
-    /// Whether it sends files from this computer, so dropped files go into it.
     pub fn is_local(&self) -> bool {
         matches!(self.source, Source::Local)
     }
 
-    /// Adds files or folders dropped on the window.
     pub fn add_paths(&self, paths: Vec<PathBuf>) -> Task<Message> {
         if self.is_local() {
             Task::perform(read_picked(paths), Message::Picked)
@@ -282,7 +265,6 @@ impl SendDialog {
         Outcome::Task(Task::none())
     }
 
-    /// What was sent where, as the transfers panel names it: `report.pdf → Pixel 9`.
     fn label(&self) -> String {
         let what = names_line(&self.names());
         match self.current() {
@@ -329,7 +311,6 @@ impl SendDialog {
         })
     }
 
-    /// The dialog panel, without the backdrop.
     pub fn view(&self) -> Element<'_, Message> {
         let (title, subtitle) = self.head();
         let mut lines = column![parts::dialog_head(title, subtitle)];
@@ -422,7 +403,6 @@ impl SendDialog {
         rows
     }
 
-    /// The device chosen, which opens the list of devices when pressed.
     fn chosen_row(&self) -> Element<'_, Message> {
         let content: Element<'_, Message> = match self.current() {
             Some((target, device)) => device_line(
@@ -447,7 +427,6 @@ impl SendDialog {
         .into()
     }
 
-    /// The devices to send to: the user's own, or, a step further, other users' devices.
     fn devices(&self) -> Element<'_, Message> {
         let title = if self.others {
             "Another user’s device"
@@ -529,7 +508,6 @@ impl SendDialog {
     }
 }
 
-/// The subtitle of a send of server items: their size, and their names when there are several.
 fn nodes_subtitle(nodes: &[Node]) -> String {
     let bytes: i64 = nodes
         .iter()
@@ -547,7 +525,6 @@ fn nodes_subtitle(nodes: &[Node]) -> String {
     }
 }
 
-/// The icon of a picked file, known by its name.
 fn transfers_icon(name: &str) -> Icon {
     let node = Node {
         id: protocol::NodeId(Uuid::nil()),
@@ -565,13 +542,11 @@ fn transfers_icon(name: &str) -> Icon {
     node_icon(&node)
 }
 
-/// Asks for files, or for a folder, and reads what was picked.
 fn pick(folder: bool) -> Task<Message> {
     crate::file_dialog::over_window(|dialog| dialog)
         .then(move |dialog| Task::perform(pick_from(dialog, folder), Message::Picked))
 }
 
-/// Reads what was picked in `dialog`: a folder, or files.
 async fn pick_from(dialog: rfd::AsyncFileDialog, folder: bool) -> Result<Vec<Picked>, String> {
     let paths: Vec<PathBuf> = if folder {
         dialog
@@ -592,19 +567,16 @@ async fn pick_from(dialog: rfd::AsyncFileDialog, folder: bool) -> Result<Vec<Pic
     read_picked(paths).await
 }
 
-/// Walks each of `paths` into what sending it takes.
 async fn read_picked(paths: Vec<PathBuf>) -> Result<Vec<Picked>, String> {
     let mut picked = Vec::new();
     for path in paths {
         let plan = transfers::plan_send(path.clone())
             .await
             .map_err(|err| format!("{}: {err}", path.display()))?;
-        // A folder lists itself first; a file has no folders.
         let folder = !plan.folders.is_empty();
         let name = match (plan.folders.first(), plan.files.first()) {
             (Some(top), _) => top.clone(),
             (None, Some(file)) => top_name(&file.path).to_owned(),
-            // Neither a file nor a folder, such as a socket.
             (None, None) => continue,
         };
         picked.push(Picked { name, folder, plan });
@@ -612,14 +584,12 @@ async fn read_picked(paths: Vec<PathBuf>) -> Result<Vec<Picked>, String> {
     Ok(picked)
 }
 
-/// A titled part of the dialog.
 fn section<'a>(title: &'a str, content: Element<'a, Message>) -> Element<'a, Message> {
     column![text(title).font(theme::MEDIUM), content]
         .spacing(SECTION_GAP)
         .into()
 }
 
-/// `rows` in a scrolling card, divided by hairlines.
 fn list(rows: Vec<Element<'_, Message>>) -> Element<'_, Message> {
     let mut items = column![];
     for (index, row) in rows.into_iter().enumerate() {
@@ -636,7 +606,6 @@ fn list(rows: Vec<Element<'_, Message>>) -> Element<'_, Message> {
         .into()
 }
 
-/// An icon, a name with a line below it, and `end` at the far side.
 fn device_line<'a>(
     icon: Icon,
     name: String,
@@ -664,7 +633,6 @@ fn device_line<'a>(
     .into()
 }
 
-/// A row that leads somewhere else in the list.
 fn link_row(icon: Icon, label: &str, message: Message) -> Element<'_, Message> {
     button(
         row![

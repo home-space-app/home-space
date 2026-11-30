@@ -1,11 +1,3 @@
-//! The PDF viewer: the pages one under another, zoomable, rendered with hayro.
-//!
-//! A page is rendered off the UI thread when it scrolls near the view, at the current zoom, and
-//! kept while it is within [`KEPT`] pages of that, so scrolling back shows it at once; farther
-//! away it is dropped, so a long document does not hold every page's pixels.
-//! At most [`RENDERERS`] pages render at once; a page that left the view, or was asked for at
-//! an older zoom, is skipped before it starts rather than rendered and thrown away.
-
 use std::{
     collections::HashMap,
     ops::Range,
@@ -26,21 +18,15 @@ use tokio::sync::Semaphore;
 
 use crate::{browser::parts, icons::Icon, theme};
 
-/// Logical pixels per PDF point at 100%: a point is 1/72 inch, a logical pixel 1/96.
 const PIXELS_PER_POINT: f32 = 96.0 / 72.0;
-/// Pages are rendered at this many pixels per logical pixel, sharp on high-density screens.
 const RENDER_DENSITY: f32 = 2.0;
 const ZOOMS: &[f32] = &[0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
 const DEFAULT_ZOOM: f32 = 1.0;
 const PAGE_GAP: f32 = 16.0;
 const PADDING: f32 = 16.0;
-/// How many pages beyond the view are rendered ahead, and kept, on each side.
 const AHEAD: usize = 2;
-/// How many pages beyond those rendered ahead keep their pixels, on each side.
 const KEPT: usize = 6;
-/// How many pages render at once.
 const RENDERERS: usize = 2;
-/// The view's height until the first scroll reports it.
 const FIRST_VIEW_HEIGHT: f32 = 1200.0;
 const ZOOM_OUT: &str = "Zoom out";
 const ZOOM_IN: &str = "Zoom in";
@@ -51,7 +37,6 @@ pub enum Message {
     Rendered {
         page: usize,
         zoom: Zoom,
-        /// `None` when the page was no longer wanted by the time its turn came.
         result: Result<Option<Arc<Rendered>>, String>,
     },
     ZoomOut,
@@ -59,7 +44,6 @@ pub enum Message {
     ActualSize,
 }
 
-/// A zoom level, compared exactly: it is always one of [`ZOOMS`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Zoom(f32);
 
@@ -67,19 +51,14 @@ pub struct State {
     document: Arc<Document>,
     sizes: Vec<PageSize>,
     zoom: Zoom,
-    /// Each page shown, with the zoom it was rendered at.
     rendered: HashMap<usize, (Zoom, image::Handle)>,
-    /// Each page being rendered, at the zoom asked for.
     asked: HashMap<usize, Zoom>,
-    /// The top of the view and its height, in logical pixels.
     view: (f32, f32),
-    /// What is wanted now, which a render waiting for its turn checks before it starts.
     wanted: Arc<Mutex<Wanted>>,
     renderers: Arc<Semaphore>,
     error: Option<String>,
 }
 
-/// The zoom and the pages near the view, as of the latest scroll or zoom.
 #[derive(Debug, Clone)]
 struct Wanted {
     zoom: Zoom,
@@ -93,7 +72,6 @@ impl Wanted {
 }
 
 impl State {
-    /// Opens the PDF in `bytes` and renders its first pages; the error is for the user.
     pub fn open(bytes: &[u8]) -> Result<(Self, Task<Message>), String> {
         let document = Document::open(bytes.to_vec())?;
         let mut state = Self {
@@ -126,7 +104,6 @@ impl State {
                 }
                 match result {
                     Ok(Some(rendered)) if zoom == self.zoom && self.near_view().contains(&page) => {
-                        // The message holds the only reference, so the pixels move, not copy.
                         let rendered = Arc::try_unwrap(rendered)
                             .unwrap_or_else(|shared| Rendered::clone(&shared));
                         let handle = image::Handle::from_rgba(
@@ -139,7 +116,6 @@ impl State {
                     Ok(_) => {}
                     Err(err) => self.error = Some(err),
                 }
-                // A page skipped while the view moved may be wanted again by now.
                 self.render_near_view()
             }
             Message::ZoomOut => self.zoom_by(-1),
@@ -160,14 +136,12 @@ impl State {
         if self.zoom.0 == level {
             return Task::none();
         }
-        // Keep the same part of the document in view.
         let ratio = level / self.zoom.0;
         self.view.0 *= ratio;
         self.zoom = Zoom(level);
         self.render_near_view()
     }
 
-    /// The pages in view and [`AHEAD`] on each side.
     fn near_view(&self) -> std::ops::Range<usize> {
         let (top, height) = self.view;
         let mut y = PADDING;
@@ -184,7 +158,6 @@ impl State {
         first.saturating_sub(AHEAD)..(last + AHEAD + 1).min(self.sizes.len())
     }
 
-    /// Renders the pages near the view that are not shown at this zoom, and drops the others.
     fn render_near_view(&mut self) -> Task<Message> {
         let near = self.near_view();
         let kept = near.start.saturating_sub(KEPT)..near.end.saturating_add(KEPT);
@@ -221,13 +194,11 @@ impl State {
         }))
     }
 
-    /// The size a page is shown at, in logical pixels.
     fn shown_size(&self, size: PageSize) -> (f32, f32) {
         let scale = self.zoom.0 * PIXELS_PER_POINT;
         (size.width * scale, size.height * scale)
     }
 
-    /// The page at the top of the view, from 1.
     fn current_page(&self) -> usize {
         let mut y = PADDING;
         for (index, size) in self.sizes.iter().enumerate() {
@@ -239,7 +210,6 @@ impl State {
         self.sizes.len()
     }
 
-    /// The page counter and the zoom buttons.
     pub fn action(&self) -> Element<'_, Message> {
         let level = self.zoom.0;
         row![
@@ -278,7 +248,6 @@ impl State {
             .into()
     }
 
-    /// The pages in a view `width` wide, centred in it, or scrolling sideways when wider.
     fn pages(&self, width: f32) -> Element<'_, Message> {
         let pages = self.sizes.iter().enumerate().map(|(index, size)| {
             let (width, height) = self.shown_size(*size);
@@ -296,7 +265,6 @@ impl State {
                 .style(|_| container::Style::default().background(Color::WHITE))
                 .into()
         });
-        // Content scrolling sideways is as wide as it asks, so `Fill` would not centre it.
         let widest = self
             .sizes
             .iter()
@@ -320,7 +288,6 @@ impl State {
     }
 }
 
-/// One page to render, once a renderer is free and if it is still wanted then.
 struct Job {
     document: Arc<Document>,
     wanted: Arc<Mutex<Wanted>>,

@@ -1,6 +1,3 @@
-//! Passkeys and security keys: adding them, signing in with them after the password or on
-//! their own, and confirming it is the user with one.
-
 #[path = "webauthn/authenticator.rs"]
 mod authenticator;
 mod common;
@@ -17,7 +14,6 @@ use common::{HOST_A, HOST_B, PASSWORD, TestApp, setup, setup_at, setup_two_tenan
 
 const ORIGIN: &str = "https://files.example.com";
 
-/// Sends `payload` from a page of `origin` on `host`.
 async fn from_page(
     app: &TestApp,
     (host, origin): (&str, &str),
@@ -51,8 +47,6 @@ fn problem(response: &common::Response) -> String {
         .to_owned()
 }
 
-/// Adds a key of `kind` made by `device` for the user of `token`: returns what the server
-/// answered.
 async fn add_key(app: &TestApp, token: &str, device: &mut Authenticator, kind: &str) -> Value {
     let started = post(
         app,
@@ -75,7 +69,6 @@ async fn add_key(app: &TestApp, token: &str, device: &mut Authenticator, kind: &
     finished.json()
 }
 
-/// Confirms it is the user of `token` with `device`.
 async fn confirm_with_key(app: &TestApp, token: &str, device: &mut Authenticator) {
     let challenge = post(
         app,
@@ -102,7 +95,6 @@ async fn confirm_with_key(app: &TestApp, token: &str, device: &mut Authenticator
     );
 }
 
-/// Signs in with the password asking for two steps: returns the login token and the methods.
 async fn first_step(app: &TestApp, username: &str) -> (String, Value) {
     let response = post(
         app,
@@ -124,7 +116,6 @@ async fn first_step(app: &TestApp, username: &str) -> (String, Value) {
     )
 }
 
-/// Answers the second step with `device`.
 async fn second_step(
     app: &TestApp,
     login_token: &str,
@@ -195,7 +186,6 @@ async fn the_first_key_brings_recovery_codes_and_each_key_is_listed(pool: PgPool
     assert_eq!(first["key"]["kind"], "passkey");
     assert_eq!(first["key"]["rp_id"], HOST_A);
     assert_eq!(first["recovery_codes"].as_array().map(Vec::len), Some(10));
-    // With a key, the password sign-in no longer allows adding another: the key confirms it.
     let refused = post(
         &app,
         "/api/v1/me/webauthn/start",
@@ -253,7 +243,6 @@ async fn a_key_is_the_second_step_after_the_password_and_answers_once(pool: PgPo
     let signed_in = second_step(&app, &login_token, &mut yubikey).await;
     assert_eq!(signed_in.status, StatusCode::OK, "{}", signed_in.json());
 
-    // An answer to one sign-in's challenge does not finish another.
     let (old_token, _) = first_step(&app, "alice").await;
     let options = post(
         &app,
@@ -313,7 +302,6 @@ async fn a_passkey_signs_in_on_its_own_and_a_security_key_does_not(pool: PgPool)
     let refused = passkey_sign_in(&app, &mut yubikey).await;
     assert_eq!(problem(&refused), "webauthn-failed");
 
-    // Each challenge is answered once.
     let started = post(&app, "/api/v1/auth/passkey/start", None, json!({}))
         .await
         .json();
@@ -324,7 +312,6 @@ async fn a_passkey_signs_in_on_its_own_and_a_security_key_does_not(pool: PgPool)
     let again = post(&app, "/api/v1/auth/passkey/finish", None, finish).await;
     assert_eq!(problem(&again), "login-expired");
 
-    // Alice with the password, with the passkey, Bob with the password, Alice again.
     let methods = session_methods(&pool).await;
     assert_eq!(methods[1], ["swk", "user"]);
     assert_eq!(methods[3], ["swk", "user"]);
@@ -390,7 +377,6 @@ async fn passkeys_need_the_servers_own_https_or_localhost_page_and_a_name(pool: 
     assert_eq!(providers("127.0.0.1:8080").await, json!(false));
 }
 
-/// Starts a passkey sign-in from a page of `origin`, sent to `host`.
 async fn passkey_start_from(app: &TestApp, host: &str, origin: &str) -> common::Response {
     let body = json!({});
     from_page(
@@ -408,11 +394,9 @@ async fn passkey_start_from(app: &TestApp, host: &str, origin: &str) -> common::
 async fn a_tenant_with_a_public_url_takes_passkeys_only_there(pool: PgPool) {
     let app = setup_at(pool, ORIGIN).await;
 
-    // A proxy that passes another `Host` on changes nothing.
     let proxied = passkey_start_from(&app, "homespace:8080", ORIGIN).await;
     assert_eq!(proxied.status, StatusCode::OK, "{}", proxied.json());
     assert_eq!(proxied.json()["options"]["publicKey"]["rpId"], HOST_A);
-    // Neither the name the request was sent to nor another loopback port counts.
     for (host, origin) in [
         ("other.example", "https://other.example"),
         ("homespace:8080", "http://homespace:8080"),
@@ -427,7 +411,6 @@ async fn a_tenant_with_a_public_url_takes_passkeys_only_there(pool: PgPool) {
         );
     }
 
-    // A passkey made there signs in there, wherever the proxy says the request went.
     let token = app.user_token("alice").await;
     let mut phone = Authenticator::new();
     add_key(&app, &token, &mut phone, "passkey").await;
@@ -625,7 +608,6 @@ async fn a_passkey_works_only_on_its_own_site(pool: PgPool) {
         "made for the other site"
     );
 
-    // Even an answer made as if for this site's challenge names a credential it does not have.
     let mut options = challenge["options"].clone();
     options["publicKey"]["rpId"] = json!(HOST_A);
     let forged = phone.sign(ORIGIN, &options).expect("answer");
@@ -648,8 +630,6 @@ async fn of_two_answers_raced_with_one_key_only_the_higher_counter_signs_in(pool
     let mut yubikey = Authenticator::new();
     add_key(&app, &token, &mut yubikey, "passkey").await;
 
-    // Both challenges were made while the stored counter was 0, so each answer is newer than
-    // what its challenge knew; only the database still knows which came first.
     let start = || post(&app, "/api/v1/auth/passkey/start", None, json!({}));
     let earlier = start().await.json();
     let later = start().await.json();

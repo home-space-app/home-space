@@ -1,21 +1,14 @@
-//! The files an installation is made of, rendered from the plan. Nothing here touches the
-//! system, so all of it is tested.
-
 use std::fmt::Write as _;
 
 use super::plan::{InstallPlan, Owner, SecretStore, Storage, defaults};
 
-/// The nginx example shipped in the docs, rendered for the chosen server name and port.
 const NGINX_TEMPLATE: &str = include_str!("../../../../../docs/nginx/example.domain.com.conf");
 const NGINX_EXAMPLE_NAME: &str = "example.domain.com";
 const NGINX_EXAMPLE_UPSTREAM: &str = "server 127.0.0.1:8080;";
 
-/// Where secret files go, relative to the installation directory.
 pub const SECRETS_DIR: &str = "secrets";
-/// Where compose mounts a secret inside a container.
 const SECRETS_MOUNT: &str = "/run/secrets";
 
-/// A secret kept in its own file, mounted as a compose secret named after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SecretName {
     DbPassword,
@@ -34,7 +27,6 @@ impl SecretName {
         }
     }
 
-    /// The variable that holds it in `.env`.
     fn env_var(self) -> &'static str {
         match self {
             Self::DbPassword => "HOMESPACE_DB_PASSWORD",
@@ -45,7 +37,6 @@ impl SecretName {
     }
 }
 
-/// The secrets the plan has, with their values.
 pub fn secrets(plan: &InstallPlan) -> Vec<(SecretName, &str)> {
     let mut secrets = vec![
         (SecretName::DbPassword, plan.db_password.value.as_str()),
@@ -62,7 +53,6 @@ pub fn secrets(plan: &InstallPlan) -> Vec<(SecretName, &str)> {
     secrets
 }
 
-/// One line of `.env`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnvVar {
     pub key: &'static str,
@@ -70,7 +60,6 @@ pub struct EnvVar {
     pub secret: bool,
 }
 
-/// The variables of `.env`. `owner` is who the containers run as, with host directories.
 pub fn env_vars(plan: &InstallPlan, owner: Option<&Owner>) -> Vec<EnvVar> {
     let var = |key, value: String| EnvVar {
         key,
@@ -126,7 +115,6 @@ pub fn env_vars(plan: &InstallPlan, owner: Option<&Owner>) -> Vec<EnvVar> {
     vars
 }
 
-/// `.env` as written, or with the secrets masked for showing it.
 pub fn env_file(vars: &[EnvVar], mask_secrets: bool) -> String {
     let mut out = String::from(
         "# Home Space settings, written by `homespace-ctl install`. compose.yaml reads them;\n\
@@ -138,19 +126,15 @@ pub fn env_file(vars: &[EnvVar], mask_secrets: bool) -> String {
         } else {
             &var.value
         };
-        // Single quotes: compose takes the value literally, `$` included.
         let _ = writeln!(out, "{}='{value}'", var.key);
     }
     out
 }
 
-/// Whether `value` can be written to `.env` as it is: single-quoted, so no `'` and no line
-/// break.
 pub fn env_safe(value: &str) -> bool {
     !value.contains(['\'', '\n', '\r'])
 }
 
-/// `compose.yaml` for the plan. All values come from `.env`; only the shape differs.
 pub fn compose(plan: &InstallPlan) -> String {
     let files_mode = plan.secrets == SecretStore::Files;
     let host_dirs = matches!(plan.storage, Storage::HostDirs { .. });
@@ -239,7 +223,6 @@ fn app_service(
         "HOMESPACE_MAX_UPLOAD_BYTES",
         "HOMESPACE_ACCESS_TTL_SECS",
         "HOMESPACE_REFRESH_TTL_SECS",
-        // Shown on the administration page; the server listens on 8080 inside the container.
         "HOMESPACE_PORT",
     ];
     if plan.auth.oidc().is_some() {
@@ -267,10 +250,6 @@ fn app_service(
     }
 }
 
-/// Mounts a secret file read-only where the `_FILE` variables point. A plain bind mount rather
-/// than a compose `secrets:` entry: compose implementations don't relabel secret files for
-/// SELinux (podman-compose doesn't), so a container could not read them. `z` labels the file
-/// for every container that mounts it, and is ignored where SELinux is off.
 fn secret_mount(out: &mut String, name: SecretName) {
     let _ = writeln!(
         out,
@@ -279,7 +258,6 @@ fn secret_mount(out: &mut String, name: SecretName) {
     );
 }
 
-/// The `user:` of a service that runs as the host user owning the data directories.
 fn run_as(out: &mut String, plan: &InstallPlan, host_dirs: bool) {
     if host_dirs {
         out.push_str("    user: \"${HOMESPACE_UID}:${HOMESPACE_GID}\"\n");
@@ -289,9 +267,7 @@ fn run_as(out: &mut String, plan: &InstallPlan, host_dirs: bool) {
     }
 }
 
-/// The nginx site for `server_name`, proxying to the app on `port`.
 pub fn nginx(server_name: &str, port: u16) -> String {
-    // The first line of the config proper; the comments above it are replaced.
     let body_start = NGINX_TEMPLATE.find("\nupstream ").map_or(0, |at| at + 1);
     let body = NGINX_TEMPLATE[body_start..]
         .replace(NGINX_EXAMPLE_UPSTREAM, &format!("server 127.0.0.1:{port};"))
@@ -389,7 +365,6 @@ mod tests {
         assert!(!compose.contains("user:"), "volumes keep the images' users");
         assert!(!compose.contains("secrets"));
         assert!(!compose.contains("OIDC"));
-        // The DB is reachable only on the compose network.
         assert_eq!(compose.matches("ports:").count(), 1, "{compose}");
     }
 

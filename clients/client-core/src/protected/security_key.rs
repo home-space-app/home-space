@@ -1,10 +1,3 @@
-//! The security-key lock: the user's folder keys as the vault lists them, opening the vault
-//! with one of them or with the vault's recovery key, enabling another folder key, setting the
-//! recovery key, and protecting and unlocking a folder with the vault.
-//!
-//! Reaching the key itself is the platform's [`Authenticator`]: every function that asks it
-//! blocks until the user touched the key, so clients call them off their interface's thread.
-
 use protocol::{
     AddUnlocker, FolderLock, NodeId, ProtectFolder, ProtectedFolder, RewrappedFolder,
     RewrappedUnlocker, RotateVault, UnlockerKind, UserId, Vault, VaultUnlocker,
@@ -18,29 +11,20 @@ use vault_core::{
 
 use super::ProtectedError;
 
-/// The epoch a new vault starts at.
 const FIRST_EPOCH: i32 = 1;
 
-/// One of the user's folder keys: a credential on a security key that opens the vault, or a
-/// phone's key in its secure hardware ([`UnlockerKind::Device`]), which only that phone asks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FolderKey {
-    /// The unlocker's id, to remove it.
     pub id: Uuid,
-    /// What the user called the key.
     pub name: String,
-    /// The credential, to ask the key for.
     pub credential_id: Vec<u8>,
-    /// The RP id the credential was made for, passed to the key as it is; empty for a phone.
     pub rp_id: String,
-    /// Whether it is a phone's key rather than a security key's.
     pub on_device: bool,
     prf_salt: [u8; 32],
     wrapped_vault_key: Vec<u8>,
 }
 
 impl FolderKey {
-    /// The folder key or phone's key `unlocker` is, when it is one and whole.
     pub fn from_unlocker(unlocker: &VaultUnlocker) -> Option<Self> {
         let rp_id = match unlocker.kind {
             UnlockerKind::SecurityKey => unlocker.rp_id.clone()?,
@@ -58,7 +42,6 @@ impl FolderKey {
         })
     }
 
-    /// The credential to ask the key for.
     pub fn credential(&self) -> CredentialRef<'_> {
         CredentialRef {
             credential_id: &self.credential_id,
@@ -67,7 +50,6 @@ impl FolderKey {
     }
 }
 
-/// The folder keys of `vault`, on security keys, in the order it lists them.
 pub fn folder_keys(vault: &Vault) -> Vec<FolderKey> {
     vault
         .unlockers
@@ -77,7 +59,6 @@ pub fn folder_keys(vault: &Vault) -> Vec<FolderKey> {
         .collect()
 }
 
-/// The phones' keys of `vault`, in the order it lists them. Each phone asks only its own.
 pub fn device_keys(vault: &Vault) -> Vec<FolderKey> {
     vault
         .unlockers
@@ -87,7 +68,6 @@ pub fn device_keys(vault: &Vault) -> Vec<FolderKey> {
         .collect()
 }
 
-/// The vault's recovery key unlocker, when it has one.
 pub fn recovery_unlocker(vault: &Vault) -> Option<&VaultUnlocker> {
     vault
         .unlockers
@@ -95,20 +75,11 @@ pub fn recovery_unlocker(vault: &Vault) -> Option<&VaultUnlocker> {
         .find(|unlocker| unlocker.kind == UnlockerKind::Recovery)
 }
 
-/// How the user opens the vault.
 pub enum VaultProof<'a, A> {
-    /// One of their folder keys, on the key `auth` reaches: one touch.
-    Key {
-        /// The plugged-in key that holds `key`.
-        auth: &'a mut A,
-        /// The folder key on it.
-        key: &'a FolderKey,
-    },
-    /// The vault's recovery key, as typed.
+    Key { auth: &'a mut A, key: &'a FolderKey },
     RecoveryKey(&'a str),
 }
 
-/// What answers for a recovery key, which needs no security key.
 struct NoKey;
 
 #[derive(Debug, thiserror::Error)]
@@ -121,8 +92,6 @@ impl Authenticator for NoKey {
     }
 }
 
-/// Opens the vault of `user` with `proof` and runs `action` with the vault key, which is
-/// dropped when it returns.
 pub fn with_vault<A: Authenticator, T>(
     vault: &Vault,
     user: UserId,
@@ -167,9 +136,6 @@ pub fn with_vault<A: Authenticator, T>(
     result.unwrap_or(Err(ProtectedError::KeyDoesNotOpen))
 }
 
-/// Enables the credential `credential_id` that `auth`'s key just made for `rp_id` as the
-/// folder key `name`: one touch. `vault_key` is the open vault's; `None` starts a new vault,
-/// for the first unlocker. Returns what `POST /vault/unlockers` takes.
 pub fn enable_folder_key(
     auth: &mut impl Authenticator,
     vault: Option<(&Vault, &VaultKey)>,
@@ -202,10 +168,6 @@ pub fn enable_folder_key(
     })
 }
 
-/// Enables the key `credential_id` that this phone just made in its secure hardware as the
-/// phone's key `name`, for the open vault: `auth` answers for it as a security key would for
-/// a credential with no RP id. Returns what `POST /vault/unlockers` takes. A phone never starts
-/// a vault.
 pub fn enable_device_key(
     auth: &mut impl Authenticator,
     vault: &Vault,
@@ -230,8 +192,6 @@ pub fn enable_device_key(
     })
 }
 
-/// A new recovery key for the open vault: what `POST /vault/unlockers` takes, and the key
-/// to show once. It replaces the one before.
 pub fn new_vault_recovery_key(
     vault: &Vault,
     vault_key: &VaultKey,
@@ -251,9 +211,6 @@ pub fn new_vault_recovery_key(
     Ok((request, key))
 }
 
-/// A new vault that a new recovery key opens, for a first unlocker that never starts a vault
-/// itself, such as a phone: the vault as the server keeps it once the request is sent, its
-/// key, what `POST /vault/unlockers` takes, and the recovery key to show once.
 pub fn start_vault_with_recovery_key(
     user: UserId,
 ) -> Result<(Vault, VaultKey, AddUnlocker, RecoveryKey), ProtectedError> {
@@ -266,8 +223,6 @@ pub fn start_vault_with_recovery_key(
     Ok((vault, vault_key, request, key))
 }
 
-/// Protects `folder` with the open vault: a new folder secret wrapped by the vault key. Returns
-/// what `POST /protected` takes and the folder's keys.
 pub fn protect_with_vault(
     vault: &Vault,
     vault_key: &VaultKey,
@@ -287,8 +242,6 @@ pub fn protect_with_vault(
     Ok((request, keys))
 }
 
-/// Opens the security-key folder `folder`, as `GET /protected` lists it, with the open vault.
-/// Fails when the server's recipient for it is not its secret's.
 pub fn open_with_vault(
     vault: &Vault,
     vault_key: &VaultKey,
@@ -311,29 +264,18 @@ pub fn open_with_vault(
     Ok(keys)
 }
 
-/// What replacing the vault key gives: what `POST /vault/rotate` takes and, when the recovery
-/// key could not be kept, a new one to add right after it (and to show once).
 #[derive(Debug)]
 pub struct Rotation {
     pub request: RotateVault,
     pub recovery: Option<(AddUnlocker, RecoveryKey)>,
 }
 
-/// How the user opens the vault to replace its key.
 #[derive(Clone, Copy, Debug)]
 pub enum RotationProof<'a> {
-    /// A folder key that stays, on the authenticator that answers for every key that stays.
     Key(&'a FolderKey),
-    /// The vault's recovery key as typed, which then stays too.
     RecoveryKey(&'a str),
 }
 
-/// Replaces the vault key of `user` and leaves out the unlockers in `remove`, such as a lost
-/// key. Opens the vault with `proof` (one touch for a key), wraps the secret of every
-/// security-key folder of `folders` (all of them, as `GET /protected` lists them) anew, then
-/// asks every folder key that stays, on `auth`, for a new PRF salt: one touch each. The
-/// recovery key stays when it is the proof; otherwise a new one replaces it. Phones' keys are
-/// removed: only each phone could wrap the new key for its own, so it is added again there.
 pub fn rotate_vault(
     auth: &mut impl Authenticator,
     vault: &Vault,
@@ -413,7 +355,6 @@ pub fn rotate_vault(
             }
             None => {
                 remove.push(unlocker.id);
-                // The server bumps the epoch by one; the new recovery key is added under it.
                 let next = Vault {
                     epoch: vault.epoch + 1,
                     unlockers: Vec::new(),

@@ -6,8 +6,6 @@ pub use client_core::selection::Coverage;
 use client_core::selection::coverage;
 use protocol::{Node, NodeId};
 
-/// The selected rows of a listing, with the anchor that Shift+click and Shift+Arrow extend
-/// from and the cursor, the end that Shift+Arrow moves.
 #[derive(Debug, Default)]
 pub struct Selection {
     ids: HashSet<NodeId>,
@@ -16,8 +14,6 @@ pub struct Selection {
 }
 
 impl Selection {
-    /// Applies a row click: plain click selects only `id`, Ctrl (Cmd on macOS) toggles it,
-    /// Shift selects the range from the anchor to `id`.
     pub fn click(&mut self, id: NodeId, modifiers: Modifiers, nodes: &[Node]) {
         if modifiers.shift()
             && let Some(range) = self.anchor.and_then(|anchor| range_of(nodes, anchor, id))
@@ -34,14 +30,12 @@ impl Selection {
         }
     }
 
-    /// Selects only `id`, which becomes both the anchor and the cursor.
     fn only(&mut self, id: NodeId) {
         self.ids = HashSet::from([id]);
         self.anchor = Some(id);
         self.cursor = Some(id);
     }
 
-    /// Adds `id` if absent, removes it otherwise, and moves the anchor to it.
     pub fn toggle(&mut self, id: NodeId) {
         if !self.ids.remove(&id) {
             self.ids.insert(id);
@@ -50,16 +44,12 @@ impl Selection {
         self.cursor = Some(id);
     }
 
-    /// Makes `id` part of the selection; selects only it when it wasn't selected.
     pub fn ensure(&mut self, id: NodeId) {
         if !self.ids.contains(&id) {
             self.only(id);
         }
     }
 
-    /// Moves the selection to the row after or before the cursor, selecting only that row, and
-    /// returns its index. Without a cursor, a single selected row stands in for it. Does nothing
-    /// at either end of the listing or when there is nothing to move from.
     pub fn step(&mut self, forward: bool, nodes: &[Node]) -> Option<usize> {
         let index = self.cursor_index(nodes)?;
         let next = neighbour(index, forward, nodes.len())?;
@@ -67,10 +57,6 @@ impl Selection {
         Some(next)
     }
 
-    /// Moves the cursor one row the way Finder's Shift+Arrow does: away from the anchor the
-    /// next row is selected, towards it the row left behind is deselected, so the anchor itself
-    /// stays selected. With nothing selected it selects the first or last row. Returns the index
-    /// of the row the cursor moved to.
     pub fn extend(&mut self, forward: bool, nodes: &[Node]) -> Option<usize> {
         let Some(cursor) = self.cursor_index(nodes) else {
             let index = if forward {
@@ -101,7 +87,6 @@ impl Selection {
         Some(next)
     }
 
-    /// Where the cursor is in `nodes`, or the single selected row when there is no cursor.
     fn cursor_index(&self, nodes: &[Node]) -> Option<usize> {
         self.cursor
             .filter(|cursor| self.ids.contains(cursor))
@@ -112,12 +97,10 @@ impl Selection {
             })
     }
 
-    /// Selects every node of the listing.
     pub fn select_all(&mut self, nodes: &[Node]) {
         self.ids = nodes.iter().map(|node| node.id).collect();
     }
 
-    /// Selects every node when not all are selected, otherwise clears.
     pub fn toggle_all(&mut self, nodes: &[Node]) {
         if self.coverage(nodes) == Coverage::All {
             self.clear();
@@ -126,14 +109,12 @@ impl Selection {
         }
     }
 
-    /// Deselects everything.
     pub fn clear(&mut self) {
         self.ids.clear();
         self.anchor = None;
         self.cursor = None;
     }
 
-    /// Drops ids that are no longer listed.
     pub fn retain(&mut self, nodes: &[Node]) {
         self.ids
             .retain(|id| nodes.iter().any(|node| node.id == *id));
@@ -151,12 +132,10 @@ impl Selection {
         }
     }
 
-    /// Whether `id` is selected.
     pub fn contains(&self, id: NodeId) -> bool {
         self.ids.contains(&id)
     }
 
-    /// The selected nodes in listing order.
     pub fn selected<'a>(&self, nodes: &'a [Node]) -> Vec<&'a Node> {
         nodes
             .iter()
@@ -164,7 +143,6 @@ impl Selection {
             .collect()
     }
 
-    /// How much of `nodes` is selected.
     pub fn coverage(&self, nodes: &[Node]) -> Coverage {
         coverage(nodes.iter().map(|node| node.id), |id| {
             self.ids.contains(&id)
@@ -176,7 +154,6 @@ fn position(nodes: &[Node], id: NodeId) -> Option<usize> {
     nodes.iter().position(|node| node.id == id)
 }
 
-/// The index one row after or before `index` in a listing of `len` rows.
 fn neighbour(index: usize, forward: bool, len: usize) -> Option<usize> {
     if forward {
         Some(index + 1).filter(|next| *next < len)

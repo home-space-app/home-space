@@ -48,18 +48,15 @@ const PILL_GAP: f32 = 6.0;
 const VERSION_GAP: f32 = 6.0;
 const VERSION_DOT: f32 = 6.0;
 const VERSION_WIDTH: f32 = 110.0;
-/// Between the state and what the device left unfinished, in [`device_state`].
 const STATE_SEPARATOR: &str = " · ";
 const NAME_INPUT: &str = "device-name";
 const SIGN_OUT: &str = "Sign out";
 const REMOVE: &str = "Remove";
 const QUESTION_GAP: f32 = 2.0;
 
-/// What the user asked to do to a device, waiting for them to confirm it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ending {
     SignOut,
-    /// Signs it out and takes it off the list.
     Remove,
 }
 
@@ -67,32 +64,25 @@ pub enum Ending {
 pub enum Message {
     Loaded(Result<Vec<Device>, ApiError>),
     Refresh,
-    /// Opens the menu of a device, which the browser shows.
     Menu(Uuid, Placement),
-    /// Starts renaming a device.
     Rename(Uuid),
     NameChanged(String),
     Save,
     Renamed(Result<(), ApiError>),
-    /// Asks before signing a device out or removing it.
     End(Uuid, Ending),
     ConfirmEnd,
     Ended(Result<(), ApiError>),
-    /// Asks who can see a device.
     ChooseVisibility(Uuid),
     Visibility(visibility::Message),
-    /// Leaves the rename, the sign-out or removal question or the visibility dialog.
     Cancel,
 }
 
 impl Message {
-    /// Whether the message comes from the people picker, which stays open for more.
     pub fn keeps_picker_open(&self) -> bool {
         matches!(self, Self::Visibility(message) if message.keeps_picker_open())
     }
 }
 
-/// A device being renamed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Renaming {
     id: Uuid,
@@ -100,21 +90,17 @@ struct Renaming {
     saving: bool,
 }
 
-/// The user's devices, with renaming, signing out and removing.
 #[derive(Default)]
 pub struct State {
     devices: Vec<Device>,
     loading: bool,
     error: Option<String>,
     renaming: Option<Renaming>,
-    /// The device waiting for the user to confirm its sign-out or removal.
     confirming: Option<(Uuid, Ending)>,
-    /// The dialog choosing who can see a device.
     choosing: Option<visibility::State>,
 }
 
 impl State {
-    /// A device list that is still waiting for its first listing.
     pub fn open() -> Self {
         Self {
             loading: true,
@@ -128,19 +114,16 @@ impl State {
         Task::perform(async move { client.devices().await }, Message::Loaded)
     }
 
-    /// Whether a rename, a sign-out question or a dialog is open, which Escape leaves first.
     pub fn is_asking(&self) -> bool {
         self.renaming.is_some() || self.confirming.is_some() || self.choosing.is_some()
     }
 
-    /// The visibility dialog, while it is open.
     pub fn dialog(&self) -> Option<Element<'_, Message>> {
         self.choosing
             .as_ref()
             .map(|choosing| choosing.view().map(Message::Visibility))
     }
 
-    /// The people picker of the visibility dialog.
     pub fn picker(&self) -> Option<Element<'_, Message>> {
         self.choosing
             .as_ref()
@@ -161,7 +144,6 @@ impl State {
                 Task::none()
             }
             Message::Refresh => self.load(client),
-            // The browser takes this one.
             Message::Menu(..) => Task::none(),
             Message::Rename(id) => {
                 let Some(name) = self.device(id).map(|device| device.name.clone()) else {
@@ -249,7 +231,6 @@ impl State {
         self.devices.iter().find(|device| device.id == id)
     }
 
-    /// Sends the new name, unless it is blank or unchanged.
     fn save(&mut self, client: &Client) -> Task<Message> {
         let Some(renaming) = &mut self.renaming else {
             return Task::none();
@@ -274,7 +255,6 @@ impl State {
         }
     }
 
-    /// Shows what went wrong, if anything, and reloads the list either way.
     fn done(&mut self, client: &Client, result: Result<(), ApiError>) -> Task<Message> {
         if let Err(err) = result {
             self.error = Some(err.to_string());
@@ -282,19 +262,15 @@ impl State {
         self.load(client)
     }
 
-    /// Whether `id` can be signed out from here. The current device signs out with the account
-    /// menu; one that is signed out and left nothing behind has nothing to end.
     pub fn can_sign_out(&self, id: Uuid) -> bool {
         self.device(id)
             .is_some_and(|device| !device.current && (device.signed_in || device.uploads > 0))
     }
 
-    /// Whether `id` can be removed from here; the current device leaves with the account menu.
     pub fn can_remove(&self, id: Uuid) -> bool {
         self.device(id).is_some_and(|device| !device.current)
     }
 
-    /// What the page's top line offers.
     pub fn action(&self) -> Element<'_, Message> {
         page_action(
             self.loading,
@@ -361,7 +337,6 @@ fn header<'a>() -> Element<'a, Message> {
     )
 }
 
-/// The icon of a device of `platform`.
 pub(super) fn platform_icon(platform: &str) -> Icon {
     match platform {
         PLATFORM_LINUX | PLATFORM_MACOS | PLATFORM_WINDOWS => Icon::Laptop,
@@ -412,8 +387,6 @@ fn device_cells(device: &Device) -> iced::widget::Row<'_, Message> {
     ]
 }
 
-/// The last client version the device reported, after a dot in the colour of how it fits this
-/// server. Empty for a web browser, which runs the server's version.
 fn version_cell<'a>(device: &'a Device) -> Element<'a, Message> {
     let dot = versions::device_tone(device).map(|tone| {
         container(space())
@@ -433,7 +406,6 @@ fn version_cell<'a>(device: &'a Device) -> Element<'a, Message> {
         .into()
 }
 
-/// The state in a pill, with what the device left unfinished next to it.
 fn state_cell<'a>(device: &Device, active: bool) -> Element<'a, Message> {
     let label = device_state(device);
     let (state, note) = match label.split_once(STATE_SEPARATOR) {
@@ -452,7 +424,6 @@ fn state_cell<'a>(device: &Device, active: bool) -> Element<'a, Message> {
         .into()
 }
 
-/// Who can send to the device, after the icon of its visibility.
 fn visible_cell<'a>(device: &Device) -> Element<'a, Message> {
     let hidden = device.visibility == DeviceVisibility::Hidden;
     row![

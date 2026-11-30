@@ -1,10 +1,3 @@
-//! The Rust client exported to the mobile apps through UniFFI.
-//!
-//! The types here are the FFI surface: ids are strings and times are `SystemTime`, so the
-//! generated Kotlin and Swift need no custom converters. Everything behind them (routes,
-//! JSON, sessions, errors, sorting and formatting) is the same code the desktop and web
-//! clients run.
-
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -60,10 +53,6 @@ pub use viewers::{Gallery, ImageFile, PdfFile, TextFile, TextFormat, ViewerInfo,
 
 uniffi::setup_scaffolding!();
 
-/// Where every async call runs. UniFFI polls a future on the caller's thread, which in the apps
-/// is the UI thread, so without this the TLS handshake would run there too. On Android that
-/// handshake blocks on network calls for revocation checks, which throws
-/// `NetworkOnMainThreadException`.
 static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -71,8 +60,6 @@ static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
         .expect("start the async runtime")
 });
 
-/// Runs `work` on [`RUNTIME`]. It finishes even if the app stops waiting, so cancelling a call
-/// can't lose a refresh token the server has already rotated.
 async fn off_ui_thread<T: Send + 'static>(work: impl Future<Output = T> + Send + 'static) -> T {
     match RUNTIME.spawn(work).await {
         Ok(value) => value,
@@ -80,62 +67,42 @@ async fn off_ui_thread<T: Send + 'static>(work: impl Future<Output = T> + Send +
     }
 }
 
-/// The server's limit on a device name.
 pub(crate) const MAX_DEVICE_NAME_CHARS: usize = 100;
 #[cfg(target_os = "ios")]
 const PLATFORM: &str = protocol::PLATFORM_IOS;
 #[cfg(not(target_os = "ios"))]
 const PLATFORM: &str = protocol::PLATFORM_ANDROID;
 
-/// The end of an error's chain, which names what went wrong: from `request failed: error sending
-/// request for url (...): client error (Connect): invalid peer certificate: Expired`, `Expired`.
 fn last_cause(message: &str) -> &str {
     message.rsplit(": ").next().unwrap_or(message)
 }
 
-/// Failure of a call, as the apps see it.
-///
-/// No field may be called `message`: Kotlin exceptions already have one, and the generated
-/// class would not compile.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum CoreError {
     #[error("not signed in")]
     Unauthorized,
-    /// The server could not be reached, or a gateway answered that it is down.
     #[error("{detail}")]
     Unreachable { detail: String },
-    /// Any other failure; `code` is short and stable, such as `conflict` or `502`.
     #[error("{detail}")]
     Failed { code: String, detail: String },
     #[error("invalid id: {id}")]
     InvalidId { id: String },
-    /// A password sign-in was refused.
     #[error("invalid username or password")]
     InvalidCredentials,
-    /// The server refused the login code of a single sign-on; it may have timed out.
     #[error("the sign-in expired")]
     SsoExpired,
-    /// The identity provider refused the user, or the user is not in the required group.
     #[error("not allowed to sign in with this account")]
     SsoDenied,
-    /// A single sign-on ended in any other failure.
     #[error("signing in failed")]
     SsoFailed,
-    /// The user turned the app away on the server's sign-in page.
     #[error("signing in was cancelled")]
     SignInCancelled,
-    /// What was typed as a server address is not an http or https URL.
     #[error("the server address must start with http:// or https://")]
     InvalidServerAddress,
-    /// What was typed is an `http://` address outside the home network, where the password
-    /// would cross the internet unencrypted.
     #[error("use https:// for a server outside your home network")]
     UnprotectedServerAddress,
-    /// The download was stopped by [`CoreClient::cancel_download`] or by signing out.
     #[error("the download was cancelled")]
     Cancelled,
-    /// The change needs the user to confirm it is them first, in one of `methods`; then it can
-    /// be sent again. With none of them, they confirm in the web app.
     #[error("{detail}")]
     ReauthenticationRequired {
         detail: String,
@@ -143,7 +110,6 @@ pub enum CoreError {
     },
 }
 
-/// A foreign implementation threw something other than a `CoreError`.
 impl From<uniffi::UnexpectedUniFFICallbackError> for CoreError {
     fn from(err: uniffi::UnexpectedUniFFICallbackError) -> Self {
         Self::Failed {
@@ -191,42 +157,27 @@ pub struct SignedInUser {
     pub lost_and_found_id: String,
 }
 
-/// How a server lets users sign in; at least one of the two is on.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SignInOptions {
     pub password: bool,
-    /// Name of the identity provider for the sign-in button, when single sign-on is on.
     pub sso_name: Option<String>,
-    /// Whether the server's web page can sign the app in, for
-    /// [`CoreClient::begin_browser_sign_in`]. Older servers can't.
     pub browser: bool,
 }
 
-/// A started sign-in in the browser: open `url` in a browser and keep `verifier` for
-/// [`CoreClient::finish_sso`] or [`CoreClient::finish_browser_sign_in`], whichever began it.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct SsoRequest {
     pub url: String,
     pub verifier: String,
 }
 
-/// This install of the app, as the server's device list shows it.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct DeviceIdentity {
-    /// A UUID the app generates once and keeps.
     pub id: String,
-    /// Such as the phone's model.
     pub name: String,
 }
 
-/// Told about the refresh token, which the app keeps to resume the session on its next start.
-///
-/// Called on the thread that made the request and awaited by it. Refresh tokens are single use
-/// and replaying an old one ends the session, so save the token before returning. It must not
-/// throw.
 #[uniffi::export(with_foreign)]
 pub trait SessionListener: Send + Sync {
-    /// `token` is the one to save now, or `None` when the session ended.
     fn refresh_token_changed(&self, token: Option<String>);
 }
 
@@ -236,7 +187,6 @@ pub enum EntryKind {
     File,
 }
 
-/// Which icon to show for an entry; the apps bundle one asset for each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum EntryIcon {
     Folder,
@@ -246,7 +196,6 @@ pub enum EntryIcon {
     Other,
 }
 
-/// A file or folder, with the labels the desktop and web clients show for it.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Entry {
     pub id: String,
@@ -258,23 +207,16 @@ pub struct Entry {
     pub mime: String,
     pub version: i32,
     pub updated_at: SystemTime,
-    /// Lowercase hex SHA-256 of a file's content.
     pub sha256: Option<String>,
-    /// The copy of the current content on this phone, for files that have one.
     pub local_path: Option<String>,
-    /// How its copy here stands; `None` when it isn't kept on this phone.
     pub offline_state: Option<OfflineState>,
-    /// Kept for its own sake, rather than for being in a folder that is, so its copy can be removed.
     pub offline_kept: bool,
-    /// Empty for folders, otherwise e.g. `1.5 MB`.
     pub size_label: String,
 }
 
-/// A file or folder that matched a search.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct SearchResult {
     pub entry: Entry,
-    /// Where it is, such as `Home / Photos / 2026`.
     pub location: String,
 }
 
@@ -313,85 +255,60 @@ impl From<protocol::Node> for Entry {
     }
 }
 
-/// What the details panel shows for a file or folder, like the desktop and web clients.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct EntryDetails {
     pub entry: Entry,
-    /// The MIME type, or `Folder`.
     pub type_label: String,
-    /// When it was created; the apps format this for the device's locale and time zone.
     pub created_at: SystemTime,
-    /// `Edited on` for files and `Created on` for folders.
     pub device_title: String,
-    /// The device, when the server knows it.
     pub device_label: Option<String>,
-    /// The device that auto-uploaded the file, if one did.
     pub source_device: Option<String>,
 }
 
-/// What to do about files that already exist where others are moved to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum MoveMode {
-    /// Change nothing and report the conflicts.
     Abort,
-    /// The moved file becomes current and the existing content a version.
     Override,
-    /// Keep the existing file and put the moved one in the recycle bin.
     Skip,
 }
 
-/// A file that clashes with another at the destination.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct MoveConflict {
     pub name: String,
-    /// Path relative to what is moved.
     pub path: String,
     pub incoming: ConflictSide,
-    /// The file in the way; `None` when two selected files share a name.
     pub existing: Option<ConflictSide>,
 }
 
-/// One of the files in a conflict.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ConflictSide {
-    /// When it last changed; the apps format this for the device's locale and time zone.
     pub updated_at: SystemTime,
-    /// E.g. `1.5 KB`.
     pub size_label: String,
 }
 
-/// How a move ended. With conflicts nothing changed, and the move can be retried with a mode.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct MoveResult {
-    /// E.g. `1 file already exists in “Photos”`.
     pub conflicts_title: String,
     pub conflicts: Vec<MoveConflict>,
 }
 
-/// Client for one server; the apps keep one per signed-in server.
 #[derive(uniffi::Object)]
 pub struct CoreClient {
     inner: api_client::Client,
-    /// The signed-in user's Lost & Found, which Home leaves out while it is empty.
     lost_and_found: Mutex<Option<NodeId>>,
     files: Arc<files::LocalFiles>,
-    /// The device this client signs in as, if it names one.
     device: Option<uuid::Uuid>,
     transfers: Arc<transfers::Running>,
-    /// The protected folders and the keys of the unlocked ones.
     protection: protected::Shared,
 }
 
 #[uniffi::export]
 impl CoreClient {
-    /// A signed-out client for the server at `base_url`, e.g. `http://10.0.2.2:8080`.
     #[uniffi::constructor]
     pub fn new(base_url: String) -> Self {
         Self::wrapping(api_client::Client::new(base_url.trim_end_matches('/')))
     }
 
-    /// A signed-out client for `base_url` that signs in as `device`, reports its refresh token
-    /// to `listener` and keeps local copies of files under `files_dir`, a folder only it uses.
     #[uniffi::constructor]
     pub fn with_session(
         base_url: String,
@@ -418,7 +335,6 @@ impl CoreClient {
         self.inner.base_url().to_owned()
     }
 
-    /// How this server lets users sign in; needs no session.
     pub async fn providers(&self) -> Result<SignInOptions, CoreError> {
         let inner = self.inner.clone();
         let providers = off_ui_thread(async move { inner.providers().await }).await?;
@@ -429,7 +345,6 @@ impl CoreClient {
         })
     }
 
-    /// Whether the server and its database are up.
     pub async fn health(&self) -> Result<ServerHealth, CoreError> {
         let inner = self.inner.clone();
         let health = off_ui_thread(async move { inner.health().await }).await?;
@@ -439,7 +354,6 @@ impl CoreClient {
         })
     }
 
-    /// Signs in with a password; the session stays in this client.
     pub async fn login(
         &self,
         username: String,
@@ -455,7 +369,6 @@ impl CoreClient {
         Ok(self.signed_in(me))
     }
 
-    /// Starts a single sign-on. The browser comes back to [`paths::MOBILE_OIDC_REDIRECT`].
     pub fn begin_sso(&self) -> Result<SsoRequest, CoreError> {
         let pkce = fresh_pkce();
         let url = self
@@ -467,7 +380,6 @@ impl CoreClient {
         })
     }
 
-    /// Completes a single sign-on from the URL the browser came back to.
     pub async fn finish_sso(
         &self,
         callback_url: String,
@@ -485,8 +397,6 @@ impl CoreClient {
         Ok(self.signed_in(me))
     }
 
-    /// Starts a sign-in on the server's web page, where the user signs in however the server
-    /// allows and lets this app in. The browser comes back to [`paths::MOBILE_OIDC_REDIRECT`].
     pub fn begin_browser_sign_in(&self) -> Result<SsoRequest, CoreError> {
         let pkce = fresh_pkce();
         let url = self
@@ -498,14 +408,12 @@ impl CoreClient {
         })
     }
 
-    /// Completes a sign-in on the server's web page from the URL the browser came back to.
     pub async fn finish_browser_sign_in(
         &self,
         callback_url: String,
         verifier: String,
     ) -> Result<SignedInUser, CoreError> {
         let code = login_code(&callback_url).map_err(|err| match err {
-            // On the server's own page, the only refusal is the user pressing Cancel.
             CoreError::SsoDenied => CoreError::SignInCancelled,
             other => other,
         })?;
@@ -520,20 +428,12 @@ impl CoreClient {
         Ok(self.signed_in(me))
     }
 
-    /// Resumes a session from a saved refresh token. `Unauthorized` means that session is gone;
-    /// after any other failure the token is still good to retry with. Call it once per token:
-    /// it rotates the token, and replaying the old one ends the session.
     pub async fn restore(&self, refresh_token: String) -> Result<SignedInUser, CoreError> {
         let inner = self.inner.clone();
         let me = off_ui_thread(async move { inner.restore(&refresh_token).await }).await?;
         Ok(self.signed_in(me))
     }
 
-    /// Starts a session of its own on this device for one of the app's extensions, `label`
-    /// being `files` or `share`, and returns its refresh token for the extension to
-    /// [`restore`](Self::restore) in a client of its own. This client's session carries on;
-    /// starting another with the same label ends the earlier one, and signing this session
-    /// out ends them all.
     pub async fn start_device_session(&self, label: String) -> Result<String, CoreError> {
         let inner = self.inner.clone();
         off_ui_thread(async move { inner.start_device_session(&label).await })
@@ -541,8 +441,6 @@ impl CoreClient {
             .map_err(Into::into)
     }
 
-    /// Lists a folder, or Home when `parent_id` is `None`, folders first then by name. Home
-    /// leaves out Lost & Found while it is empty.
     pub async fn list(&self, parent_id: Option<String>) -> Result<Vec<Entry>, CoreError> {
         let parent = parent_id.as_deref().map(parse_id).transpose()?;
         let inner = self.inner.clone();
@@ -554,7 +452,6 @@ impl CoreClient {
                 (None, Some(found)) => inner.list_home(found).await,
                 _ => inner.list(parent).await,
             }?;
-            // Inside an unlocked protected folder, the names open here.
             let mut nodes = protected::opened(&inner, &protection, parent, nodes).await?;
             listing::sort_nodes(&mut nodes, listing::Sort::default());
             let mut entries: Vec<Entry> = nodes.into_iter().map(Entry::from).collect();
@@ -564,7 +461,6 @@ impl CoreClient {
         .await
     }
 
-    /// Files and folders whose name matches `query`, best match first.
     pub async fn search(&self, query: String) -> Result<Vec<SearchResult>, CoreError> {
         let inner = self.inner.clone();
         let files = self.files.clone();
@@ -586,7 +482,6 @@ impl CoreClient {
         .await
     }
 
-    /// The folders above a file or folder, from the one under Home down to its parent.
     pub async fn ancestors(&self, id: String) -> Result<Vec<Entry>, CoreError> {
         let id = parse_id(&id)?;
         let inner = self.inner.clone();
@@ -594,7 +489,6 @@ impl CoreClient {
         Ok(nodes.into_iter().map(Entry::from).collect())
     }
 
-    /// Creates a folder in `parent_id`, or in Home when `None`.
     pub async fn create_folder(
         &self,
         parent_id: Option<String>,
@@ -613,7 +507,6 @@ impl CoreClient {
         .await
     }
 
-    /// The fields of the details panel. The device is left out if the device list won't load.
     pub async fn details(&self, id: String) -> Result<EntryDetails, CoreError> {
         let id = parse_id(&id)?;
         let inner = self.inner.clone();
@@ -623,7 +516,6 @@ impl CoreClient {
             let devices = inner.devices().await.unwrap_or_default();
             let is_folder = node.kind == NodeKind::Folder;
             let device_label = labels::edited_on(node.edited_on, &devices);
-            // Only a label, and an older server has none to give.
             let properties = inner.node_properties(id).await.unwrap_or_default();
             let type_label = if is_folder {
                 "Folder".to_owned()
@@ -646,7 +538,6 @@ impl CoreClient {
         .await
     }
 
-    /// Renames within the same folder; a name that is taken fails as `conflict`.
     pub async fn rename(&self, id: String, name: String) -> Result<Entry, CoreError> {
         let id = parse_id(&id)?;
         let inner = self.inner.clone();
@@ -665,8 +556,6 @@ impl CoreClient {
         .await
     }
 
-    /// Moves into `parent_id`, or to Home when `None`. Not a rename's `PATCH`: that silently
-    /// merges with a file of the same name, whereas here the user gets to choose.
     pub async fn move_nodes(
         &self,
         ids: Vec<String>,
@@ -702,8 +591,6 @@ impl CoreClient {
         .await
     }
 
-    /// Moves to the recycle bin, one at a time, along with any local copy. Stops at the first
-    /// failure, with the ones before it already deleted.
     pub async fn delete(&self, ids: Vec<String>) -> Result<(), CoreError> {
         let ids = ids
             .iter()
@@ -721,8 +608,6 @@ impl CoreClient {
         .await
     }
 
-    /// Ends the session here and on the server, and removes the files kept on this phone. They
-    /// go first: this device is already signed out, however long the server takes to answer.
     pub async fn logout(&self) -> Result<(), CoreError> {
         let inner = self.inner.clone();
         let files = self.files.clone();
@@ -817,14 +702,12 @@ fn device_info(device: DeviceIdentity) -> Result<DeviceInfo, CoreError> {
     })
 }
 
-/// A new verifier for one sign-in in the browser.
 fn fresh_pkce() -> Pkce {
     let mut bytes = [0u8; VERIFIER_BYTES];
     rand::fill(&mut bytes);
     Pkce::from_random(bytes)
 }
 
-/// The login code in the URL the browser came back to, or why there is none.
 fn login_code(callback_url: &str) -> Result<String, CoreError> {
     let mut url = url::Url::parse(callback_url).map_err(|_| CoreError::SsoFailed)?;
     let reply = sso_reply(&url);
@@ -844,20 +727,16 @@ pub(crate) fn parse_id(id: &str) -> Result<NodeId, CoreError> {
         .map_err(|_| CoreError::InvalidId { id: id.to_owned() })
 }
 
-/// Whether moving `entries` into `destination` (`None` for Home) would leave them where they are.
 #[uniffi::export]
 pub fn already_in(entries: Vec<Entry>, destination: Option<String>) -> bool {
     entries.iter().all(|entry| entry.parent_id == destination)
 }
 
-/// Formats a byte count the way the desktop and web clients do, e.g. `1.5 MB`.
 #[uniffi::export]
 pub fn human_size(bytes: i64) -> String {
     format::human_size(bytes)
 }
 
-/// Tidies what was typed as a server address: no surrounding space or trailing slash. Plain
-/// `http://` is accepted only for a server on the home network.
 #[uniffi::export]
 pub fn normalize_server_url(input: String) -> Result<String, CoreError> {
     let trimmed = input.trim().trim_end_matches('/');
@@ -912,7 +791,6 @@ mod tests {
         assert_eq!(icon("file", "application/zip"), EntryIcon::Other);
     }
 
-    /// Every token a client reported, in order.
     #[derive(Default)]
     struct Recorder(Mutex<Vec<Option<String>>>);
 
@@ -929,7 +807,6 @@ mod tests {
         }
     }
 
-    /// A folder for a test's files that lasts until the test process ends.
     fn test_dir() -> String {
         let dir = tempfile::tempdir().expect("temp dir");
         dir.keep().to_string_lossy().into_owned()
@@ -942,7 +819,6 @@ mod tests {
         (client, recorder)
     }
 
-    /// A client for a server that is never asked anything.
     fn offline_session_client() -> CoreClient {
         let recorder = Arc::new(Recorder::default());
         CoreClient::with_session(
@@ -1063,7 +939,6 @@ mod tests {
         );
     }
 
-    /// The thread each token was reported on, which is where the request ran.
     #[derive(Default)]
     struct ThreadRecorder(Mutex<Vec<std::thread::ThreadId>>);
 
@@ -1416,7 +1291,6 @@ mod tests {
         );
     }
 
-    /// The names Home lists for a signed-in user whose Lost & Found holds `contents`.
     async fn home_names(contents: serde_json::Value) -> Vec<String> {
         const LOST_AND_FOUND: &str = "00000000-0000-0000-0000-000000000002";
         let server = MockServer::start().await;
@@ -1482,7 +1356,6 @@ mod tests {
     const CONTENT: &[u8] = b"hello world";
     const CONTENT_SHA: &str = "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9";
     const OTHER: &[u8] = b"changed";
-    /// Not the hash of anything the mock server sends.
     const OTHER_SHA: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
     fn file_json(name: &str, sha: &str) -> serde_json::Value {
@@ -1534,7 +1407,6 @@ mod tests {
         client
     }
 
-    /// Signed in through `localhost`, a name security keys can make credentials for.
     pub(crate) async fn signed_in_by_name(server: &MockServer) -> CoreClient {
         mount_login(server).await;
         let base = server.uri().replace("127.0.0.1", "localhost");
@@ -1545,7 +1417,6 @@ mod tests {
         client
     }
 
-    /// Every progress report of a download.
     #[derive(Default)]
     struct Progress(Mutex<Vec<(i64, i64)>>);
 
@@ -1601,7 +1472,6 @@ mod tests {
         let total = CONTENT.len() as i64;
         assert_eq!(progress.0.lock().unwrap().last(), Some(&(total, total)));
 
-        // The content is no longer served, so the second open can only have used the copy.
         mount_file(&server, file_json("a.txt", CONTENT_SHA)).await;
         let again = client.open_copy(FILE_ID.into(), progress).await.unwrap();
         assert_eq!(again, opened);
@@ -1626,7 +1496,6 @@ mod tests {
             listed_state(&client, &server, same).await,
             (path_of.clone(), state_of)
         );
-        // Still there until the sync or the next open replaces it, and shown as behind.
         let replaced = file_json("a.txt", OTHER_SHA);
         assert_eq!(
             listed_state(&client, &server, replaced).await,
@@ -1701,7 +1570,6 @@ mod tests {
         assert_eq!(downloads, 2);
     }
 
-    /// Cancels the download from inside its first progress report.
     struct CancelOnProgress(Mutex<Option<Arc<CoreClient>>>);
 
     impl DownloadListener for CancelOnProgress {
@@ -1917,7 +1785,6 @@ mod tests {
         assert!(client.unsent_edits(None).await.unwrap().is_empty());
 
         std::fs::write(&opened, "edited").unwrap();
-        // Even with newer content on the server, the edit isn't overwritten here.
         mount_file(&server, file_json("a.txt", OTHER_SHA)).await;
         let again = client.open_copy(FILE_ID.into(), listener).await.unwrap();
 

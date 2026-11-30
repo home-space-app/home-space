@@ -1,6 +1,3 @@
-//! What auto-upload remembers between runs, for one user: settings, sources, what was sent, the
-//! server folders made for a source, and the uploads under way.
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -76,8 +73,6 @@ pub(super) struct SourceRow {
     pub last_synced_at: Option<i64>,
 }
 
-/// An upload under way, saved so that it continues later. The bytes the server holds are only
-/// worth keeping while the file and its destination are still the ones described here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SavedUpload {
     pub source: String,
@@ -114,7 +109,6 @@ impl Store {
         let db = Connection::open(path)?;
         db.execute_batch("PRAGMA journal_mode = WAL;")?;
         db.execute_batch(SCHEMA)?;
-        // Records from before the id was kept stay valid: see `Record::remote_node`.
         let has_node: bool = db.query_row(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('records') \
              WHERE name = 'remote_node')",
@@ -150,12 +144,10 @@ impl Store {
         Ok(())
     }
 
-    /// Whether to sync only on Wi-Fi: yes, until the user says otherwise.
     pub fn wifi_only(&self) -> Result<bool> {
         self.flag(WIFI_ONLY, true)
     }
 
-    /// Whether to sync in the background: no, until the user says otherwise.
     pub fn background(&self) -> Result<bool> {
         self.flag(BACKGROUND, false)
     }
@@ -207,7 +199,6 @@ impl Store {
         rows.collect()
     }
 
-    /// Forgets a source and everything about it.
     pub fn remove_source(&self, id: &str) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -219,9 +210,6 @@ impl Store {
         tx.commit()
     }
 
-    /// Points a source at another server folder and clears its problem. The folders made for it
-    /// belong to the old target. What was sent stays recorded, so only new and changed files go
-    /// to the new folder.
     pub fn set_target(&self, id: &str, target: Option<&str>, label: &str) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -233,9 +221,6 @@ impl Store {
         tx.commit()
     }
 
-    /// Changes what a source covers, such as the albums of a photos source, and clears its
-    /// problem. What was sent stays recorded, so a file it covered before doesn't go again. The
-    /// change token is forgotten: it said nothing about what the source now covers.
     pub fn set_handle(&self, id: &str, handle: &str, label: &str) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -255,7 +240,6 @@ impl Store {
         Ok(())
     }
 
-    /// Records the files a source held when added as left out, and ends its first pass.
     pub fn leave_out(&self, id: &str, items: &[Item]) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -288,7 +272,6 @@ impl Store {
         Ok(())
     }
 
-    /// The token to ask for changes since, with when a listing last went through.
     pub fn change_token(&self, source: &str) -> Result<Option<(String, i64)>> {
         self.db()
             .query_row(
@@ -326,7 +309,6 @@ impl Store {
             .collect()
     }
 
-    /// Only the records of `keys`, so that a few changes in a large source stay cheap.
     pub fn records_of<'a>(
         &self,
         source: &str,
@@ -372,7 +354,6 @@ impl Store {
         Ok(())
     }
 
-    /// Forgets the folders made for a source, after one turned out to be gone.
     pub fn forget_folders(&self, source: &str) -> Result<()> {
         self.db()
             .execute("DELETE FROM folders WHERE source = ?1", [source])?;

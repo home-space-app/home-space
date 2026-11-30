@@ -1,7 +1,3 @@
-//! The settings' This computer tab: what the app does here in the background. Closing the window
-//! can leave it running in the tray, whose icon can be coloured or monochrome, it can start at
-//! login, and it can notify while the window is closed. The choices are kept on this computer (`background_prefs`), never on the server.
-
 use iced::{
     Alignment, Element, Length, Task,
     widget::{Column, column, row, text},
@@ -55,8 +51,7 @@ const START_AT_LOGIN_NOTE: &str = "Home Space starts in the tray when you log in
 const START_AT_LOGIN_NOTE: &str =
     "Home Space starts in the menu bar when you log in to this computer.";
 const NOTIFICATIONS: &str = "Notifications";
-const NOTIFICATIONS_NOTE: &str =
-    "While the window is closed, tell me about files sent to this computer and sync problems.";
+const NOTIFICATIONS_NOTE: &str = "While the window is closed or minimized, tell me about files sent to this computer and sync problems.";
 const NOTHING_HERE: &str = "There is nothing to set for this computer on this system yet.";
 
 #[derive(Debug, Clone)]
@@ -64,15 +59,12 @@ pub enum Message {
     SetTray(bool),
     SetMonochrome(bool),
     SetStartAtLogin(bool),
-    /// What the system answered starting at login, or not.
     StartAtLoginSet(bool, Result<(), String>),
     SetNotifications(bool),
 }
 
-/// The tab, with the choices as saved.
 pub struct State {
     prefs: BackgroundPrefs,
-    /// Set while the system is asked to start the app at login, or not to.
     asking: bool,
     error: Option<String>,
 }
@@ -115,7 +107,6 @@ impl State {
         Task::none()
     }
 
-    /// Saves one choice over what is saved now, which the app changes too.
     fn change(&mut self, choose: impl FnOnce(&mut BackgroundPrefs)) {
         let mut prefs = BackgroundPrefs::load();
         choose(&mut prefs);
@@ -169,8 +160,6 @@ impl State {
     }
 }
 
-/// A choice with what it does under it, and its switch; `None` holds the switch while the
-/// last flip is being made.
 fn choice<'a>(
     title: &'a str,
     note: &'a str,

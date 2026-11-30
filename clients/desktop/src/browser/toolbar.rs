@@ -51,18 +51,13 @@ const DELETE_SHORTCUT: &str = "Delete";
 #[cfg(not(target_os = "macos"))]
 const DELETE_SHORTCUT: &str = "Del";
 
-/// Something the user can do with the selected nodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Open,
-    /// Opens a file in its built-in viewer, or else with the system's default app.
     OpenFile,
-    /// Opens a file with the system's default app, though it has a built-in viewer.
     OpenWith,
     Download,
-    /// Sends to a device.
     Send,
-    /// Shares through a link.
     Share,
     Rename,
     Move,
@@ -99,7 +94,6 @@ impl Action {
         }
     }
 
-    /// The label in a menu, which spells out what a toolbar's room leaves out.
     pub(super) fn menu_label(self) -> &'static str {
         match self {
             Self::Move => "Move…",
@@ -125,18 +119,12 @@ impl Action {
     }
 }
 
-/// What protected folders keep the selection from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Limits {
-    /// It is in a protected folder, is one or holds one: it is never handed out as it is
-    /// stored, so it cannot be sent or shared, and its details would show sealed names.
     pub protected: bool,
-    /// It is in a folder being unprotected, where nothing may change.
     pub frozen: bool,
 }
 
-/// The actions shown for `selected`, each with whether it is enabled.
-/// Lost & Found, identified by `lost_and_found`, cannot be deleted.
 pub fn actions(selected: &[&Node], lost_and_found: NodeId, limits: Limits) -> Vec<(Action, bool)> {
     let single = selected.len() == 1;
     let any = !selected.is_empty();
@@ -161,15 +149,12 @@ pub fn actions(selected: &[&Node], lost_and_found: NodeId, limits: Limits) -> Ve
         .collect()
 }
 
-/// A toolbar button before it is laid out.
 struct Tool<'a> {
     icon: Icon,
     label: &'a str,
     shortcut: &'a str,
-    /// What a press sends; `None` disables the button.
     message: Option<Message>,
     look: Look,
-    /// Opens a menu hanging from the button instead of sending `message`.
     menu: Option<fn(Rectangle) -> Message>,
 }
 
@@ -212,7 +197,6 @@ impl<'a> Tool<'a> {
         }
     }
 
-    /// Roughly how wide the button is, with or without its label.
     fn width(&self, labelled: bool) -> f32 {
         let label = if labelled {
             LABEL_SPACING + text_width(self.label)
@@ -223,11 +207,6 @@ impl<'a> Tool<'a> {
     }
 }
 
-/// The toolbar, `width` wide. Normally it holds the folder commands; once several nodes
-/// are selected a tinted bar replaces it, whose count opens the actions on them. When the labels
-/// do not fit,
-/// the buttons show only their icons and the label moves into the tooltip.
-/// `can_add` is false where nothing may be created, such as Lost & Found.
 pub fn view<'a>(
     selected: &[&Node],
     can_add: bool,
@@ -239,7 +218,6 @@ pub fn view<'a>(
         return selection_bar(selected.len(), width);
     }
     let tools = [
-        // Its menu shows the shortcut, which uploads files without it.
         Tool::new(
             Icon::Upload,
             "Upload",
@@ -276,7 +254,6 @@ pub fn view<'a>(
     bar.into()
 }
 
-/// The pill above the listing saying what the sync does with the folder shown.
 pub struct SyncChip {
     pub icon: Icon,
     pub tint: Tint,
@@ -284,14 +261,12 @@ pub struct SyncChip {
 }
 
 impl SyncChip {
-    /// The chip, its label cut to fit in `room`, or nothing when too little of it would show.
     fn view<'a>(self, room: f32) -> Option<Element<'a, Message>> {
         let chrome = CHIP_LEFT + CHIP_ICON + CHIP_GAP + CHIP_RIGHT;
         let room = room - chrome;
         if room < CHIP_MIN_LABEL {
             return None;
         }
-        // A pixel more than measured, as the text would wrap at exactly its own width.
         let width = room.min(text_width_at(&self.label) + 1.0);
         Some(
             container(
@@ -314,9 +289,6 @@ fn text_width_at(label: &str) -> f32 {
     crate::ellipsis::text_width(label, CHIP_SIZE)
 }
 
-/// What replaces the toolbar while several nodes are selected: the count, which opens a menu of
-/// the actions on them below it, and the way out. Only the way out folds to an icon, so the
-/// count always says what it counts.
 fn selection_bar<'a>(count: usize, width: f32) -> Element<'a, Message> {
     let label = count_label(count);
     let labelled = clear_fits(&label, width - BAR_PADDING * 2.0);
@@ -350,7 +322,6 @@ fn selection_bar<'a>(count: usize, width: f32) -> Element<'a, Message> {
         .into()
 }
 
-/// The count of the selection as a dropdown, whose menu hangs from its left edge.
 fn selection_menu<'a>(label: String) -> Element<'a, Message> {
     let button = button(
         row![
@@ -362,19 +333,16 @@ fn selection_menu<'a>(label: String) -> Element<'a, Message> {
     )
     .padding(BUTTON_PADDING_Y_X)
     .style(theme::tool)
-    // Never sent: the anchor takes the press, and only needs the button to look enabled.
     .on_press(Message::CloseMenu);
     Anchor::new(button)
         .on_press(|bounds| Message::SelectionMenu(Placement::hanging(bounds, Horizontal::Left)))
         .into()
 }
 
-/// Opens the menu of Upload below the button: files, or a folder.
 fn upload_menu(bounds: Rectangle) -> Message {
     Message::UploadMenu(Placement::hanging(bounds, Horizontal::Left))
 }
 
-/// Whether the selection count, `label`, and Clear selection with its key fit in `width`.
 fn clear_fits(label: &str, width: f32) -> bool {
     let menu = BUTTON_PADDING * 2.0 + text_width(label) + LABEL_SPACING + ICON_SIZE;
     let clear = BUTTON_PADDING * 2.0
@@ -384,7 +352,6 @@ fn clear_fits(label: &str, width: f32) -> bool {
     menu + clear + SPACING + MIN_GAP <= width
 }
 
-/// Whether `tools` fit in `width` with their labels.
 fn fits<'t, 'a: 't>(tools: impl Iterator<Item = &'t Tool<'a>>, width: f32) -> bool {
     let (count, buttons) = tools.fold((0, 0.0), |(count, sum), tool| {
         (count + 1, sum + tool.width(true))
@@ -396,12 +363,10 @@ fn count_label(count: usize) -> String {
     format!("{count} selected")
 }
 
-/// An estimate of how wide `label` renders at the default text size.
 fn text_width(label: &str) -> f32 {
     label.chars().count() as f32 * CHAR_WIDTH
 }
 
-/// A keyboard shortcut drawn as a key.
 pub(super) fn kbd(label: &str) -> Element<'_, Message> {
     container(text(label).size(KBD_SIZE).font(theme::SEMIBOLD))
         .padding(KBD_PADDING)
@@ -409,7 +374,6 @@ pub(super) fn kbd(label: &str) -> Element<'_, Message> {
         .into()
 }
 
-/// A menu entry for the context menu.
 pub fn menu_item<'a>(action: Action, enabled: bool) -> Element<'a, Message> {
     let tint = match action {
         _ if !enabled => Tint::Disabled,
@@ -430,7 +394,6 @@ pub fn menu_item<'a>(action: Action, enabled: bool) -> Element<'a, Message> {
     )
 }
 
-/// One row of the context menu; every entry is laid out by this.
 pub fn menu_row<'a>(
     icon: Icon,
     tint: Tint,
@@ -482,7 +445,6 @@ impl<'a> Tool<'a> {
             .padding([BUTTON_PADDING_Y, padding])
             .style(style);
         let tool: Element<'a, Message> = match (self.menu, self.message) {
-            // The anchor takes the press; the button only needs a message to look enabled.
             (Some(menu), Some(message)) => {
                 Anchor::new(tool.on_press(message)).on_press(menu).into()
             }
@@ -496,7 +458,6 @@ impl<'a> Tool<'a> {
     }
 }
 
-/// `content` with a tooltip below it naming `label` and its `shortcut`.
 pub(super) fn tip<'a>(
     content: Element<'a, Message>,
     label: &'a str,

@@ -60,7 +60,6 @@ async fn fixture(pool: PgPool, providers: Vec<Arc<dyn ContentProvider>>) -> Fixt
         .expect("bob")
         .id;
     let (index, worker) = SearchIndex::start(db.clone(), store.clone(), providers);
-    // Lost & Found folders are created without an index entry like any other node.
     index.catch_up().await.expect("initial catch up");
     Fixture {
         index,
@@ -328,7 +327,6 @@ async fn rebuild_restores_names_and_content(pool: PgPool) {
     let fx = fixture(pool, vec![Arc::new(Plain)]).await;
     upload(&fx, None, "notes.txt", "alpha").await;
     let report = fx.index.rebuild().await.expect("rebuild");
-    // The file and the two Lost & Found folders.
     assert_eq!(report.names_indexed, 3);
     eventually_finds(&fx, "alpha", &["notes.txt"]).await;
 }

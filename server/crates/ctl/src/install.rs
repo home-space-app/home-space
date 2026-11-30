@@ -1,6 +1,3 @@
-//! `homespace-ctl install`: asks how the server should be set up, writes a compose project for
-//! it and starts it.
-
 mod admin;
 mod plan;
 mod render;
@@ -46,7 +43,6 @@ pub fn run(args: &InstallArgs) -> Result<()> {
     Ok(())
 }
 
-/// Installing again over a recorded installation would lose track of it.
 fn refuse_second_record(record: &Path) -> Result<()> {
     if let Some(existing) = Installation::load(record)? {
         anyhow::bail!(
@@ -59,8 +55,6 @@ fn refuse_second_record(record: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Who the containers run as with host directories, creating that user when asked to. A dry
-/// run creates nobody and gives a user to be created placeholder ids.
 fn service_owner(plan: &InstallPlan, dry_run: bool) -> Result<Option<Owner>> {
     let Storage::HostDirs { user, .. } = &plan.storage else {
         return Ok(None);
@@ -105,8 +99,6 @@ fn write_files(
         let dir = plan.dir.join(render::SECRETS_DIR);
         println!("• Writing the secrets to {}", dir.display());
         system::create_dir(&dir, &me, 0o700)?;
-        // The files are readable by any container user (0444); only this directory keeps
-        // everyone else on the host out, so it is checked before anything goes in.
         system::ensure_private_dir(&dir, &me)?;
         for (name, value) in render::secrets(plan) {
             system::write_own_file(&dir.join(name.file_name()), value, 0o444)?;
@@ -170,7 +162,6 @@ fn finish(plan: &InstallPlan) {
     );
 }
 
-/// `--dry-run`: shows what would be written and run.
 fn show(
     plan: &InstallPlan,
     owner: Option<&Owner>,

@@ -1,12 +1,7 @@
-//! Telling a server on the home network from one reached over the internet, where only
-//! `https://` keeps the password and the tokens from whoever carries the traffic.
-
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 const CLEARTEXT_SCHEME: &str = "http";
 const LOCALHOST: &str = "localhost";
-/// Endings of names that only resolve inside a home or private network. `.ts.net` names
-/// belong to a Tailscale network, which encrypts the traffic itself.
 const LOCAL_SUFFIXES: [&str; 7] = [
     ".localhost",
     ".local",
@@ -16,18 +11,11 @@ const LOCAL_SUFFIXES: [&str; 7] = [
     ".internal",
     ".ts.net",
 ];
-/// 100.64.0.0/10, the shared address space that VPNs such as Tailscale hand out.
 const SHARED_SPACE: (u8, u8) = (100, 64);
 const SHARED_SPACE_MASK: u8 = 0b1100_0000;
-/// fc00::/7, the private addresses of IPv6, and fe80::/10, its link-local ones.
 const UNIQUE_LOCAL: (u16, u16) = (0xfc00, 0xfe00);
 const LINK_LOCAL: (u16, u16) = (0xfe80, 0xffc0);
 
-/// Whether `server` is an `http://` address outside the home network. Signing in there would
-/// send the password and every token unencrypted across the internet, so the apps refuse it.
-///
-/// Plain `http://` stays allowed for this machine, for private and link-local addresses, and
-/// for names that only a local network resolves (`nas`, `nas.local`, `files.lan`).
 pub fn is_unprotected(server: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(server.trim()) else {
         return false;

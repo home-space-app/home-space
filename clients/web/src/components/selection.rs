@@ -1,5 +1,3 @@
-//! Row selection shared by the tables that list nodes.
-
 use std::collections::HashSet;
 
 use leptos::prelude::*;
@@ -15,7 +13,6 @@ const ICON_CHECKED: &str = "check_box";
 const ICON_UNCHECKED: &str = "check_box_outline_blank";
 const ICON_MIXED: &str = "indeterminate_check_box";
 
-/// Clicks inside these elements belong to them, not to the row.
 const INTERACTIVE_SELECTOR: &str = "a, button, input, .node-table__cell--actions";
 
 fn toggle(selected: RwSignal<HashSet<NodeId>>, id: NodeId) {
@@ -26,8 +23,6 @@ fn toggle(selected: RwSignal<HashSet<NodeId>>, id: NodeId) {
     });
 }
 
-/// Handles a click on the row of `id`: a plain click selects only that row, and a click
-/// with Ctrl, Cmd or Shift toggles it. Clicks on links, buttons and inputs are left alone.
 pub fn select_on_click(
     id: NodeId,
     selected: RwSignal<HashSet<NodeId>>,
@@ -67,7 +62,6 @@ fn Checkbox(
     }
 }
 
-/// The header checkbox: selects every row in `ids`, or clears the selection once all are selected.
 #[component]
 pub fn SelectAll(
     #[prop(into)] ids: Signal<Vec<NodeId>>,
@@ -101,7 +95,6 @@ pub fn SelectAll(
     view! { <Checkbox icon checked label="Select all" on_toggle /> }
 }
 
-/// The checkbox of the row of `id`, labelled with the row's `name`.
 #[component]
 pub fn RowCheckbox(id: NodeId, name: String, selected: RwSignal<HashSet<NodeId>>) -> impl IntoView {
     let is_selected = move || selected.read().contains(&id);

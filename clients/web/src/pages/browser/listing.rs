@@ -34,8 +34,6 @@ async fn fetch(folder: Option<NodeId>, lost_and_found: Option<NodeId>) -> Loaded
     Ok((listing, path))
 }
 
-/// The open folder: its contents and path, loaded from the route and kept current by
-/// live events.
 #[derive(Clone, Copy)]
 pub(super) struct Listing {
     pub folder: Memo<Option<NodeId>>,
@@ -43,14 +41,9 @@ pub(super) struct Listing {
     pub sorted: Memo<Vec<Node>>,
     pub crumbs: RwSignal<Vec<Node>>,
     pub sort: RwSignal<Sort>,
-    /// What is shown as the problem: why a change failed, else why loading failed.
     pub error: RwSignal<Option<String>>,
-    /// The protected folder the open folder is in, or is.
     pub protection: RwSignal<Option<ProtectedFolder>>,
-    /// Whether that folder is locked, so its content is not shown.
     pub locked: Memo<bool>,
-    /// Why the last change failed. Kept across reloads, which only clear their own errors,
-    /// until a change succeeds or another folder opens.
     change_error: RwSignal<Option<String>>,
     auth: Auth,
     resource: LocalResource<Loaded>,
@@ -113,7 +106,6 @@ impl Listing {
         events::use_events(move |event| {
             let reveals = lost_and_found()
                 .is_some_and(|found| reveals_lost_and_found(folder.get_untracked(), found, &event));
-            // Names inside a protected folder arrive sealed; the listing opens them.
             if matches!(event, Event::Resync)
                 || protection.read_untracked().is_some()
                 || reveals
@@ -147,23 +139,19 @@ impl Listing {
         }
     }
 
-    /// Shows `message` as why a change failed.
     pub fn fail_with(self, message: String) {
         self.change_error.set(Some(message.clone()));
         self.error.set(Some(message));
     }
 
-    /// Loads the folder again.
     pub fn refetch(self) {
         self.resource.refetch();
     }
 
-    /// Shows why a change failed, until a change succeeds or another folder opens.
     pub fn fail(self, err: &ApiError) {
         self.fail_with(self.auth.fail(err));
     }
 
-    /// Shows the error of a finished change, if any, and loads the folder again.
     pub fn settle(self, result: Result<(), ApiError>) {
         match result {
             Ok(()) => self.change_error.set(None),
@@ -173,8 +161,6 @@ impl Listing {
     }
 }
 
-/// The listing and path as shown: inside an unlocked protected folder with the names opened,
-/// inside a locked one with nothing below the folder; and the protected folder they are in.
 fn shown(
     vault: Vault,
     listing: Vec<Node>,

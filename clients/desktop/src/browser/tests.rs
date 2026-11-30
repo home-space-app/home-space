@@ -284,7 +284,6 @@ fn clicking_a_folder_name_follows_its_link() {
     );
 }
 
-/// What a left click at `position` on the browser sends.
 fn click_at(state: &State, position: Point) -> Vec<Message> {
     let mut ui = simulator(state.view());
     ui.point_at(position);
@@ -325,7 +324,6 @@ fn clicking_right_of_a_folder_name_selects_the_row() {
     assert!(matches!(messages.as_slice(), [Message::Click(clicked)] if *clicked == id(FOLDER_ID)));
 }
 
-/// A browser listing enough files to scroll, named so that they sort in the order of their ids.
 fn state_with_long_listing() -> State {
     let mut state = state_with_listing();
     let nodes = (0..60)
@@ -352,7 +350,6 @@ fn rows_are_as_far_apart_as_the_scrolling_assumes() {
     assert_eq!(step, parts::ROW_HEIGHT + parts::DIVIDER);
 }
 
-/// Scrolls the rows of `state` down with the wheel; returns what they report.
 fn scrolled_viewport(state: &State) -> Viewport {
     let mut ui = simulator(state.view());
     let row = ui
@@ -553,7 +550,6 @@ fn rename_is_disabled_for_two_selected_items() {
 
     ui.click("Rename").expect("rename is shown");
 
-    // The press may reach the backdrop, which closes the menu, but never renames.
     assert!(
         ui.into_messages()
             .all(|message| !matches!(message, Message::Act(Action::Rename)))
@@ -578,7 +574,6 @@ fn inside_lost_and_found() -> State {
     state
 }
 
-/// A browser whose Lost & Found holds a restored file, showing Home.
 fn with_restored_file() -> State {
     let mut state = state_with_listing();
     state.me.lost_and_found_id = id(FOUND_ID);
@@ -789,7 +784,6 @@ fn back_after_a_breadcrumb_jump_returns_to_the_folder_it_left() {
     let _ = state.update(Message::Shortcut(Shortcut::Back));
 
     assert_eq!(state.folder.id, deep);
-    // The jump is spent: the next back goes to the parent.
     let _ = state.update(Message::Loaded(
         deep,
         Ok(Listing {
@@ -838,7 +832,6 @@ fn an_entry_of_a_context_menu_moved_into_place_can_be_clicked() {
         Placement::cursor(Point::ORIGIN + MENU_AT),
     ));
     let mut ui = simulator(state.view());
-    // The simulator finds a floating widget where it was laid out, before it was moved.
     let entry = ui.find("Details").expect("the entry is shown");
     let laid_out = entry.visible_bounds().expect("the entry is visible");
 
@@ -1319,7 +1312,6 @@ async fn a_session_the_server_ended_returns_to_the_login() {
         })))
         .mount(&server)
         .await;
-    // Both the access token and the refresh token have expired.
     Mock::given(method("GET"))
         .and(path("/api/v1/nodes"))
         .respond_with(ResponseTemplate::new(401))
@@ -1379,7 +1371,6 @@ fn escape_leaves_the_viewer() {
     assert!(matches!(state.page, Page::Folder));
 }
 
-/// The browser with the text file open in the viewer, its content loaded and being edited.
 fn state_editing_text(changed: bool) -> State {
     let mut state = state_with_text_file();
     let _ = state.update(Message::Click(id(OTHER_FILE_ID)));
@@ -1507,7 +1498,6 @@ fn image(name: &str, raw: u128) -> Node {
     }
 }
 
-/// A folder of three images and a text file, with the image `raw` open in the viewer.
 fn viewing_image(raw: u128) -> State {
     let mut state = state_with_listing();
     let listing = Listing {
@@ -1584,7 +1574,6 @@ fn the_first_image_has_no_previous() {
     assert_eq!(viewed(&state), Some(id(IMAGE_IDS[0])));
 }
 
-/// Sends `messages` to `state`, as the runtime does.
 fn deliver(state: &mut State, messages: Vec<Message>) {
     for message in messages {
         let _ = state.update(message);
@@ -1660,7 +1649,6 @@ mod protected_folders {
         }
     }
 
-    /// The browser in the protected folder "Folder B", listing one file named `stored`.
     fn in_protected_folder(keys: Option<FolderKeys>, stored: &str) -> State {
         let mut state = state_with_listing();
         let folder = protection(keys.as_ref().unwrap_or(&self::keys()));
@@ -1781,7 +1769,6 @@ mod protected_folders {
         let _ = state.update(Message::Act(Action::Download));
         assert!(state.dialog.is_none(), "agreed already");
 
-        // Locking ends the agreement; so does unlocking anew.
         let _ = state.update(Message::LockFolder(id(FOLDER_ID)));
         assert!(!state.protected.plain_copies_allowed(id(FOLDER_ID)));
         let keys = self::keys();
@@ -2006,7 +1993,6 @@ mod protected_folders {
         );
         drop(ui);
 
-        // Several keys: the first found is the one asked for.
         let _ = state.update(Message::ProtectWithKey(folder));
         vault_loaded(&mut state, Some(vault(&["YubiKey", "Spare"], false)));
         assert!(simulator(state.view()).find(protect::ONE_KEY).is_err());
@@ -2082,7 +2068,6 @@ mod protected_folders {
         let _ = state.update(Message::Protect(protect::Message::Lost(true)));
     }
 
-    /// Asks to remove the first key of `vault` while `folders` are protected.
     fn remove_with_folders(
         state: &mut State,
         vault: protocol::Vault,
@@ -2104,14 +2089,12 @@ mod protected_folders {
         folder.lock = FolderLock::SecurityKey;
         folder.epoch = Some(1);
 
-        // With a recovery key, it goes once the user says they still have it.
         remove_with_folders(&mut state, vault(&["YubiKey"], true), vec![folder.clone()]);
         let mut ui = simulator(state.view());
         assert!(ui.find("Remove your last encryption key?").is_ok());
         assert!(ui.find("I have it, remove the key").is_ok());
         drop(ui);
 
-        // Without one, only removing the folders' protection first is offered, then its PIN.
         remove_with_folders(&mut state, vault(&["YubiKey"], false), vec![folder.clone()]);
         let mut ui = simulator(state.view());
         assert!(ui.find("Remove your last encryption key?").is_ok());
@@ -2122,7 +2105,6 @@ mod protected_folders {
         }
         assert!(simulator(state.view()).find("PIN of “YubiKey”").is_ok());
 
-        // Another key still opens them, or there are none: no warning.
         remove_with_folders(
             &mut state,
             vault(&["YubiKey", "Spare"], false),
@@ -2169,7 +2151,6 @@ mod protected_folders {
                 .is_ok()
         );
         drop(ui);
-        // Not before every PIN is typed.
         let _ = state.update(Message::Protect(protect::Message::Input(
             protect::Field::KeyPin(0),
             "1234".to_owned(),
@@ -2182,13 +2163,11 @@ mod protected_folders {
             "still waiting for the PIN of Desk"
         );
 
-        // The last key, with a recovery key: the recovery key opens the vault.
         remove_first_key(&mut state, vault(&["YubiKey"], true));
         let mut ui = simulator(state.view());
         assert!(ui.find("Recovery key").is_ok());
         drop(ui);
 
-        // The last key and nothing else: nothing to replace the vault key with.
         remove_first_key(&mut state, vault(&["YubiKey"], false));
         let mut ui = simulator(state.view());
         assert!(

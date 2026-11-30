@@ -1,67 +1,50 @@
-//! How much each user stores, and facts about the database for the server status.
-
 use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::{Db, DbError, TenantId, UserId};
 
-/// Bytes a user stores, split the way they can free it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, FromRow)]
 pub struct StorageUsage {
-    /// Current content of live files.
     pub files: i64,
-    /// Previous versions of files, binned or not.
     pub versions: i64,
-    /// Files in the recycle bin.
     pub trash: i64,
 }
 
 impl StorageUsage {
-    /// Everything the user stores.
     pub fn total(&self) -> i64 {
         self.files + self.versions + self.trash
     }
 }
 
-/// One user's storage, for the administration status.
 #[derive(Clone, Debug, PartialEq, Eq, FromRow)]
 pub struct UserStorage {
     pub id: UserId,
     pub username: String,
     pub is_admin: bool,
-    /// Linked to an identity provider account, which signs them in.
     pub external: bool,
     #[sqlx(flatten)]
     pub usage: StorageUsage,
 }
 
-/// A user's quota and what counts against it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, FromRow)]
 pub struct QuotaUsage {
-    /// The most the user may store, in bytes.
     pub quota: i64,
-    /// Everything the user stores: live files, versions and the recycle bin.
     pub stored: i64,
-    /// Bytes reserved by the user's unfinished uploads into their own files.
     pub reserved: i64,
 }
 
 impl QuotaUsage {
-    /// Bytes still free under the quota; zero once it is reached or passed.
     pub fn room(&self) -> u64 {
         u64::try_from(self.quota - self.stored - self.reserved).unwrap_or(0)
     }
 }
 
-/// The database server, for the administration status.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabaseInfo {
-    /// e.g. `PostgreSQL 17.2`.
     pub version: String,
     pub migrations: i64,
 }
 
-/// The usage columns of the user aliased `u`.
 macro_rules! usage_select {
     () => {
         "COALESCE((SELECT SUM(n.size) FROM nodes n \
@@ -72,7 +55,6 @@ macro_rules! usage_select {
     };
 }
 
-/// Everything the user aliased `u` stores, as one sum.
 macro_rules! stored_select {
     () => {
         "COALESCE((SELECT SUM(n.size) FROM nodes n \
@@ -82,7 +64,6 @@ macro_rules! stored_select {
 }
 
 impl Db {
-    /// What `user` stores; zeros for an unknown user.
     pub async fn storage_usage(&self, user: UserId) -> Result<StorageUsage, DbError> {
         let usage = sqlx::query_as::<_, StorageUsage>(concat!(
             "SELECT ",
@@ -95,11 +76,6 @@ impl Db {
         Ok(usage.unwrap_or_default())
     }
 
-    /// The quota of `user` and what counts against it, leaving out the unfinished upload
-    /// `except`; `None` when the user has no quota (or does not exist).
-    ///
-    /// Uploads into a transfer are not counted: those bytes belong to the transfer until the
-    /// recipient saves it.
     pub async fn quota_usage(
         &self,
         user: UserId,
@@ -121,7 +97,6 @@ impl Db {
         Ok(usage)
     }
 
-    /// What every user of `tenant` stores, ordered by username.
     pub async fn storage_by_user(&self, tenant: TenantId) -> Result<Vec<UserStorage>, DbError> {
         let users = sqlx::query_as::<_, UserStorage>(concat!(
             "SELECT u.id, u.username, u.is_admin, \
@@ -135,7 +110,6 @@ impl Db {
         Ok(users)
     }
 
-    /// The database server's version and how many migrations it has applied.
     pub async fn database_info(&self) -> Result<DatabaseInfo, DbError> {
         let version: String = sqlx::query_scalar("SHOW server_version")
             .fetch_one(self.pool())

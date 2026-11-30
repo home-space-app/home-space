@@ -1,6 +1,3 @@
-//! The second step of a sign-in whose password was right: a passkey or security key, a code
-//! from the authenticator app, or a recovery code.
-
 use leptos::{ev::SubmitEvent, prelude::*, task::spawn_local};
 
 use api_client::{ApiError, SecondFactor, SecondFactorStep};
@@ -11,7 +8,6 @@ use crate::{
     webauthn,
 };
 
-/// What the user finishes the sign-in with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Way {
     Key,
@@ -37,7 +33,6 @@ impl Way {
     }
 }
 
-/// The ways the account can finish with, the one to start with first.
 fn ways(methods: &[AuthMethod]) -> Vec<Way> {
     let key_works = webauthn::available();
     [Way::Key, Way::Code, Way::Recovery]
@@ -60,7 +55,6 @@ pub(super) fn SecondStep(
     let busy = RwSignal::new(false);
     let token = StoredValue::new(step.login_token);
 
-    // Too many wrong codes, or too slow: the password has to be given again.
     let finished = move |result: Result<(), ApiError>| match result {
         Ok(()) => error.set(None),
         Err(
@@ -196,7 +190,6 @@ pub(super) fn SecondStep(
     }
 }
 
-/// The field for a code from the authenticator app, or a recovery code.
 #[component]
 fn CodeField(code: RwSignal<String>, recovery: Signal<bool>) -> impl IntoView {
     view! {

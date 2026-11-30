@@ -1,12 +1,9 @@
-//! Decoding text files for the text viewer and encoding the edited text back.
-
 use crate::viewers::Editing;
 
 const BOM: &[u8] = b"\xEF\xBB\xBF";
 const CRLF: &str = "\r\n";
 const LF: &str = "\n";
 
-/// How lines end in a text file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LineEnding {
     #[default]
@@ -23,21 +20,15 @@ impl LineEnding {
     }
 }
 
-/// A text file ready to show, with what is needed to write it back the same way.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextDoc {
-    /// The content with `\n` line breaks.
     pub text: String,
     pub line_ending: LineEnding,
-    /// Whether the file started with a UTF-8 byte order mark.
     pub bom: bool,
-    /// Content that is not valid UTF-8 is shown with replacement characters and cannot be
-    /// edited, since saving it would change the bytes that could not be decoded.
     pub editing: Editing,
 }
 
 impl TextDoc {
-    /// Decodes the content of a text file.
     pub fn decode(bytes: &[u8]) -> Self {
         let (bom, body) = match bytes.strip_prefix(BOM) {
             Some(rest) => (true, rest),
@@ -58,12 +49,10 @@ impl TextDoc {
         }
     }
 
-    /// Whether the text can be edited and saved.
     pub fn is_editable(&self) -> bool {
         self.editing == Editing::Editable
     }
 
-    /// The bytes to store for `edited`, with this file's byte order mark and line endings.
     pub fn encode(&self, edited: &str) -> Vec<u8> {
         let normalized = edited.replace(CRLF, LF);
         let body = match self.line_ending {
@@ -74,7 +63,6 @@ impl TextDoc {
         [bom, body.as_bytes()].concat()
     }
 
-    /// This document after `edited` was saved.
     pub fn with_text(&self, edited: &str) -> Self {
         Self {
             text: edited.replace(CRLF, LF),
@@ -83,7 +71,6 @@ impl TextDoc {
     }
 }
 
-/// CRLF only when every line break in `text` is one; mixed files are saved with LF.
 fn line_ending(text: &str) -> LineEnding {
     let breaks = text.matches(LF).count();
     let crlf = text.matches(CRLF).count();

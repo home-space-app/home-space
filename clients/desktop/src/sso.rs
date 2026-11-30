@@ -1,7 +1,3 @@
-//! Signing in in the system browser (RFC 8252), through the server's identity provider or the
-//! server's own web page: opens the browser at the server's sign-in URL and waits for the
-//! server to send the browser back to a port on this machine.
-
 use std::time::Duration;
 
 use tokio::{
@@ -31,30 +27,23 @@ const BAD_ADDRESS_MESSAGE: &str = "The server address must start with http:// or
 const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Home Space</title>\
     <p style=\"font-family:system-ui;margin:3rem auto;max-width:28rem\">\
     You can close this tab and return to Home Space.</p>";
-/// [`DONE_PAGE`] once signed in, which also closes its tab after 4 seconds where the browser
-/// lets it (a tab that is one page deep, as the server's sign-in leaves it).
 const SIGNED_IN_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Home Space</title>\
     <p style=\"font-family:system-ui;margin:3rem auto;max-width:28rem\">\
     You are signed in. You can close this tab and return to Home Space.</p>\
     <script>setTimeout(() => window.close(), 4000)</script>";
 
-/// Where the browser signs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Via {
-    /// The server's identity provider (single sign-on).
     Provider,
-    /// The server's own web page, which signs in however the server allows.
     WebPage,
 }
 
-/// How the server sent the browser back.
 #[derive(Debug, PartialEq, Eq)]
 enum Callback {
     Code(String),
     Error(String),
 }
 
-/// Signs in `via` the provider or the web page, using the system browser.
 pub async fn sign_in(server: String, via: Via) -> Result<(Client, Me), String> {
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -74,7 +63,6 @@ pub async fn sign_in(server: String, via: Via) -> Result<(Client, Me), String> {
         Via::WebPage => client.browser_login_start_url(&redirect, &pkce),
     }
     .map_err(|err| err.to_string())?;
-    // `open` would launch anything, so only ever hand it a web address.
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err(BAD_ADDRESS_MESSAGE.to_owned());
     }
@@ -96,8 +84,6 @@ pub async fn sign_in(server: String, via: Via) -> Result<(Client, Me), String> {
     }
 }
 
-/// A failed trade of the code for a session. Servers say why; an older one's bare `401` means
-/// the code expired or was already used.
 fn exchange_error(err: &ApiError) -> String {
     match err {
         ApiError::Unauthorized => EXPIRED_MESSAGE.to_owned(),
@@ -105,18 +91,14 @@ fn exchange_error(err: &ApiError) -> String {
     }
 }
 
-/// What the user reads when the browser came back with `reason` instead of a code.
 fn refusal(via: Via, reason: &str) -> &'static str {
     match (via, reason) {
-        // On the server's own page, the only refusal is the user pressing Cancel.
         (Via::WebPage, "access_denied") => CANCELLED_MESSAGE,
         (Via::Provider, "access_denied") => ACCESS_DENIED_MESSAGE,
         _ => FAILED_MESSAGE,
     }
 }
 
-/// Serves requests until one is the server's redirect; others (a browser asking for the
-/// favicon, say) get a 404.
 async fn wait_for_callback(listener: &TcpListener) -> Result<Callback, String> {
     loop {
         let (mut stream, _) = listener
@@ -163,7 +145,6 @@ async fn respond(stream: &mut TcpStream, callback: Option<&Callback>) {
     let _ = stream.shutdown().await;
 }
 
-/// Reads `GET /callback?code=...` or `GET /callback?error=...`.
 fn parse_request_line(line: &str) -> Option<Callback> {
     let mut parts = line.split_whitespace();
     if parts.next()? != "GET" {

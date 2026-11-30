@@ -1,5 +1,3 @@
-//! Tickets: single-use JWTs for one download or the events socket, for requests that cannot send headers.
-
 use super::*;
 
 #[derive(Serialize, Deserialize)]
@@ -11,11 +9,9 @@ pub(super) struct TicketClaims {
     pub(super) iat: i64,
     pub(super) exp: i64,
     pub(super) tkt: String,
-    /// Names this one ticket, so that it can be refused once it has been used.
     pub(super) jti: Uuid,
 }
 
-/// Signs a short-lived ticket for `user_id`'s session limited to `scope`.
 pub fn encode_ticket(
     keys: &Keys,
     user_id: UserId,
@@ -41,18 +37,14 @@ pub fn encode_ticket(
     )?)
 }
 
-/// Who a ticket was issued to, and which ticket it is.
 #[derive(Clone, Copy, Debug)]
 pub struct TicketGrant {
     pub user_id: UserId,
     pub session_id: Uuid,
-    /// Unique to the ticket.
     pub id: Uuid,
-    /// Unix timestamp at which the ticket expires.
     pub expires_at: i64,
 }
 
-/// Validates a ticket's signature, expiry and scope, returning whom it was issued to.
 pub fn decode_ticket(keys: &Keys, token: &str, scope: &str) -> Result<TicketGrant, AuthError> {
     let validation = Validation {
         leeway: 0,

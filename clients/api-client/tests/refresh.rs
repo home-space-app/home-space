@@ -151,8 +151,6 @@ async fn restore_rotates_the_saved_refresh_token() {
     );
 }
 
-/// A browser's refresh token stays in its cookie: the client asks for that at sign-in, never
-/// receives the token, and sends none when it refreshes or signs out.
 #[tokio::test]
 async fn a_cookie_session_never_sends_or_holds_the_refresh_token() {
     let server = MockServer::start().await;
@@ -207,7 +205,6 @@ async fn a_cookie_session_never_sends_or_holds_the_refresh_token() {
     );
 }
 
-/// A token saved before the cookie existed is handed to the server once.
 #[tokio::test]
 async fn a_cookie_session_hands_over_a_token_saved_earlier() {
     let server = MockServer::start().await;

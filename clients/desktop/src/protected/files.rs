@@ -1,11 +1,3 @@
-//! The files the encryption works with on this computer: a private folder, readable only by the
-//! user, for decrypted copies opened with other apps and for the encrypted copies of uploads,
-//! and streaming encryption and decryption between files.
-//!
-//! The private folder is wiped at start, on sign-out and when the app closes; a folder's opened
-//! copies go when it locks. On Linux it is under `$XDG_RUNTIME_DIR`, which is in memory and
-//! the user's alone.
-
 use std::{
     fs, io,
     io::{BufReader, BufWriter, Read, Write},
@@ -26,7 +18,6 @@ const OPENED: &str = "opened";
 const DECRYPT_FAILED: &str =
     "The file could not be decrypted: it is damaged, or not encrypted for this folder.";
 
-/// The private folder, made readable only by the user.
 pub fn private_dir() -> io::Result<PathBuf> {
     let dir = base_dir().join(PRIVATE_FOLDER);
     make_private(&dir)?;
@@ -57,21 +48,16 @@ fn make_private(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)
 }
 
-/// Deletes the private folder and everything in it.
 pub fn sweep() {
     let _ = fs::remove_dir_all(base_dir().join(PRIVATE_FOLDER));
 }
 
-/// A new path in the private folder for a file of passing work.
 pub fn work_path() -> io::Result<PathBuf> {
     let dir = private_dir()?.join(WORK);
     fs::create_dir_all(&dir)?;
     Ok(dir.join(uuid::Uuid::new_v4().to_string()))
 }
 
-/// Where the decrypted copy of `node` of the protected folder `root` goes to be opened with
-/// another app: a folder of its own, so the file keeps its name and the system picks the app
-/// by its extension.
 pub fn opened_path(root: NodeId, node: &Node) -> io::Result<PathBuf> {
     let dir = private_dir()?
         .join(OPENED)
@@ -81,7 +67,6 @@ pub fn opened_path(root: NodeId, node: &Node) -> io::Result<PathBuf> {
     Ok(dir.join(sanitize_component(&node.name)))
 }
 
-/// Deletes the decrypted copies opened from the protected folder `root`.
 pub fn forget_opened(root: NodeId) {
     let _ = fs::remove_dir_all(
         base_dir()
@@ -91,7 +76,6 @@ pub fn forget_opened(root: NodeId) {
     );
 }
 
-/// Encrypts the file at `plain` into `sealed` for `recipient`; returns the encrypted size.
 pub async fn encrypt_file(
     recipient: Recipient,
     plain: PathBuf,
@@ -114,7 +98,6 @@ pub async fn encrypt_file(
     .await
 }
 
-/// Decrypts the file at `sealed` into `plain` with the keys of the folder it is in.
 pub async fn decrypt_file(inside: Inside, sealed: PathBuf, plain: PathBuf) -> Result<(), String> {
     blocking(move || {
         let input = BufReader::new(fs::File::open(&sealed).map_err(|err| describe(&sealed, &err))?);
@@ -128,7 +111,6 @@ pub async fn decrypt_file(inside: Inside, sealed: PathBuf, plain: PathBuf) -> Re
     .await
 }
 
-/// Decrypts a whole file's content in memory.
 pub fn decrypt_bytes(inside: &Inside, sealed: &[u8]) -> Result<Vec<u8>, String> {
     let mut plain = Vec::with_capacity(sealed.len());
     content::decrypt(inside.keys().identity(), sealed)
@@ -137,13 +119,10 @@ pub fn decrypt_bytes(inside: &Inside, sealed: &[u8]) -> Result<Vec<u8>, String> 
     Ok(plain)
 }
 
-/// Encrypts a whole file's content in memory.
 pub fn encrypt_bytes(inside: &Inside, plain: &[u8]) -> Result<Vec<u8>, String> {
     content::encrypt_bytes(&inside.recipient(), plain).map_err(|err| err.to_string())
 }
 
-/// Writes the body of `response` to a new file at `path`, telling `received` the size of each
-/// chunk as it is written.
 pub async fn save_response(
     response: reqwest::Response,
     path: &Path,

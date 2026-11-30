@@ -36,7 +36,6 @@ pub(crate) const SAVED_COPY: &str = "What you save is decrypted and not protecte
      read the place you save it to can read it, and it stays there after the folder locks.";
 const ASKED_ONCE: &str = "You are not asked again until the folder locks.";
 const MOVE_WIDTH: f32 = 520.0;
-/// What the destination's name may take on the move button, which leaves room for Cancel.
 const MOVE_ACTION_WIDTH: f32 = 280.0;
 const MOVE_HEAD_GAP: f32 = 4.0;
 const CONFLICTS_WIDTH: f32 = 560.0;
@@ -71,36 +70,26 @@ pub enum Message {
     Cancel,
     Enter(Node),
     Up,
-    /// Goes back to the folder at this depth of the trail, Home being the first.
     Crumb(usize),
     Folders(Option<NodeId>, Result<Vec<Node>, ApiError>),
     Finished(Result<(), ApiError>),
-    /// The outcome of a move or restore that may have been held back by clashing files.
     Placed(Result<MoveResponse, ApiError>),
-    /// How to resolve the clashes listed by a conflicts dialog.
     Resolve(OnConflict),
 }
 
-/// What the browser should do after a dialog update.
 pub enum Outcome {
     Task(Task<Message>),
     Closed,
     Done,
-    /// A restore went through; the response says what came back and where to.
     Restored(Box<MoveResponse>),
     Failed,
-    /// The user chose to drop the viewer's unsaved edits.
     Discarded,
-    /// The user accepted that what leaves the protected folder is a copy that is not protected.
     PlainCopy(PlainCopy),
 }
 
-/// A decrypted copy of files of an unlocked protected folder, leaving it.
 #[derive(Debug, Clone)]
 pub enum PlainCopy {
-    /// Opening the file with another app, from a copy in the app's private folder.
     Open(Node),
-    /// Saving the files where the user picks.
     Download(Vec<Node>),
 }
 
@@ -108,7 +97,6 @@ pub enum PlainCopy {
 enum Kind {
     NewFolder {
         name: String,
-        /// The name of the folder it goes in.
         parent: String,
     },
     Rename {
@@ -120,48 +108,39 @@ enum Kind {
         lost_and_found: NodeId,
         trail: Vec<Node>,
         folders: Option<Vec<Node>>,
-        /// How much of the trail stays: inside a protected folder, the way down to it.
         floor: usize,
-        /// Folders not offered: the protected ones, when moving from outside them.
         hidden: Vec<NodeId>,
     },
     Delete {
         nodes: Vec<Node>,
-        /// Whether they are deleted for good, as inside a protected folder.
         for_good: bool,
     },
-    /// Confirms permanently deleting the `count` files in the recycle bin.
     EmptyTrash {
         count: usize,
     },
-    /// Asks before leaving the viewer's unsaved edits to file `name`.
     DiscardEdits {
         name: String,
     },
-    /// Says that `copy` is not protected, before making it.
     PlainCopy {
         copy: PlainCopy,
     },
-    /// Files that clash at a destination; the user decides how to go on.
     Conflicts {
         title: String,
         conflicts: Vec<Conflict>,
-        /// What to send again with the chosen mode.
         retry: Retry,
-        /// The dialog that held the request, shown again on cancel; none closes the dialog.
         back: Option<Box<Kind>>,
     },
 }
 
-/// A request that was held back by clashes and is sent again with a mode.
 #[derive(Clone)]
 enum Retry {
     Move {
         ids: Vec<NodeId>,
         destination: Option<NodeId>,
     },
-    /// Move binned files back to Lost & Found.
-    Restore { ids: Vec<NodeId> },
+    Restore {
+        ids: Vec<NodeId>,
+    },
 }
 
 impl Retry {
@@ -180,19 +159,15 @@ impl Retry {
     }
 }
 
-/// A modal dialog over the browser.
 pub struct Dialog {
     kind: Kind,
     saving: bool,
     error: Option<String>,
-    /// The unlocked protected folder it acts in, whose keys seal the names it sends.
     inside: Option<Inside>,
 }
 
-/// Where a move inside a protected folder starts: the folder shown, with the way to it.
 pub struct Within {
     pub inside: Inside,
-    /// The folders from Home's child down to the folder shown, with their names opened.
     pub trail: Vec<Node>,
 }
 
@@ -206,7 +181,6 @@ impl Dialog {
         }
     }
 
-    /// Asks for the name of a new folder inside the folder named `parent`; `inside` seals it.
     pub fn new_folder(parent: &str, inside: Option<Inside>) -> (Self, Task<Message>) {
         let dialog = Self {
             inside,
@@ -218,7 +192,6 @@ impl Dialog {
         (dialog, operation::focus(NAME_INPUT))
     }
 
-    /// Asks for a new name for `node`, with the current name selected; `inside` seals it.
     pub fn rename(node: Node, inside: Option<Inside>) -> (Self, Task<Message>) {
         let name = node.name.clone();
         let dialog = Self {
@@ -232,8 +205,6 @@ impl Dialog {
         (dialog, task)
     }
 
-    /// Lets the user pick a destination folder for `nodes`. From Home, the protected folders
-    /// in `hidden` are not offered; `within` a protected folder, only its own folders are.
     pub fn move_nodes(
         client: &Client,
         nodes: Vec<Node>,
@@ -267,32 +238,26 @@ impl Dialog {
         (dialog, task)
     }
 
-    /// Confirms deleting `nodes`: to the recycle bin, or `for_good` inside a protected folder.
     pub fn delete(nodes: Vec<Node>, for_good: bool) -> Self {
         Self::with(Kind::Delete { nodes, for_good })
     }
 
-    /// The protected folder the dialog acts in, when it is in one.
     pub fn protected_root(&self) -> Option<NodeId> {
         self.inside.as_ref().map(|inside| inside.root)
     }
 
-    /// Confirms permanently deleting the `count` files in the recycle bin.
     pub fn empty_trash(count: usize) -> Self {
         Self::with(Kind::EmptyTrash { count })
     }
 
-    /// Asks whether to drop the unsaved edits to file `name`.
     pub fn discard_edits(name: String) -> Self {
         Self::with(Kind::DiscardEdits { name })
     }
 
-    /// Says that `copy`, decrypted out of a protected folder, is not protected.
     pub fn plain_copy(copy: PlainCopy) -> Self {
         Self::with(Kind::PlainCopy { copy })
     }
 
-    /// Lists the files that a restore of `ids` could not put back, as `response` reports.
     pub fn restore_conflicts(ids: Vec<NodeId>, response: MoveResponse) -> Self {
         let title = conflicts_title(response.conflicts.len(), LOST_AND_FOUND);
         Self::with(Kind::Conflicts {
@@ -303,7 +268,6 @@ impl Dialog {
         })
     }
 
-    /// Applies `message`; `folder` is the folder the browser shows.
     pub fn update(&mut self, client: &Client, folder: Option<NodeId>, message: Message) -> Outcome {
         match message {
             Message::NameChanged(value) => {
@@ -394,7 +358,6 @@ impl Dialog {
         }
     }
 
-    /// Whether the move dialog points at the folder its nodes are already in.
     fn in_place(&self) -> bool {
         matches!(
             &self.kind,
@@ -409,7 +372,6 @@ impl Dialog {
         Outcome::Failed
     }
 
-    /// Replaces the move dialog with the list of clashes the server reported.
     fn hold_back(&mut self, response: MoveResponse) {
         let Kind::Move { nodes, trail, .. } = &self.kind else {
             return;
@@ -443,7 +405,6 @@ impl Dialog {
         {
             let before = trail.clone();
             change(trail);
-            // Out of a protected folder is not a destination: it holds what it holds.
             if trail.len() < *floor {
                 *trail = before;
                 return Outcome::Task(Task::none());
@@ -539,7 +500,6 @@ impl Dialog {
         }
     }
 
-    /// The name to send for `name`, a `kind` in `parent`: sealed inside a protected folder.
     fn stored_name(
         &self,
         parent: Option<NodeId>,
@@ -552,13 +512,11 @@ impl Dialog {
         }
     }
 
-    /// Shows why the dialog cannot do what it was asked, and stays open.
     fn refuse(&mut self, err: String) -> Outcome {
         self.error = Some(err);
         Outcome::Task(Task::none())
     }
 
-    /// The dialog panel, without the backdrop.
     pub fn view(&self) -> Element<'_, Message> {
         let (width, mut lines, action) = match &self.kind {
             Kind::NewFolder { name, parent } => (
@@ -692,7 +650,6 @@ impl Dialog {
         )
     }
 
-    /// The label of the button carrying out the dialog, and what pressing it sends.
     fn action(&self, label: impl Into<String>) -> (String, Option<Message>) {
         let label = if self.saving {
             WORKING.to_owned()
@@ -797,7 +754,6 @@ impl Dialog {
     }
 }
 
-/// The danger icon next to what is about to happen.
 fn warning<'a>(title: String, body: String) -> Element<'a, Message> {
     row![
         container(Icon::Delete.view(ICON_SIZE, Tint::Danger))
@@ -814,7 +770,6 @@ fn warning<'a>(title: String, body: String) -> Element<'a, Message> {
     .into()
 }
 
-/// The box to pick a destination in: where it is, the way up and the folders inside.
 fn picker<'a>(
     trail: &'a [Node],
     folders: Option<&'a [Node]>,
@@ -865,7 +820,6 @@ fn picker<'a>(
     .into()
 }
 
-/// Home and the folders down to where the picker is; each one above it leads back there.
 fn crumbs(trail: &[Node]) -> Row<'_, Message> {
     let hidden = collapsed_crumbs(trail.len()).unwrap_or_default();
     let last = trail.len().checked_sub(1);
@@ -955,8 +909,6 @@ fn ids_of(nodes: &[Node]) -> Vec<NodeId> {
     nodes.iter().map(|node| node.id).collect()
 }
 
-/// The folders of `listing` to offer as destinations: not what is `moving`, nor Lost & Found,
-/// which only receives restored files.
 fn pickable(listing: Vec<Node>, moving: &[Node], lost_and_found: NodeId) -> Vec<Node> {
     let mut folders: Vec<Node> = listing
         .into_iter()

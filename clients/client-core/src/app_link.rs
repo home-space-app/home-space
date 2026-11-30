@@ -1,27 +1,17 @@
-//! Links that open the desktop app, `home-space://…`, for what the browser hands over to it: a
-//! folder protected with a security key, which only the apps can unlock. The desktop app
-//! registers the scheme with the operating system and opens what a link names.
-
 use protocol::NodeId;
 use url::Url;
 use uuid::Uuid;
 
-/// The scheme the desktop app registers.
 pub const SCHEME: &str = "home-space";
 const FOLDER: &str = "folder";
 const SERVER: &str = "server";
 
-/// What a `home-space://` link asks the app to open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AppLink {
-    /// Folder `folder` of the account on `server`, the address the page was on:
-    /// `home-space://folder/<id>?server=<address>`.
     Folder { server: Url, folder: NodeId },
 }
 
 impl AppLink {
-    /// A link to `folder` on `server`, an `http` or `https` address such as the page's origin;
-    /// `None` when it is not one.
     pub fn folder(server: &str, folder: NodeId) -> Option<Self> {
         let server = Url::parse(server)
             .ok()
@@ -29,7 +19,6 @@ impl AppLink {
         Some(Self::Folder { server, folder })
     }
 
-    /// The link, to hand to the browser.
     pub fn to_url(&self) -> String {
         match self {
             Self::Folder { server, folder } => {
@@ -45,8 +34,6 @@ impl AppLink {
         }
     }
 
-    /// The link `link` names; `None` for one of another scheme, of a kind this version does not
-    /// know, or with a server that is not an `http` or `https` address.
     pub fn parse(link: &str) -> Option<Self> {
         let link = Url::parse(link).ok()?;
         if link.scheme() != SCHEME || link.host_str() != Some(FOLDER) {

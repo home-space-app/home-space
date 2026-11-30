@@ -1,5 +1,3 @@
-//! Finding the container engines that can run compose here.
-
 use std::{
     path::PathBuf,
     process::{Command, Stdio},
@@ -8,7 +6,6 @@ use std::{
 use super::plan::Runtime;
 use crate::installation::Engine;
 
-/// The engines whose `compose` works, with whether each runs rootless.
 pub fn detect() -> Vec<Runtime> {
     [Engine::Docker, Engine::Podman]
         .into_iter()
@@ -49,7 +46,6 @@ fn succeeds(program: &str, args: &[&str]) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-/// The directory the compose project `project` was started from, if it has containers.
 pub fn project_dir(engine: Engine, project: &str) -> Option<PathBuf> {
     let out = Command::new(engine.program())
         .args([

@@ -1,6 +1,3 @@
-//! Sending files to a device, and what was sent to the user's devices. See
-//! `docs/send-to-device.md`.
-
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -25,17 +22,12 @@ use crate::files::{DownloadListener, storage};
 use crate::{CoreClient, CoreError, Entry, EntryKind, off_ui_thread, parse_id};
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
-/// Largest chunk sent, so that progress keeps moving on a slow connection.
 const MAX_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
-/// How often one chunk is retried before a send gives up.
 const CHUNK_RETRIES: u32 = 5;
 
-/// Where a transfer stands; see `protocol::TransferState`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum TransferStatus {
-    /// The sender is still uploading its files.
     Uploading,
-    /// Waiting for the recipient to save, download or decline it.
     Ready,
     Declined,
     Downloaded,
@@ -58,47 +50,29 @@ impl From<TransferState> for TransferStatus {
     }
 }
 
-/// A transfer in a list, with the words the desktop and web clients show for it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TransferRow {
     pub id: String,
-    /// What it holds: `report.pdf`, `Photos — 124 files` or `3 files`.
     pub title: String,
-    /// E.g. `12.0 MB`.
     pub size_label: String,
-    /// `From dana · MacBook` for a received one, `To Laptop` for a sent one.
     pub party: String,
     pub status: TransferStatus,
-    /// The status in words, e.g. `Waiting · 23 h left` or `Downloaded`.
     pub status_label: String,
-    /// E.g. `5 h left`, while it can still be acted on.
     pub time_left: Option<String>,
-    /// Whether it is one file, whose name is then `title`.
     pub single_file: bool,
-    /// Whether it was sent to this device, rather than to another one of the user.
     pub this_device: bool,
-    /// The sender's note, if any.
     pub note: Option<String>,
-    /// The headline of a notification about a received one: `dana’s MacBook sent you 3 files`.
     pub notice_title: String,
-    /// The line under `notice_title`: `12.0 MB · expires in 23 h`.
     pub notice_detail: String,
-    /// Whether it can be opened here, read into memory: today a list of links.
     pub can_open: bool,
 }
 
-/// A received link about to be opened, as the confirmation shows it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TransferLink {
-    /// The link as it will be opened.
     pub uri: String,
-    /// Lowercase, e.g. `https` or `spotify`.
     pub scheme: String,
-    /// The host in ASCII, so a look-alike name shows as `xn--…`.
     pub host: Option<String>,
-    /// Whether a browser opens it, rather than another app.
     pub web: bool,
-    /// How many more links the list holds; only the first one opens.
     pub others: u32,
 }
 
@@ -114,35 +88,26 @@ impl From<uri_list::LinkPreview> for TransferLink {
     }
 }
 
-/// What was sent to the user and what the user sent, the newest first.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TransferLists {
     pub received: Vec<TransferRow>,
     pub sent: Vec<TransferRow>,
 }
 
-/// A device files can be sent to.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SendTarget {
     pub user_id: String,
     pub username: String,
-    /// Whether it is one of the user's own devices.
     pub own: bool,
     pub device_id: String,
     pub name: String,
-    /// One of `protocol`'s `PLATFORM_*` values, or another short name.
     pub platform: String,
-    /// E.g. `Linux · online`; with the owner in front for another user's device.
     pub status: String,
-    /// Who gets it, as the send button says it: `Laptop`, or `dana’s Phone`.
     pub recipient: String,
-    /// What happens after sending.
     pub note: String,
-    /// The one to offer first.
     pub preferred: bool,
 }
 
-/// A file on this phone to send, by a path the app can read.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct SendFile {
     pub name: String,
@@ -150,7 +115,6 @@ pub struct SendFile {
     pub mime: Option<String>,
 }
 
-/// The sends and downloads in progress, so that each can be stopped.
 #[derive(Default)]
 pub(crate) struct Running {
     active: Mutex<HashMap<Uuid, watch::Sender<bool>>>,
@@ -170,7 +134,6 @@ impl Running {
     }
 }
 
-/// One transfer being sent or downloaded; a second run of it is refused until this is dropped.
 struct Active {
     running: Arc<Running>,
     id: Uuid,
@@ -210,7 +173,6 @@ impl Drop for Active {
     }
 }
 
-/// Progress of one transfer, reported at most every [`PROGRESS_INTERVAL`].
 struct Reporter<'a> {
     listener: &'a dyn DownloadListener,
     id: String,
@@ -240,7 +202,6 @@ impl<'a> Reporter<'a> {
 
 #[uniffi::export]
 impl CoreClient {
-    /// The transfers sent to the user, and the ones the user sent.
     pub async fn transfers(&self) -> Result<TransferLists, CoreError> {
         let inner = self.inner.clone();
         let me = self.me();
@@ -262,16 +223,12 @@ impl CoreClient {
         .await
     }
 
-    /// The devices files can be sent to: the user's own first, then other users'. This device
-    /// is left out.
     pub async fn send_targets(&self) -> Result<Vec<SendTarget>, CoreError> {
         let inner = self.inner.clone();
         let targets = off_ui_thread(async move { inner.transfer_targets().await }).await?;
         Ok(send_targets(&targets))
     }
 
-    /// Sends files and folders of the user's tree to a device. The server copies them, so this
-    /// returns once the transfer is on its way.
     pub async fn send_entries(
         &self,
         entries: Vec<Entry>,
@@ -282,7 +239,6 @@ impl CoreClient {
         let mut taken = BTreeSet::new();
         let mut items = Vec::with_capacity(entries.len());
         for entry in entries {
-            // Search results can hold the same name twice.
             let path = send::free_name(&entry.name, &taken);
             taken.insert(path.clone());
             items.push(NewTransferItem {
@@ -308,9 +264,6 @@ impl CoreClient {
         Ok(())
     }
 
-    /// Sends files of this phone to a device, uploading them one after another. `listener`
-    /// hears of the new transfer's id first, with nothing done. A failure or
-    /// [`CoreClient::cancel_transfer`] takes the transfer off the server again.
     pub async fn send_files(
         &self,
         files: Vec<SendFile>,
@@ -372,9 +325,6 @@ impl CoreClient {
         .await
     }
 
-    /// Downloads every file of a transfer into `dest_dir`, a folder of its own that is emptied
-    /// first, and checks each against its hash. Returns the files' paths relative to it. Call
-    /// [`CoreClient::confirm_transfer`] once they are where the user wants them.
     pub async fn download_transfer(
         &self,
         id: String,
@@ -397,14 +347,12 @@ impl CoreClient {
         .await
     }
 
-    /// The download is where the user wants it: the server removes its copy.
     pub async fn confirm_transfer(&self, id: String) -> Result<(), CoreError> {
         let id = transfer_id(&id)?;
         let inner = self.inner.clone();
         Ok(off_ui_thread(async move { inner.confirm_transfer(id).await }).await?)
     }
 
-    /// Moves a received transfer into the user's tree under `parent_id`, or Home when `None`.
     pub async fn save_transfer(
         &self,
         id: String,
@@ -417,9 +365,6 @@ impl CoreClient {
         Ok(())
     }
 
-    /// The link a received list of links opens, read into memory, for the user to confirm before
-    /// it opens. Fails with code `no_link` when it holds none that may be opened. The transfer
-    /// stays as it is; [`Self::confirm_transfer`] once the user has opened it.
     pub async fn transfer_link(&self, id: String) -> Result<TransferLink, CoreError> {
         let id = transfer_id(&id)?;
         let inner = self.inner.clone();
@@ -437,14 +382,12 @@ impl CoreClient {
             })
     }
 
-    /// The recipient declines a transfer.
     pub async fn decline_transfer(&self, id: String) -> Result<(), CoreError> {
         let id = transfer_id(&id)?;
         let inner = self.inner.clone();
         Ok(off_ui_thread(async move { inner.decline_transfer(id).await }).await?)
     }
 
-    /// The sender takes a transfer back, stopping its upload from this phone if one runs.
     pub async fn cancel_transfer(&self, id: String) -> Result<(), CoreError> {
         let id = transfer_id(&id)?;
         self.transfers.cancel(id);
@@ -452,8 +395,6 @@ impl CoreClient {
         Ok(off_ui_thread(async move { inner.cancel_transfer(id).await }).await?)
     }
 
-    /// Stops a running download of a transfer, whose call then fails as `Cancelled`. The
-    /// transfer stays on the server.
     pub fn stop_transfer_download(&self, id: String) -> Result<(), CoreError> {
         self.transfers.cancel(transfer_id(&id)?);
         Ok(())
@@ -536,33 +477,26 @@ fn send_targets(targets: &[TransferTarget]) -> Vec<SendTarget> {
         .collect()
 }
 
-/// The links of shared text that is nothing but links, one per line, to send as a list of
-/// links; `None` for any other text, which goes as text.
 #[uniffi::export]
 pub fn uri_list_from_text(text: String) -> Option<Vec<String>> {
     uri_list::as_uri_list(&text)
 }
 
-/// The body of a `text/uri-list` file holding `uris`.
 #[uniffi::export]
 pub fn encode_uri_list(uris: Vec<String>) -> String {
     uri_list::encode(&uris)
 }
 
-/// Whether text is a single link, for how a share is described.
 #[uniffi::export]
 pub fn is_link(text: String) -> bool {
     uri_list::as_uri_list(&text).is_some_and(|uris| uris.len() == 1)
 }
 
-/// What is being sent from this phone, counted: `3 files · 9.4 MB`.
 #[uniffi::export]
 pub fn send_summary(files: u32, bytes: u64) -> String {
     send::items_summary(0, files as usize, bytes)
 }
 
-/// Uploads the file at `path` as the item `item` of a transfer. `progress` hears how many of
-/// its bytes the server has.
 async fn upload_item(
     client: &Client,
     item: Uuid,
@@ -607,7 +541,6 @@ async fn upload_item(
             Ok(result) => {
                 failures = 0;
                 progress(result.offset);
-                // A transfer item is stored once all its bytes are in; it never becomes a node.
                 if result.offset >= size {
                     return Ok(());
                 }
@@ -630,7 +563,6 @@ async fn upload_item(
     }
 }
 
-/// Downloads the files of transfer `id` under `dest` and answers their paths relative to it.
 async fn fetch(
     client: &Client,
     id: Uuid,
@@ -646,7 +578,6 @@ async fn fetch(
     let mut done = 0;
     let mut files = Vec::new();
     for item in &transfer.items {
-        // The server checks paths too, but what is written here is this phone's to guard.
         let components: Vec<String> = item
             .path
             .split('/')
@@ -864,7 +795,6 @@ mod tests {
             .respond_with(move |request: &Request| {
                 let mut received = seen.lock().unwrap();
                 received.extend_from_slice(&request.body);
-                // The last chunk of a transfer item answers no node.
                 ResponseTemplate::new(200).set_body_json(json!({ "offset": received.len() }))
             })
             .mount(&server)

@@ -1,5 +1,3 @@
-//! The questions `homespace-ctl install` asks, turned into an [`InstallPlan`].
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -25,7 +23,6 @@ fn valid_if(ok: bool, message: &str) -> Check {
     })
 }
 
-/// Asks the user to pick one of `choices` (label and value); the first is the default.
 fn choose<T: Clone>(message: &str, help: &str, choices: &[(&str, T)]) -> Result<T> {
     let labels: Vec<&str> = choices.iter().map(|(label, _)| *label).collect();
     let picked = Select::new(message, labels)
@@ -58,7 +55,6 @@ fn confirm(message: &str, default: bool) -> Result<bool> {
         .context("reading the answer")
 }
 
-/// Asks everything and returns the installation to make.
 pub fn ask(runtimes: &[Runtime]) -> Result<InstallPlan> {
     println!("Home Space installation. Press Enter to take the default answer.\n");
     let runtime = ask_runtime(runtimes)?;
@@ -166,8 +162,6 @@ fn ask_dir() -> Result<PathBuf> {
     ask_new_dir("Where should compose.yaml go?", defaults::DIR, None)
 }
 
-/// A directory that does not exist yet (and is not `other`): the installer creates it and
-/// never takes over one that is there already.
 fn ask_new_dir(message: &str, default: &str, other: Option<PathBuf>) -> Result<PathBuf> {
     text(message, default, move |dir: &str| {
         let path = Path::new(dir.trim());
@@ -379,7 +373,6 @@ fn ask_auth() -> Result<Auth> {
     })
 }
 
-/// Prints what will be done, secrets masked, and asks to go ahead.
 pub fn confirm_plan(plan: &InstallPlan) -> Result<bool> {
     let secret = |secret: &Secret| {
         if secret.generated {
@@ -438,8 +431,6 @@ pub fn confirm_plan(plan: &InstallPlan) -> Result<bool> {
     confirm("Install Home Space with these settings?", true)
 }
 
-/// At most `max_len` lowercase letters, digits, `_` and the `extra` characters, starting with a
-/// letter or `_` (so never with `-`).
 fn is_plain_name(name: &str, max_len: usize, extra: &[char]) -> bool {
     let mut chars = name.chars();
     name.len() <= max_len
@@ -450,12 +441,10 @@ fn is_plain_name(name: &str, max_len: usize, extra: &[char]) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || extra.contains(&c))
 }
 
-/// A Postgres role name that needs no quoting.
 fn is_db_identifier(name: &str) -> bool {
     is_plain_name(name, 63, &[])
 }
 
-/// A portable Linux user name.
 fn is_user_name(name: &str) -> bool {
     is_plain_name(name, 32, &['-'])
 }
@@ -470,7 +459,6 @@ fn is_host_name(name: &str) -> bool {
         })
 }
 
-/// Whether `url` points at this machine (`localhost`, `127.0.0.1` or `[::1]`).
 fn is_loopback_url(url: &str) -> bool {
     url.strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))

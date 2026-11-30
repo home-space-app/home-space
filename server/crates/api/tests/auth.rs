@@ -226,7 +226,6 @@ async fn wrong_passwords_from_one_address_do_not_lock_out_another(pool: PgPool) 
         login(PASSWORD, "198.51.100.7").await,
         StatusCode::TOO_MANY_REQUESTS
     );
-    // A forged first entry does not get the guesser out of the block.
     assert_eq!(
         login(PASSWORD, "192.0.2.1, 198.51.100.7").await,
         StatusCode::TOO_MANY_REQUESTS

@@ -1,6 +1,3 @@
-//! The printed recovery key: 32 random bytes and a 2-byte checksum, shown as 11 groups of five
-//! Base32 characters (`ABCDE-FGHIJ-…`).
-
 use data_encoding::BASE32_NOPAD;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -9,11 +6,9 @@ use crate::secret::secret32;
 use crate::{Error, Result};
 
 secret32! {
-    /// A recovery key: another unlocker of the vault, with no PRF.
     pub struct RecoveryKey;
 }
 
-/// Characters per group of the printed key.
 const GROUP: usize = 5;
 const KEY_LEN: usize = 32;
 const CHECKSUM_LEN: usize = 2;
@@ -30,12 +25,10 @@ fn checksum(bytes: &[u8; KEY_LEN]) -> [u8; CHECKSUM_LEN] {
 }
 
 impl RecoveryKey {
-    /// A new random recovery key.
     pub fn generate() -> Self {
         Self::random()
     }
 
-    /// The text to print, e.g. `ABCDE-FGHIJ-…` (55 characters in 11 groups).
     pub fn to_display(&self) -> Zeroizing<String> {
         let mut raw = Zeroizing::new(Vec::with_capacity(KEY_LEN + CHECKSUM_LEN));
         raw.extend_from_slice(self.expose());
@@ -51,8 +44,6 @@ impl RecoveryKey {
         out
     }
 
-    /// Parses what the user typed: case, spaces and dashes do not matter, and the common
-    /// look-alikes `0`, `1` and `8` (not in the Base32 alphabet) are read as `O`, `I` and `B`.
     pub fn parse(text: &str) -> Result<Self> {
         let cleaned: Zeroizing<String> = Zeroizing::new(
             text.chars()

@@ -1,6 +1,3 @@
-//! A small PDF written by hand, for tests here and in the clients.
-
-/// A PDF of `pages` pages of 200 × 100 points, each with a black square near its bottom left.
 pub fn sample_pdf(pages: usize) -> Vec<u8> {
     let content = "0 0 0 rg 10 10 50 50 re f";
     let kids: Vec<_> = (0..pages).map(|page| format!("{} 0 R", 4 + page)).collect();

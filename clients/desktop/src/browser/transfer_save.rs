@@ -1,6 +1,3 @@
-//! Saving a received transfer, or copies of items shared with the user, into a folder of the
-//! user's tree.
-
 use api_client::{ApiError, Client};
 use client_core::{
     labels::{HOME, files, folder_path},
@@ -38,11 +35,8 @@ const SAVING: &str = "Saving…";
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    /// Picks a folder of the list as the destination, or unpicks it.
     Pick(Node),
-    /// Opens a folder of the list.
     Enter(Node),
-    /// Goes back to the folder at this depth of the trail, Home being 0.
     Crumb(usize),
     Up,
     Folders(Option<NodeId>, Result<Vec<Node>, ApiError>),
@@ -55,19 +49,15 @@ pub enum Message {
     Cancel,
 }
 
-/// What the transfers page should do after an update.
 pub enum Outcome {
     Task(Task<Message>),
     Closed,
     Saved,
 }
 
-/// What the dialog saves into the picked folder.
 #[derive(Debug, Clone)]
 pub enum SaveSource {
-    /// A transfer sent to the user.
     Transfer(Box<TransferSummary>),
-    /// Copies of items of a share made for the user by `owner`.
     Shared {
         share: Uuid,
         items: Vec<SharedNode>,
@@ -112,17 +102,12 @@ impl SaveSource {
     }
 }
 
-/// The dialog picking where on the server a transfer, or copies of shared items, go.
 pub struct TransferSave {
     source: SaveSource,
     lost_and_found: NodeId,
-    /// The folders opened so far, the last one being where the list is.
     trail: Vec<Node>,
-    /// The folders of the open one, once listed.
     folders: Option<Vec<Node>>,
-    /// A folder of the list picked as the destination, instead of the open one.
     picked: Option<Node>,
-    /// The name of a new folder being typed.
     new_folder_name: Option<String>,
     saving: bool,
     error: Option<String>,
@@ -182,7 +167,6 @@ impl TransferSave {
         )
     }
 
-    /// Moves the list to another folder.
     fn navigate(&mut self, client: &Client, change: impl FnOnce(&mut Vec<Node>)) -> Outcome {
         change(&mut self.trail);
         self.picked = None;
@@ -192,7 +176,6 @@ impl TransferSave {
         Outcome::Task(self.list(client))
     }
 
-    /// Where the files go: the open folder, or the folder picked in it.
     fn destination(&self) -> Vec<&Node> {
         self.trail.iter().chain(self.picked.as_ref()).collect()
     }
@@ -268,7 +251,6 @@ impl TransferSave {
         Outcome::Task(Task::none())
     }
 
-    /// The dialog panel, without the backdrop.
     pub fn view(&self) -> Element<'_, Message> {
         let title = self.source.title();
         let subtitle = self.source.subtitle();
@@ -310,7 +292,6 @@ impl TransferSave {
         )
     }
 
-    /// The way back up: an arrow, then Home and the folders opened.
     fn trail_view(&self) -> Element<'_, Message> {
         let back = button(Icon::Back.view(CHEVRON, Tint::Muted))
             .padding(TRAIL_PADDING)
@@ -430,7 +411,6 @@ fn note(hint: &str) -> Element<'_, Message> {
         .into()
 }
 
-/// `Documents / Receipts`, or `Home` at the top.
 fn location(path: &[&Node]) -> String {
     folder_path(path.iter().map(|folder| folder.name.as_str()))
 }

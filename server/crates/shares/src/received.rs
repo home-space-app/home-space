@@ -1,5 +1,3 @@
-//! What users read and copy of the shares other users made for them.
-
 use time::OffsetDateTime;
 use tokio::fs;
 use uuid::Uuid;
@@ -10,13 +8,10 @@ use files::{Actor, ArchiveEntry, SavedCopy};
 use crate::{ReceivedDetails, ShareError, ShareService, service::live};
 
 impl ShareService {
-    /// The share `id` made for `user`: `NotFound` when there is none, `Gone` once it has
-    /// expired.
     pub async fn received(&self, user: UserId, id: Uuid) -> Result<ReceivedShare, ShareError> {
         live(self.db.received_share(user, id).await?)
     }
 
-    /// The live shares made for `user` that still hold items.
     pub async fn received_all(&self, user: UserId) -> Result<Vec<ReceivedDetails>, ShareError> {
         let shares = self
             .db
@@ -34,7 +29,6 @@ impl ShareService {
             .collect())
     }
 
-    /// The children of the folder `parent` inside the share.
     pub async fn received_children(
         &self,
         user: UserId,
@@ -45,7 +39,6 @@ impl ShareService {
         self.children(&share, parent).await
     }
 
-    /// A file of the share, opened for download.
     pub async fn received_file(
         &self,
         user: UserId,
@@ -56,8 +49,6 @@ impl ShareService {
         self.file(&share, node).await
     }
 
-    /// Everything the share holds, or one folder inside it, with the owner's name to name
-    /// the archive after.
     pub async fn received_archive(
         &self,
         user: UserId,
@@ -69,7 +60,6 @@ impl ShareService {
         Ok((share.owner_name, entries))
     }
 
-    /// Saves copies of shared items into `user`'s folder `parent`, made on `device`.
     pub async fn copy_received(
         &self,
         user: UserId,

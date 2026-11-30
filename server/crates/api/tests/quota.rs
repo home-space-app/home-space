@@ -1,5 +1,3 @@
-//! Storage quotas: what counts against them and which writes they refuse.
-
 mod common;
 
 use axum::{
@@ -26,7 +24,6 @@ fn assert_quota_exceeded(response: &Response) {
     );
 }
 
-/// Names of the files at the root, leaving out folders such as Lost & Found.
 async fn root_files(app: &TestApp, token: &str) -> Vec<String> {
     let mut names = app
         .get("/api/v1/nodes", token)
@@ -114,7 +111,6 @@ async fn a_new_version_counts_and_the_old_one_stays_counted(pool: PgPool) {
     set_quota(&app, "alice", Some(8)).await;
     let file = id_of(&app.upload(&token, "name=a.txt", "four").await);
 
-    // The previous 4 bytes become a version, so 4 + 4 fills the quota exactly.
     let replaced = app
         .send(
             Method::PUT,
@@ -182,7 +178,6 @@ async fn unfinished_uploads_reserve_their_size(pool: PgPool) {
     assert_quota_exceeded(&second);
     assert_quota_exceeded(&app.upload(&token, "name=c.txt", "123").await);
 
-    // Cancelling gives the reserved bytes back.
     let first = id_of(&first);
     assert!(
         delete(&app, &token, &format!("/api/v1/uploads/{first}"))
@@ -223,7 +218,6 @@ async fn a_quota_lowered_during_a_chunked_upload_refuses_its_last_chunk(pool: Pg
 
     assert_quota_exceeded(&last);
     assert!(root_files(&app, &token).await.is_empty());
-    // The upload is over and no longer reserves anything.
     assert_eq!(
         app.upload(&token, "name=b.txt", "12345").await.status,
         StatusCode::CREATED

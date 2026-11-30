@@ -11,26 +11,19 @@ use crate::{ApiError, AppState};
 
 const BEARER_PREFIX: &str = "Bearer ";
 
-/// The authenticated user, taken from a valid `Authorization: Bearer` access token.
 #[derive(Clone, Copy, Debug)]
 pub struct AuthUser {
     pub id: UserId,
-    /// The session the token belongs to.
     pub session_id: Uuid,
-    /// The device of that session, when the client named one at sign-in.
     pub device_id: Option<Uuid>,
-    /// Unix timestamp at which the access token expires.
     pub token_exp: i64,
 }
 
 impl AuthUser {
-    /// The user and device the changes of this request are made by.
     pub fn actor(&self) -> files::Actor {
         files::Actor::new(self.id, self.device_id)
     }
 
-    /// Authenticates from the `Authorization: Bearer` header, with a token `tenant` issued
-    /// to one of its own users.
     pub async fn from_headers(headers: &HeaderMap, tenant: &Tenant) -> Result<Self, ApiError> {
         let token = headers
             .get(AUTHORIZATION)

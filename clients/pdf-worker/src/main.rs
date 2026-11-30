@@ -1,12 +1,3 @@
-//! The web client's PDF worker: opens a PDF and renders its pages with hayro, off the page's
-//! thread. Trunk builds it apart from the client, and the browser only fetches it when the PDF
-//! viewer starts the worker, so the client does not carry the renderer.
-//!
-//! It speaks [`pdf_core::messages`]: it says [`Response::Ready`] once it listens, then answers
-//! each request in turn. Renders wait in a queue and run one per task, so the messages that
-//! arrive meanwhile are read first: a newer render of a page replaces the waiting one, and a
-//! page that left the view is cancelled, instead of rendering pages nobody will see.
-
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
@@ -23,7 +14,6 @@ use web_sys::{DedicatedWorkerGlobalScope, MessageEvent};
 const NO_DOCUMENT: &str = "No PDF is open.";
 const NO_PAGE: &str = "The PDF has no such page.";
 
-/// A render waiting for its turn.
 #[derive(Clone, Copy)]
 struct Job {
     request_id: u32,
@@ -32,9 +22,7 @@ struct Job {
 
 thread_local! {
     static DOCUMENT: RefCell<Option<Document>> = const { RefCell::new(None) };
-    /// The render waiting for each page.
     static QUEUE: RefCell<BTreeMap<u32, Job>> = const { RefCell::new(BTreeMap::new()) };
-    /// Whether the next turn is already scheduled.
     static SCHEDULED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -46,7 +34,6 @@ fn main() {
         move |event: MessageEvent| handle(&scope, &event)
     });
     scope.set_onmessage(Some(listener.as_ref().unchecked_ref()));
-    // The worker lives as long as its listener.
     listener.forget();
     post(&scope, &Response::Ready, None);
 }
@@ -91,7 +78,6 @@ fn handle(scope: &DedicatedWorkerGlobalScope, event: &MessageEvent) {
     }
 }
 
-/// Runs the next render in a task of its own, after the messages already waiting.
 fn schedule(scope: &DedicatedWorkerGlobalScope) {
     if SCHEDULED.replace(true) {
         return;
@@ -107,13 +93,11 @@ fn schedule(scope: &DedicatedWorkerGlobalScope) {
         .set_timeout_with_callback_and_timeout_and_arguments_0(turn.unchecked_ref(), 0)
         .is_err()
     {
-        // Without timers, render now rather than never.
         SCHEDULED.set(false);
         render_next(scope);
     }
 }
 
-/// Renders the job asked for first, then schedules the rest.
 fn render_next(scope: &DedicatedWorkerGlobalScope) {
     let next = QUEUE.with_borrow_mut(|queue| {
         let page = queue
@@ -134,7 +118,6 @@ fn render_next(scope: &DedicatedWorkerGlobalScope) {
     });
     match rendered {
         Ok(rendered) => {
-            // The one copy, out of the worker's memory; the buffer is then transferred.
             let buffer = Uint8Array::from(rendered.rgba.as_slice()).buffer();
             let response = Response::Rendered {
                 request_id,
@@ -159,7 +142,6 @@ fn render_next(scope: &DedicatedWorkerGlobalScope) {
     }
 }
 
-/// Posts `response` with `buffer`, which is handed over rather than copied.
 fn post(scope: &DedicatedWorkerGlobalScope, response: &Response, buffer: Option<ArrayBuffer>) {
     let message = Array::of2(
         &JsValue::from_str(&response.to_json()),
@@ -171,6 +153,5 @@ fn post(scope: &DedicatedWorkerGlobalScope, response: &Response, buffer: Option<
         Some(buffer) => scope.post_message_with_transfer(&message, &Array::of1(&buffer)),
         None => scope.post_message(&message),
     };
-    // The page that started the worker is gone when posting fails; nobody is left to tell.
     let _ = result;
 }

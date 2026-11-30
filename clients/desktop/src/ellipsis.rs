@@ -1,5 +1,3 @@
-//! Single-line text that ends in "…" instead of spilling into the next column.
-
 use iced::advanced::graphics::text::Paragraph;
 use iced::advanced::text::{Paragraph as _, Text};
 use iced::widget::text::{LineHeight, Shaping, Wrapping};
@@ -10,8 +8,6 @@ use crate::theme;
 
 const ELLIPSIS: &str = "\u{2026}";
 
-/// `content` on one line at `size`, cut short with an ellipsis when it is wider than the space
-/// the parent gives it. Set the cell width on the returned widget.
 pub fn ellipsized<'a, Message: 'a>(
     content: impl Into<String>,
     size: f32,
@@ -29,7 +25,6 @@ pub fn ellipsized<'a, Message: 'a>(
     .height(Length::Shrink)
 }
 
-/// The longest prefix of `content` that, followed by an ellipsis, fits in `max_width`.
 pub fn fit(content: &str, size: f32, max_width: f32) -> String {
     if text_width(content, size) <= max_width {
         return content.to_owned();
@@ -40,7 +35,6 @@ pub fn fit(content: &str, size: f32, max_width: f32) -> String {
         .skip(1)
         .chain([content.len()])
         .collect();
-    // Binary search for how many characters still fit before the ellipsis.
     let (mut low, mut high) = (0, ends.len());
     while low < high {
         let mid = (low + high).div_ceil(2);

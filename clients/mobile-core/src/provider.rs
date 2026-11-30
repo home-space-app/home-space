@@ -1,6 +1,3 @@
-//! Calls for a system file provider (the iOS File Provider extension): the change feed, one item
-//! at a time, and uploads that go straight up rather than through the upload queue.
-
 use std::path::PathBuf;
 
 use protocol::{Change, CreateUpload};
@@ -8,30 +5,21 @@ use protocol::{Change, CreateUpload};
 use crate::uploads::MAX_CHUNK_BYTES;
 use crate::{CoreClient, CoreError, Entry, off_ui_thread, parse_id};
 
-/// One change of [`CoreClient::changes`].
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum EntryChange {
-    /// Created or changed; this is how it is now.
     Upserted { entry: Entry },
-    /// Deleted or moved to the recycle bin.
     Deleted { id: String },
 }
 
-/// A page of [`CoreClient::changes`].
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ChangePage {
     pub changes: Vec<EntryChange>,
-    /// The `since` of the next call.
     pub cursor: i64,
-    /// Whether more changes follow `cursor`.
     pub more: bool,
 }
 
 #[uniffi::export]
 impl CoreClient {
-    /// Changes after cursor `since`, or none but the current cursor without it. Fails with code
-    /// `gone` once the server no longer keeps the changes after `since`; the caller then lists
-    /// everything again.
     pub async fn changes(&self, since: Option<i64>) -> Result<ChangePage, CoreError> {
         let inner = self.inner.clone();
         let page = off_ui_thread(async move { inner.changes(since).await }).await?;
@@ -49,7 +37,6 @@ impl CoreClient {
         })
     }
 
-    /// One file or folder, as [`list`](Self::list) shows it, without the details panel's extras.
     pub async fn entry(&self, id: String) -> Result<Entry, CoreError> {
         let id = parse_id(&id)?;
         let inner = self.inner.clone();
@@ -57,9 +44,6 @@ impl CoreClient {
         Ok(node.into())
     }
 
-    /// Uploads the file at `path` as `name` in `parent_id`, or Home when `None`, and returns it.
-    /// A name that is taken gets a new version, or with `keep_both` a file of its own under the
-    /// next free name, as `name (1).ext`. Identical content changes nothing either way.
     pub async fn upload_file(
         &self,
         parent_id: Option<String>,
@@ -73,7 +57,6 @@ impl CoreClient {
             parent_id: parent,
             name,
             size,
-            // Left out: content dated before the current file's would become an old version.
             modified_at: None,
             mime,
             node_id: None,
@@ -85,7 +68,6 @@ impl CoreClient {
         .await
     }
 
-    /// Replaces the content of file `id` with the file at `path`, wherever it has moved to.
     pub async fn replace_file(&self, id: String, path: String) -> Result<Entry, CoreError> {
         let id = parse_id(&id)?;
         self.send_file(path, move |size| CreateUpload {
@@ -112,7 +94,6 @@ impl CoreClient {
     ) -> Result<Entry, CoreError> {
         let path = PathBuf::from(path);
         let inner = self.inner.clone();
-        // All of it on the core's runtime: the caller's thread has none.
         off_ui_thread(async move {
             let size = tokio::fs::metadata(&path)
                 .await
@@ -128,8 +109,6 @@ impl CoreClient {
     }
 }
 
-/// Uploads the file at `path` as `request` says, in chunks, telling `progress` how many bytes
-/// were sent so far. A failed upload is cancelled.
 pub(crate) async fn send_path(
     inner: &api_client::Client,
     path: &std::path::Path,
@@ -137,7 +116,6 @@ pub(crate) async fn send_path(
     progress: impl Fn(u64),
 ) -> Result<protocol::Node, CoreError> {
     let mut session = inner.create_upload(&request).await?;
-    // Small chunks keep an extension's memory low.
     session.chunk_size = session.chunk_size.min(MAX_CHUNK_BYTES);
     let id = session.id;
     let sent = inner
@@ -347,7 +325,6 @@ mod tests {
         assert_eq!(entry.size, 3);
     }
 
-    /// Swift calls in from threads of its own, which have no Tokio runtime.
     #[test]
     fn an_upload_works_from_a_thread_without_a_runtime() {
         let runtime = tokio::runtime::Runtime::new().unwrap();

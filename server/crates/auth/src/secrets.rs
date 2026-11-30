@@ -1,19 +1,13 @@
-//! Configured secrets: how strong a signing secret must be, and reading a secret that is given
-//! either as a value or as a file (a Docker/Podman secret).
-
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
 
 const MIN_SECRET_LEN: usize = 32;
-/// Fewer different characters than this in a secret means it was typed, not generated.
 const MIN_SECRET_DISTINCT_CHARS: usize = 10;
-/// What the example configuration used to ship as the secret, and so known to everyone.
 const PLACEHOLDER_SECRET_MARK: &str = "change-me";
 const GENERATE_SECRET: &str = "`openssl rand -base64 48`";
 
-/// Why a configured secret was not accepted.
 #[derive(Debug, thiserror::Error)]
 pub enum SecretError {
     #[error("{name} must be at least {MIN_SECRET_LEN} characters")]
@@ -32,12 +26,6 @@ pub enum SecretError {
     },
 }
 
-/// Refuses a signing secret that is short, a placeholder left in place, or made of a few
-/// repeated characters: whoever can guess it can sign tokens. `name` names it in the error.
-///
-/// # Errors
-///
-/// [`SecretError::TooShort`], [`SecretError::Placeholder`] or [`SecretError::TooSimple`].
 pub fn check_secret(name: &str, secret: &str) -> Result<(), SecretError> {
     let name = name.to_owned();
     let distinct = secret.chars().collect::<HashSet<_>>().len();
@@ -55,13 +43,6 @@ pub fn check_secret(name: &str, secret: &str) -> Result<(), SecretError> {
     }
 }
 
-/// A secret given as the variable `value_var` or as a file named by `file_var`, not both.
-/// Empty values count as unset, as Compose passes unset variables empty. A file's trailing
-/// line break is dropped.
-///
-/// # Errors
-///
-/// [`SecretError::Both`] when both are set, [`SecretError::Read`] when the file can't be read.
 pub fn value_or_file(
     value_var: &str,
     value: Option<&str>,

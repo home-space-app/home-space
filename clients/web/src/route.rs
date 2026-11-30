@@ -1,6 +1,3 @@
-//! Client-side route paths. Ids appear in URLs as 22-char base64url instead
-//! of hyphenated hex; the API still uses the hex form.
-
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use leptos_router::params::ParamsMap;
 use protocol::{NodeId, encoding::percent_encode};
@@ -15,29 +12,20 @@ pub fn folder(id: NodeId) -> String {
     protocol::paths::web_folder(Some(id))
 }
 
-/// Whether `path` is Home or a folder's page.
 pub fn is_folder_path(path: &str) -> bool {
     path == HOME_PATH || path.starts_with(FOLDER_PREFIX)
 }
 
-/// The query parameter naming the user's file open in the viewer, over whatever page is open.
 pub const FILE_PARAM: &str = "file";
 
-/// The page at `path` with query `search`, with file `id` open in the viewer over it, or with
-/// the viewer closed.
 pub fn with_viewer(path: &str, search: &str, id: Option<NodeId>) -> String {
     with_param(path, search, FILE_PARAM, id.map(short_id).as_deref())
 }
 
-/// Whether `href` leads to the page at `path`, whatever its query: following it only opens or
-/// closes the viewer over the page, say.
 pub fn is_on_page(href: &str, path: &str) -> bool {
     href.split(['?', '#']).next() == Some(path)
 }
 
-/// The page at `path` with query `search`, parameter `key` set to `value`, or dropped.
-///
-/// `value` goes in as it is: callers pass ids, which need no escaping.
 pub fn with_param(path: &str, search: &str, key: &str, value: Option<&str>) -> String {
     let mut pairs: Vec<String> = search
         .trim_start_matches('?')
@@ -57,42 +45,30 @@ pub fn with_param(path: &str, search: &str, key: &str, value: Option<&str>) -> S
 
 pub const TRASH_PATH: &str = "/trash";
 
-/// The account settings: profile and storage.
 pub const SETTINGS_PATH: &str = "/settings";
-/// The settings tab listing the user's devices.
 pub const DEVICES_PATH: &str = "/settings/devices";
-/// The settings tab listing the user's share links.
 pub const SHARES_PATH: &str = "/settings/shares";
-/// The settings tab listing files that share their content.
 pub const DUPLICATES_PATH: &str = "/settings/duplicates";
 
-/// What other users shared with the user.
 pub const SHARED_PATH: &str = "/shared";
 
-/// Files sent to the user's devices.
 pub const TRANSFERS_PATH: &str = "/transfers";
-/// Files the user sent.
 pub const TRANSFERS_SENT_PATH: &str = "/transfers/sent";
 
-/// The administration pages, for administrators only.
 pub const ADMIN_PATH: &str = "/admin";
-/// The administration tab listing the accounts.
 pub const ADMIN_USERS_PATH: &str = "/admin/users";
 
 pub const SEARCH_PATH: &str = "/search";
 pub const SEARCH_PARAM: &str = "q";
 
-/// The search page for `query`, with the query percent-encoded.
 pub fn search(query: &str) -> String {
     let encoded = percent_encode(query);
     format!("{SEARCH_PATH}?{SEARCH_PARAM}={encoded}")
 }
 
-/// The query parameter of a share link page naming the folders opened inside it.
 pub const SHARE_PATH_PARAM: &str = "path";
 const SHARE_PATH_SEPARATOR: char = '.';
 
-/// The page of share link `token` opened at the folder reached through `trail`.
 pub fn shared_folder(token: &str, trail: &[NodeId]) -> String {
     let page = protocol::paths::web_share(token);
     if trail.is_empty() {
@@ -102,10 +78,8 @@ pub fn shared_folder(token: &str, trail: &[NodeId]) -> String {
     }
 }
 
-/// The query parameter of a "Shared with me" page naming the file open in its viewer.
 pub const SHARED_VIEW_PARAM: &str = "view";
 
-/// The page of share `share` made for the user, opened at the folder reached through `trail`.
 pub fn received_folder(share: Uuid, trail: &[NodeId]) -> String {
     let page = format!("{SHARED_PATH}/{share}");
     if trail.is_empty() {
@@ -115,7 +89,6 @@ pub fn received_folder(share: Uuid, trail: &[NodeId]) -> String {
     }
 }
 
-/// File `file` of share `share`, in the folder reached through `trail`, open in its viewer.
 pub fn received_file(share: Uuid, trail: &[NodeId], file: NodeId) -> String {
     let view = format!("{SHARED_VIEW_PARAM}={}", short_id(file));
     if trail.is_empty() {
@@ -133,7 +106,6 @@ fn share_path(trail: &[NodeId]) -> String {
         .join(&SHARE_PATH_SEPARATOR.to_string())
 }
 
-/// The folders a share page's query names, opened one inside the other.
 pub fn share_trail(query: &ParamsMap) -> Vec<NodeId> {
     query
         .get(SHARE_PATH_PARAM)
@@ -141,7 +113,6 @@ pub fn share_trail(query: &ParamsMap) -> Vec<NodeId> {
         .unwrap_or_default()
 }
 
-/// The folders named by a share link page's path, up to the first that is not an id.
 pub fn parse_share_path(value: &str) -> Vec<NodeId> {
     value
         .split(SHARE_PATH_SEPARATOR)
@@ -149,7 +120,6 @@ pub fn parse_share_path(value: &str) -> Vec<NodeId> {
         .collect()
 }
 
-/// Parses a route id, accepting the short form and the legacy hex form.
 pub fn parse_id(value: &str) -> Option<NodeId> {
     URL_SAFE_NO_PAD
         .decode(value)

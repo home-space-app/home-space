@@ -1,15 +1,3 @@
-//! Sealed names: deterministic AES-SIV, so the server can still refuse two equal names in one
-//! folder without reading them.
-//!
-//! `sealed = base64url(AES-SIV-256(name key, ad = [parent id, kind], pad(NFC(name))))`, without
-//! padding characters. The padding inside is `0x80` and zeros up to a multiple of 32 bytes, so
-//! the server learns a name's length only to that granularity. The server stores the text as
-//! the node's name like any other; it holds neither `/` nor `\`.
-//!
-//! A name may be as long as any other ([`MAX_NAME_CHARS`] characters after NFC). Its sealed
-//! text is longer, up to [`MAX_SEALED_CHARS`] characters, which the server allows inside
-//! protected folders only.
-
 use aes_siv::aead::KeyInit;
 use aes_siv::siv::Aes256Siv;
 use data_encoding::BASE64URL_NOPAD;
@@ -18,36 +6,21 @@ use zeroize::Zeroizing;
 
 use crate::{Error, NameProblem, Result};
 
-/// Longest name in a protected folder, in characters after NFC: the same as the server's limit
-/// on any node name (`protocol::rules::MAX_NODE_NAME_CHARS`). Hiding names costs no length.
 pub const MAX_NAME_CHARS: usize = 255;
-/// Names are padded to a multiple of this many bytes.
 pub const PAD_TO: usize = 32;
-/// AES-SIV's synthetic IV, which comes first in a sealed name.
 const SIV_TAG_LEN: usize = 16;
-/// Ends a name inside its padding.
 const PAD_MARK: u8 = 0x80;
-/// Longest padded name in bytes: [`MAX_NAME_CHARS`] four-byte characters (1020 bytes) and the
-/// `0x80` that ends them, padded to 1024.
 const MAX_PADDED_LEN: usize = (MAX_NAME_CHARS * 4 + 1).next_multiple_of(PAD_TO);
-/// Longest sealed name in bytes: the 16-byte tag and the longest padded name, 1040.
 pub const MAX_SEALED_LEN: usize = MAX_PADDED_LEN + SIV_TAG_LEN;
-/// Longest sealed name as stored, in base64url characters without padding: 1387. The server
-/// allows names this long inside protected folders only
-/// (`protocol::rules::MAX_SEALED_NODE_NAME_CHARS`).
 pub const MAX_SEALED_CHARS: usize = (MAX_SEALED_LEN * 4).div_ceil(3);
 
-/// File or folder; bound into the sealed name like the server's unique key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NodeKind {
-    /// A folder.
     Folder,
-    /// A file.
     File,
 }
 
 impl NodeKind {
-    /// The server's spelling (`nodes.kind`).
     pub fn as_str(self) -> &'static str {
         match self {
             NodeKind::Folder => "folder",
@@ -116,7 +89,6 @@ pub(crate) fn open(
         return Err(Error::SealedName);
     }
     let name = std::str::from_utf8(&padded[..end]).map_err(|_| Error::SealedName)?;
-    // Another client wrote it; still refuse what this one would never seal.
     if name.is_empty() || !is_nfc(name) || name.chars().count() > MAX_NAME_CHARS {
         return Err(Error::SealedName);
     }
@@ -148,7 +120,6 @@ mod tests {
             open(&KEY, &PARENT, NodeKind::File, &sealed).unwrap(),
             "tax 2025.pdf"
         );
-        // 31 bytes still fit one block with the 0x80; 32 need two.
         assert_eq!(sealed_len("tax 2025.pdf"), PAD_TO + 16);
         assert_eq!(sealed_len(&"a".repeat(31)), PAD_TO + 16);
         assert_eq!(sealed_len(&"a".repeat(32)), 2 * PAD_TO + 16);
@@ -186,7 +157,6 @@ mod tests {
                 .to_string(),
             "invalid name: empty"
         );
-        // 255 four-byte characters are 1020 bytes, the longest a name can be.
         let longest = "😀".repeat(MAX_NAME_CHARS);
         let sealed = seal(&KEY, &PARENT, NodeKind::File, &longest).unwrap();
         assert_eq!(sealed.len(), MAX_SEALED_CHARS);

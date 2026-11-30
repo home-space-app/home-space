@@ -13,7 +13,6 @@ const DOCUMENT_TYPES: &[&str] = &[
     "application/vnd.oasis.opendocument.text",
 ];
 
-/// The kind of icon that represents a node; each client maps it to its own asset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeIcon {
     Folder,
@@ -23,12 +22,10 @@ pub enum NodeIcon {
     Other,
 }
 
-/// The icon that represents `node`, chosen by MIME type.
 pub fn node_icon(node: &Node) -> NodeIcon {
     kind_icon(node.kind, &node.mime)
 }
 
-/// The icon of an item of `kind` and `mime` type, for items that are not a [`Node`].
 pub fn kind_icon(kind: NodeKind, mime: &str) -> NodeIcon {
     match (kind, mime) {
         (NodeKind::Folder, _) => NodeIcon::Folder,

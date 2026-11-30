@@ -1,6 +1,3 @@
-//! The "New version available" choices kept on this computer: whether to check at all, and
-//! the release the user skipped. Kept in `update.json` next to the session, never synced.
-
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -8,16 +5,12 @@ use serde::{Deserialize, Serialize};
 use crate::session::data_dir;
 
 const FILE: &str = "update.json";
-/// Overrides where the latest release is read, for tests against a stub.
 const URL_VAR: &str = "HOMESPACE_RELEASES_URL";
 
-/// What the user chose about new versions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdatePrefs {
-    /// Whether to ask GitHub for the latest release when the app starts.
     #[serde(default = "checks_by_default")]
     pub check: bool,
-    /// The release the user chose to skip; only a newer one is offered.
     #[serde(default)]
     pub skipped_version: Option<String>,
 }
@@ -36,19 +29,16 @@ impl Default for UpdatePrefs {
 }
 
 impl UpdatePrefs {
-    /// The saved choices; the defaults when there are none or they cannot be read.
     pub fn load() -> Self {
         path().map_or_else(Self::default, |path| load_from(&path))
     }
 
-    /// Saves the choices.
     pub fn save(&self) -> Result<(), String> {
         let path = path().ok_or("no home folder to keep settings in")?;
         save_to(self, &path)
     }
 }
 
-/// Where the latest release is read: GitHub, or the stub [`URL_VAR`] names.
 pub fn releases_url() -> String {
     std::env::var(URL_VAR).unwrap_or_else(|_| client_core::update::RELEASES_API_URL.to_owned())
 }

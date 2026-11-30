@@ -1,6 +1,3 @@
-//! Access tokens and tickets are only good while their session exists, so a leaked signing
-//! secret does not let anyone forge access.
-
 mod common;
 
 use axum::{body::Body, http::Method, http::StatusCode};
@@ -15,7 +12,6 @@ use common::{PASSWORD, TestApp, setup};
 
 const SECRET: &[u8] = b"integration-test-secret-integration";
 
-/// Signs claims with the server's real secret, as an attacker who stole it could.
 fn forge(claims: Value) -> String {
     let header = Header {
         kid: Some(URL_SAFE_NO_PAD.encode(&Sha256::digest(SECRET)[..6])),
@@ -105,7 +101,6 @@ async fn session_of_another_user_cannot_be_borrowed(pool: PgPool) {
     let app = setup(pool).await;
     let alice = sign_in(&app, "alice").await;
     let bob = sign_in(&app, "bob").await;
-    // Alice's real session id, taken from her own token.
     let session = decode_session(&alice.access);
 
     let forged = forge(access_claims(&bob.user_id, Some(session)));

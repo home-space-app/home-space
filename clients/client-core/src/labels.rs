@@ -7,16 +7,12 @@ use uuid::Uuid;
 
 use crate::format::human_size;
 
-/// The name of the root folder.
 pub const HOME: &str = "Home";
 
-/// The name of the folder that receives restored files whose folder is gone.
 pub const LOST_AND_FOUND: &str = "Lost & Found";
 
-/// Marks the device the list is shown on.
 pub const THIS_DEVICE: &str = "This device";
 
-/// A device with the events websocket open.
 pub const ONLINE: &str = "Online";
 
 const LOCATION_SEPARATOR: &str = " / ";
@@ -29,7 +25,6 @@ const PLATFORMS: [(&str, &str); 6] = [
     (PLATFORM_IOS, "iOS"),
 ];
 
-/// What a device runs, e.g. `macOS`; a platform this client does not know is shown as is.
 pub fn platform(platform: &str) -> &str {
     PLATFORMS
         .iter()
@@ -37,8 +32,6 @@ pub fn platform(platform: &str) -> &str {
         .map_or(platform, |(_, label)| label)
 }
 
-/// Whether a device is online or signed in, and what it left unfinished, e.g.
-/// `Signed in · 2 unfinished uploads`.
 pub fn device_state(device: &Device) -> String {
     let state = if device.online {
         ONLINE
@@ -54,8 +47,6 @@ pub fn device_state(device: &Device) -> String {
     }
 }
 
-/// The device behind `edited_on` (a node's or a version's), by name, or `this device`; `None`
-/// when nothing is recorded or the device is not among `devices`.
 pub fn edited_on(edited_on: Option<Uuid>, devices: &[Device]) -> Option<String> {
     let device = devices.iter().find(|device| Some(device.id) == edited_on)?;
     Some(if device.current {
@@ -65,7 +56,6 @@ pub fn edited_on(edited_on: Option<Uuid>, devices: &[Device]) -> Option<String> 
     })
 }
 
-/// The question asked before signing `device` out, saying what it cancels.
 pub fn sign_out_question(device: &Device) -> String {
     let name = device.name.as_str();
     match device.uploads {
@@ -75,7 +65,6 @@ pub fn sign_out_question(device: &Device) -> String {
     }
 }
 
-/// The question asked before removing `device`, saying what it cancels.
 pub fn remove_question(device: &Device) -> String {
     let name = device.name.as_str();
     match device.uploads {
@@ -85,11 +74,9 @@ pub fn remove_question(device: &Device) -> String {
     }
 }
 
-/// What removing a device does, under [`remove_question`].
 pub const REMOVE_DEVICE_HINT: &str = "It is signed out and taken off your devices, and files \
      waiting for it are declined. It comes back if you sign in on it again.";
 
-/// Where a search hit lives, e.g. `Home / Photos / 2026`.
 pub fn location_label(location: &[String]) -> String {
     std::iter::once(HOME)
         .chain(location.iter().map(String::as_str))
@@ -97,7 +84,6 @@ pub fn location_label(location: &[String]) -> String {
         .join(LOCATION_SEPARATOR)
 }
 
-/// A folder by the names on the way to it, e.g. `Documents / Receipts`, or `Home` at the top.
 pub fn folder_path<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
     let path = names
         .into_iter()
@@ -110,7 +96,6 @@ pub fn folder_path<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
     }
 }
 
-/// `1 file`, `2 files`.
 pub fn files(count: usize) -> String {
     match count {
         1 => "1 file".to_owned(),
@@ -118,8 +103,6 @@ pub fn files(count: usize) -> String {
     }
 }
 
-/// A node's modification time and size, e.g. `2026-03-04 05:06 · 1.5 KB`; `short_date`
-/// formats the time, since each client follows its platform's regional settings.
 pub fn describe(node: &Node, short_date: impl Fn(OffsetDateTime) -> String) -> String {
     format!(
         "{} · {}",

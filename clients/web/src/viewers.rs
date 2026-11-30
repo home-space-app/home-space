@@ -1,11 +1,7 @@
-//! The built-in viewers of the web client: the shared ones, plus the image types browsers show
-//! and video, which the browser's own player plays.
-
 use std::sync::LazyLock;
 
 use client_core::viewers::{ViewerKind, Viewers};
 
-/// Image types every current browser renders in an `<img>`, beyond the shared ones.
 const BROWSER_IMAGE_TYPES: &[&str] = &[
     "image/svg+xml",
     "image/avif",
@@ -19,7 +15,6 @@ static VIEWERS: LazyLock<Viewers> = LazyLock::new(|| {
         .with_video()
 });
 
-/// The viewers of this client.
 pub fn viewers() -> &'static Viewers {
     &VIEWERS
 }

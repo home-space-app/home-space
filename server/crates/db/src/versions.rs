@@ -9,7 +9,6 @@ macro_rules! version_columns {
 }
 
 impl Db {
-    /// Lists the previous versions of a file, newest first.
     pub async fn list_versions(
         &self,
         owner: UserId,
@@ -29,7 +28,6 @@ impl Db {
         Ok(versions)
     }
 
-    /// Fetches one previous version of a file.
     pub async fn get_version(
         &self,
         owner: UserId,
@@ -50,7 +48,6 @@ impl Db {
         Ok(version)
     }
 
-    /// Deletes a previous version; returns its id so the stored content can be removed.
     pub async fn delete_version(
         &self,
         owner: UserId,

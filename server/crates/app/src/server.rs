@@ -1,5 +1,3 @@
-//! `homespace`: wires the services together and runs the HTTP server.
-
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result};
@@ -16,7 +14,6 @@ use crate::{config::Config, jobs, tenants};
 
 const SECONDS_PER_HOUR: u64 = 3600;
 
-/// The auth service of the default tenant, from the server configuration.
 fn auth_service(db: &Db, config: &Config) -> Result<AuthService> {
     let auth_config = AuthConfig {
         tenant: TenantId::DEFAULT,
@@ -74,7 +71,6 @@ pub async fn serve(db: Db, config: &Config) -> Result<()> {
         Some(web_root) => api::router_with_web(state, web_root),
         None => api::router(state),
     };
-    // With the peer's address, so that failed sign-ins are counted for where they come from.
     axum::serve(
         listener,
         router.into_make_service_with_connect_info::<SocketAddr>(),
@@ -84,7 +80,6 @@ pub async fn serve(db: Db, config: &Config) -> Result<()> {
     .context("serving")
 }
 
-/// How long after an administrator deletes an account it is deleted.
 fn deletion_delay(config: &Config) -> time::Duration {
     let minutes = i64::try_from(config.user_deletion_delay_minutes).unwrap_or(i64::MAX);
     time::Duration::minutes(minutes)

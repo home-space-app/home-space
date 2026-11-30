@@ -1,5 +1,3 @@
-//! Administration: the server's status, disk and the storage of every user, and the accounts.
-
 use leptos::prelude::*;
 use time::{Duration, OffsetDateTime};
 
@@ -24,7 +22,6 @@ use crate::{
 
 const NOT_AN_ADMIN: &str = "Only administrators can open the administration pages.";
 
-/// One read-only setting: what it is, its value, an optional note and where it comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigRow {
     pub label: &'static str,
@@ -46,7 +43,6 @@ fn on_off(value: bool) -> &'static str {
     if value { "On" } else { "Off" }
 }
 
-/// The settings shown in the configuration card, in groups.
 pub fn config_groups(
     config: &ServerConfig,
     storage_root: &str,
@@ -188,7 +184,6 @@ fn now() -> OffsetDateTime {
     OffsetDateTime::from_unix_timestamp_nanos(nanos).unwrap_or(OffsetDateTime::UNIX_EPOCH)
 }
 
-/// The tabs of the administration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdminTab {
     Status,
@@ -362,7 +357,6 @@ fn UsersCard(status: ServerStatus, me: Option<protocol::UserId>) -> impl IntoVie
     }
 }
 
-/// A column heading that sorts the table by that column; clicking it again reverses the order.
 #[component]
 fn SortHeader(
     sort: RwSignal<UserSort>,

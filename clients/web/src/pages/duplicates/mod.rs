@@ -1,6 +1,3 @@
-//! The settings tab listing files that share their content: identical live copies, and live
-//! files holding an old version of another file.
-
 mod file;
 mod groups;
 mod outdated;
@@ -23,7 +20,6 @@ use crate::{
 use groups::GroupRows;
 use outdated::OutdatedRow;
 
-/// Which list the page shows; identical files first.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
     Copies,

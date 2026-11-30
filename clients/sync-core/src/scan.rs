@@ -13,10 +13,7 @@ use protocol::NodeKind;
 use super::model::{Base, LocalEntry, nanos};
 
 const HASH_BUFFER: usize = 64 * 1024;
-/// The most files hashed at once.
 const HASHERS: usize = 8;
-/// Names the sync never uploads: system clutter, editor locks, other sync clients' state and
-/// our own partial downloads.
 const IGNORED_NAMES: &[&str] = &[
     ".DS_Store",
     "Thumbs.db",
@@ -27,29 +24,22 @@ const IGNORED_NAMES: &[&str] = &[
 ];
 const IGNORED_PREFIXES: &[&str] = &["~$", ".~lock.", "._"];
 const IGNORED_SUFFIXES: &[&str] = &[".part", ".tmp", ".swp"];
-/// The Nextcloud and ownCloud clients' journal: `.sync_<id>.db` and its SQLite companions.
 const JOURNAL_PREFIX: &str = ".sync_";
 const JOURNAL_SUFFIXES: &[&str] = &[".db", ".db-wal", ".db-shm", ".db-journal"];
 
-/// What a scan found under the mapped folders.
 #[derive(Debug, Clone, Default)]
 pub struct Scan {
     pub entries: HashMap<PathBuf, LocalEntry>,
-    /// Folders whose content is unknown: a missing mapped folder (such as an unmounted
-    /// drive) or one that could not be listed. Nothing under them may be treated as deleted.
     pub blind: Vec<PathBuf>,
-    /// Why the blind folders and files could not be read, for the user.
     pub unreadable: Vec<(PathBuf, String)>,
 }
 
 impl Scan {
-    /// Whether nothing is known about `path`.
     pub fn is_blind(&self, path: &Path) -> bool {
         self.blind.iter().any(|blind| path.starts_with(blind))
     }
 }
 
-/// Whether the sync leaves a file of this name alone.
 pub fn is_ignored(name: &str) -> bool {
     IGNORED_NAMES.contains(&name)
         || IGNORED_PREFIXES
@@ -60,16 +50,6 @@ pub fn is_ignored(name: &str) -> bool {
             && JOURNAL_SUFFIXES.iter().any(|suffix| name.ends_with(suffix)))
 }
 
-/// Lists everything under `roots` except the `skipped` paths.
-///
-/// A file whose size and modification time match what `known` recorded at its path keeps
-/// the recorded hash. Other files are hashed, several at a time, when the plan needs the
-/// hash: something is recorded or on the server (`remote`) at their path, or they may be a
-/// recorded file moved here, having the size of one gone from its path. The rest are new
-/// and left `unhashed` for the upload. Files under the `rehashed` folders never keep a
-/// recorded hash, so content changed without a change of size or modification time is
-/// found too. Symbolic links are not followed or synced. Once
-/// `stop` is set the scan gives up, leaving every root blind.
 pub fn scan(
     roots: &[PathBuf],
     skipped: &HashSet<PathBuf>,
@@ -107,7 +87,6 @@ pub fn scan(
         .map(|(path, _)| path.clone())
         .collect();
     let hashed = hash_all(to_hash, stop);
-    // Some files were left out or failed as interrupted.
     if stop.load(Ordering::Relaxed) {
         return stopped();
     }
@@ -120,8 +99,6 @@ pub fn scan(
     scan
 }
 
-/// Hashes `paths` on a few threads at once, as many as the machine has cores up to
-/// [`HASHERS`].
 fn hash_all(paths: Vec<PathBuf>, stop: &AtomicBool) -> Vec<(PathBuf, io::Result<String>)> {
     let threads = std::thread::available_parallelism()
         .map_or(1, usize::from)
@@ -161,8 +138,6 @@ fn hash_all(paths: Vec<PathBuf>, stop: &AtomicBool) -> Vec<(PathBuf, io::Result<
     })
 }
 
-/// Lists the entries under `roots`, leaving files without a recorded hash, or under the
-/// `rehashed` folders, `unhashed`; `None` once `stop` is set.
 fn walk(
     roots: &[PathBuf],
     skipped: &HashSet<PathBuf>,
@@ -241,7 +216,6 @@ fn file_entry(meta: &fs::Metadata, known: Option<&Base>) -> LocalEntry {
     }
 }
 
-/// The lowercase hex SHA-256 of the file at `path`; fails as interrupted once `stop` is set.
 pub fn hash_file(path: &Path, stop: &AtomicBool) -> io::Result<String> {
     let mut file = fs::File::open(path)?;
     let mut hasher = Sha256::new();
@@ -329,7 +303,6 @@ mod tests {
             size,
             mtime: 0,
         };
-        // Gone from its path with the size of moved.txt; c.txt is still where it was.
         let known = HashMap::from([
             (root.join("was.txt"), gone(1, "was.txt", 3)),
             (root.join("c.txt"), gone(2, "c.txt", 5)),
@@ -348,7 +321,6 @@ mod tests {
         assert!(new.unhashed && new.sha256.is_none() && !new.is_unreadable());
         let moved = &scan.entries[&root.join("moved.txt")];
         assert!(!moved.unhashed && moved.sha256.is_some());
-        // Recorded at its path but changed: hashed.
         let changed = &scan.entries[&root.join("c.txt")];
         assert!(!changed.unhashed && changed.sha256.is_some());
     }

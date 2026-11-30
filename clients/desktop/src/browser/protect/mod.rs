@@ -1,12 +1,3 @@
-//! The dialogs of protected folders: protecting a folder with a password or a security key,
-//! unlocking it, changing or recovering its password, unprotecting it, the recovery key shown
-//! once, confirming it is the user before such a change, and deleting from the recycle bin what
-//! was there before the folder was protected. The security-key steps, and the user's folder keys
-//! and vault recovery key, are in [`keys`].
-//!
-//! Deriving a key from a password takes about a second and a security key waits for a touch, so
-//! both run in the background.
-
 mod keys;
 
 #[cfg(test)]
@@ -38,7 +29,6 @@ use crate::{icons::Icon, protected::Keys, theme};
 const FIRST_INPUT: &str = "protect-first";
 const WORKING: &str = "Working…";
 const CANCEL: &str = "Cancel";
-/// How many lines a key's work can say before the dialog takes them in.
 const TOLD_LINES: usize = 4;
 const KEY_FILE: &str = "home-space-folder-recovery-key.txt";
 const VAULT_KEY_FILE: &str = "home-space-security-keys-recovery-key.txt";
@@ -50,30 +40,21 @@ pub enum Field {
     Repeat,
     NewPassword,
     NewRepeat,
-    /// The account password or code that confirms it is the user.
     Confirmation,
-    /// A security key's PIN.
     Pin,
-    /// The PIN of a security key the user already has, to open the vault with.
     ExistingPin,
-    /// What the user calls a new security key.
     KeyName,
-    /// The recovery key of the user's folder keys.
     Recovery,
-    /// The PIN of the folder key at this place among those that stay, when replacing the
-    /// vault key.
     KeyPin(usize),
 }
 
 #[derive(Debug, Clone)]
 pub enum Message {
     Input(Field, String),
-    /// Uses the folder's recovery key instead of a forgotten password.
     Forgot,
     Submit,
     Cancel,
     Derived(Result<Derived, String>),
-    /// What the server answered the change.
     Sent(Result<Option<ProtectedFolder>, ApiError>),
     Confirmed(Result<(), ApiError>),
     CopyKey,
@@ -81,56 +62,42 @@ pub enum Message {
     KeySaved(Result<Option<PathBuf>, String>),
     Kept(bool),
     Purged(Result<(), ApiError>),
-    /// The user's folder keys, `None` before the first.
     VaultLoaded(Result<Option<Vault>, ApiError>),
-    /// Opens the vault with its recovery key instead of a security key, or back.
     UseRecovery(bool),
-    /// Which of the user's encryption keys is plugged in; `Err(None)` when the look was
-    /// cancelled.
     KeyFound(Result<usize, Option<String>>),
-    /// Goes to the account settings, where encryption keys are registered.
     GoToAccount,
-    /// The key to remove is lost: replace the vault key too.
     Lost(bool),
-    /// What the server answered a change of the folder keys.
     VaultSent(Result<(), ApiError>),
-    /// What the user is to do now, said by key work midway, such as which key to plug in.
     Told(String),
-    /// The user's protected folders, listed when removing an encryption key.
     FoldersLoaded(Result<Vec<ProtectedFolder>, ApiError>),
-    /// Removes the protection of every folder before their last key goes.
     UnprotectFirst,
-    /// The folders being unprotected now, before their last key goes.
     AllUnprotecting(Result<Vec<ProtectedFolder>, ApiError>),
 }
 
-/// What a password opened or made, worked out in the background.
 #[derive(Clone)]
 pub enum Derived {
-    /// A new folder's request and keys, with its recovery key for a password folder.
     Protect {
         request: ProtectFolder,
         keys: Keys,
         recovery: Option<String>,
     },
-    /// The keys of a folder unlocked, with where the security key that unlocked it is plugged.
-    Unlock { keys: Keys, key: Option<String> },
+    Unlock {
+        keys: Keys,
+        key: Option<String>,
+    },
     Change {
         request: ChangeFolderPassword,
         keys: Keys,
         recovery: Option<String>,
     },
-    /// A new folder key or vault recovery key, with the recovery key to show once.
     Unlocker {
         request: AddUnlocker,
         recovery: Option<String>,
     },
-    /// A new vault key, with the recovery key that replaces the one before, to add and show.
     Rotation {
         request: RotateVault,
         recovery: Option<(AddUnlocker, String)>,
     },
-    /// Every security-key folder opened, to unprotect before the encryption keys `remove` go.
     UnprotectAll {
         opened: Vec<(ProtectedFolder, Keys)>,
         remove: Vec<Uuid>,
@@ -150,27 +117,18 @@ impl std::fmt::Debug for Derived {
     }
 }
 
-/// What the browser takes from the dialog.
 pub enum Outcome {
     Task(Task<Message>),
     Closed,
-    /// The folder's keys are open: a folder just protected, unlocked, or with a new password.
-    /// The dialog stays when it still shows a new recovery key.
     Opened {
         folder: ProtectedFolder,
         keys: Keys,
         close: bool,
-        /// Where the security key that unlocked it is plugged in.
         key: Option<String>,
     },
-    /// The folder is being unprotected now; the dialog closed.
     Unprotecting(ProtectedFolder),
-    /// The folder is no longer protected; the dialog closed.
     Removed(NodeId),
-    /// The user goes to the account settings to register an encryption key; the dialog closed.
     OpenAccount,
-    /// Every security-key folder is open and being unprotected: each is decrypted in turn, then
-    /// the encryption keys `remove` go. The dialog closed.
     UnprotectAll {
         folders: Vec<(ProtectedFolder, Keys)>,
         remove: Vec<Uuid>,
@@ -188,7 +146,6 @@ enum Step {
         name: String,
         password: String,
     },
-    /// A new password, proven with the current one or, `recovering`, with the recovery key.
     Change {
         folder: ProtectedFolder,
         name: String,
@@ -201,15 +158,12 @@ enum Step {
         folder: ProtectedFolder,
         name: String,
     },
-    /// Asks the user to confirm it is them, then goes back to `back` (closing when none).
     Confirm {
         message: String,
         methods: Vec<AuthMethod>,
         secret: String,
         back: Option<Box<Step>>,
     },
-    /// A recovery key shown once: a password folder's, named `name`, or with `vault` the
-    /// one of the user's security keys.
     RecoveryKey {
         name: String,
         key: String,
@@ -221,11 +175,9 @@ enum Step {
         name: String,
         items: Vec<TrashItem>,
     },
-    /// The steps of security keys, in [`keys`].
     Key(keys::KeyStep),
 }
 
-/// What is sent to the server, kept to send again once the user confirmed it is them.
 #[derive(Clone)]
 enum Pending {
     Protect {
@@ -243,31 +195,26 @@ enum Pending {
     },
     Unprotect(NodeId),
     Remove(NodeId),
-    /// A new folder key or vault recovery key, with the recovery key to show once sent.
     AddUnlocker {
         request: AddUnlocker,
         recovery: Option<String>,
     },
     RemoveUnlocker(Uuid),
-    /// A new vault key, then the recovery key that replaces the one before.
     Rotate {
         request: RotateVault,
         recovery: Option<(AddUnlocker, String)>,
     },
-    /// Starts unprotecting each opened folder still protected, before the keys `remove` go.
     UnprotectAll {
         opened: Vec<(ProtectedFolder, Keys)>,
         remove: Vec<Uuid>,
     },
 }
 
-/// A dialog about a protected folder, or about the user's folder keys.
 pub struct Dialog {
     step: Step,
     busy: bool,
     error: Option<String>,
     pending: Option<Pending>,
-    /// What the work under way last asked of the user, shown instead of the step's own note.
     told: Option<String>,
 }
 
@@ -282,7 +229,6 @@ impl Dialog {
         }
     }
 
-    /// Asks for a password to protect `node` with.
     pub fn protect(node: Node) -> (Self, Task<Message>) {
         let dialog = Self::with(Step::Protect {
             node,
@@ -292,7 +238,6 @@ impl Dialog {
         (dialog, operation::focus(FIRST_INPUT))
     }
 
-    /// Asks for the password of `folder`, named `name`.
     pub fn unlock(client: &Client, folder: ProtectedFolder, name: String) -> (Self, Task<Message>) {
         if folder.lock == FolderLock::SecurityKey {
             return Self::unlock_with_key(client, folder, name);
@@ -305,7 +250,6 @@ impl Dialog {
         (dialog, operation::focus(FIRST_INPUT))
     }
 
-    /// Asks for the current and a new password of `folder`.
     pub fn change_password(folder: ProtectedFolder, name: String) -> (Self, Task<Message>) {
         let dialog = Self::with(Step::Change {
             folder,
@@ -318,13 +262,10 @@ impl Dialog {
         (dialog, operation::focus(FIRST_INPUT))
     }
 
-    /// Confirms unprotecting `folder`.
     pub fn unprotect(folder: ProtectedFolder, name: String) -> Self {
         Self::with(Step::Unprotect { folder, name })
     }
 
-    /// Asks the user to confirm it is them, then removes the protection of folder `id`, whose
-    /// content is decrypted already.
     pub fn confirm_removal(
         id: NodeId,
         message: String,
@@ -342,8 +283,6 @@ impl Dialog {
         (dialog, operation::focus(FIRST_INPUT))
     }
 
-    /// Offers to delete for good `items`, the files of the newly protected folder `name` that
-    /// are in the recycle bin, still plain.
     pub fn binned(name: String, items: Vec<TrashItem>) -> Self {
         Self::with(Step::Binned { name, items })
     }
@@ -370,7 +309,6 @@ impl Dialog {
                 Outcome::Task(Task::none())
             }
             Message::Cancel => {
-                // Ends a touch or a look for a key that may still run.
                 if matches!(self.step, Step::Key(_)) {
                     crate::protected::security_key::cancel();
                 }
@@ -385,7 +323,6 @@ impl Dialog {
             Message::Submit => self.submit(client, user),
             Message::KeyFound(found) => self.key_found(found),
             Message::GoToAccount => Outcome::OpenAccount,
-            // What the user cancelled while it ran.
             Message::Derived(_) if !self.busy => Outcome::Task(Task::none()),
             Message::Derived(Ok(derived)) => self.derived(client, derived),
             Message::Derived(Err(err)) => self.fail(err),
@@ -617,7 +554,6 @@ impl Dialog {
         Outcome::Task(task)
     }
 
-    /// Takes in what the password opened or made: an unlock is done; a change is sent.
     fn derived(&mut self, client: &Client, derived: Derived) -> Outcome {
         let name = self.name().to_owned();
         let pending = match derived {
@@ -666,7 +602,6 @@ impl Dialog {
         Outcome::Task(send(client, pending))
     }
 
-    /// Takes in the server's answer to what was pending.
     fn sent(&mut self, answer: Option<ProtectedFolder>) -> Outcome {
         self.busy = false;
         let Some(pending) = self.pending.take() else {
@@ -726,8 +661,6 @@ impl Dialog {
         }
     }
 
-    /// Takes in that the opened folders are being unprotected: the browser decrypts them in
-    /// turn, then removes the keys.
     fn all_unprotecting(&mut self, now: Vec<ProtectedFolder>) -> Outcome {
         self.busy = false;
         let Some(Pending::UnprotectAll { opened, remove }) = self.pending.take() else {
@@ -755,7 +688,6 @@ impl Dialog {
         };
     }
 
-    /// The protected folder the dialog is about, when it is about one that exists.
     fn folder(&self) -> Option<&ProtectedFolder> {
         match &self.step {
             Step::Unlock { folder, .. } | Step::Change { folder, .. } => Some(folder),
@@ -764,7 +696,6 @@ impl Dialog {
         }
     }
 
-    /// The name of the folder the dialog is about.
     fn name(&self) -> &str {
         match &self.step {
             Step::Protect { node, .. } => &node.name,
@@ -778,7 +709,6 @@ impl Dialog {
         }
     }
 
-    /// The dialog panel, without the backdrop.
     pub fn view(&self) -> Element<'_, Message> {
         let working = |label: &'static str| if self.busy { WORKING } else { label };
         let submit = (!self.busy).then_some(Message::Submit);
@@ -1009,7 +939,6 @@ fn note(line: &str) -> Element<'_, Message> {
         .into()
 }
 
-/// A field that hides what is typed; `first` takes the focus when the dialog opens.
 fn secret_field<'a>(
     label: impl text::IntoFragment<'a>,
     value: &'a str,
@@ -1026,7 +955,6 @@ fn secret_field<'a>(
     parts::field(label, input, None)
 }
 
-/// Works out `work`, which derives a key from a password, off the interface's thread.
 fn derive(work: impl FnOnce() -> Result<Derived, String> + Send + 'static) -> Task<Message> {
     Task::perform(
         async move {
@@ -1038,7 +966,6 @@ fn derive(work: impl FnOnce() -> Result<Derived, String> + Send + 'static) -> Ta
     )
 }
 
-/// Lets work off the interface's thread ask the user for something midway.
 #[derive(Clone)]
 struct Tell(iced::futures::channel::mpsc::Sender<Message>);
 
@@ -1048,7 +975,6 @@ impl Tell {
     }
 }
 
-/// Like [`derive`], for work that tells the user what to do as it goes, with [`Tell`].
 fn derive_telling(
     work: impl FnOnce(Tell) -> Result<Derived, String> + Send + 'static,
 ) -> Task<Message> {
@@ -1069,7 +995,6 @@ fn derive_telling(
     )
 }
 
-/// Sends `pending` to the server.
 fn send(client: &Client, pending: Pending) -> Task<Message> {
     let client = client.clone();
     Task::future(async move {
@@ -1096,9 +1021,6 @@ fn send(client: &Client, pending: Pending) -> Task<Message> {
     })
 }
 
-/// Starts unprotecting each of `opened` that is still protected, as the server lists them
-/// now, so that running it again after confirming it is the user goes on where it stopped.
-/// Those being unprotected already, as they are now.
 async fn start_unprotecting(
     client: &Client,
     opened: &[(ProtectedFolder, Keys)],
@@ -1111,15 +1033,12 @@ async fn start_unprotecting(
                 started.push(client.unprotect_folder(known.node_id).await?);
             }
             Some(known) => started.push(known.clone()),
-            // Gone meanwhile, such as unprotected on another device.
             None => {}
         }
     }
     Ok(started)
 }
 
-/// Asks where to save a recovery key, of the password folder `name` or, without one, of the
-/// user's security keys, and writes it there.
 fn save_key(name: Option<String>, key: String) -> Task<Message> {
     let file_name = if name.is_some() {
         KEY_FILE

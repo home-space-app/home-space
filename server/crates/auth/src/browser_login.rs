@@ -1,8 +1,3 @@
-//! Browser sign-in for apps: an app opens the server's own web page in the system browser,
-//! the user signs in there with whatever the tenant offers and lets the app in, and the app
-//! gets a one-time code at its redirect, which it trades for a session with PKCE (RFC 7636,
-//! RFC 8252). The web page plays the part an identity provider plays in single sign-on.
-
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
@@ -18,16 +13,11 @@ use crate::{
     token::hash_refresh_token,
 };
 
-/// How long an app waits for the user to sign in and answer.
 const BROWSER_LOGIN_TTL: Duration = Duration::minutes(10);
 const MAX_DEVICE_NAME_CHARS: usize = 64;
-/// Browser sign-ins one tenant may have waiting at once: far more than its people start in
-/// ten minutes, so that only a flood of starts from many addresses reaches it.
 const MAX_PENDING_BROWSER_LOGINS: u32 = 500;
-/// How long an app is told to wait when its tenant has too many sign-ins waiting.
 const FULL_RETRY_AFTER_SECS: u64 = 60;
 
-/// The browser sign-ins of one tenant.
 #[derive(Clone, Debug)]
 pub(crate) struct BrowserLogin {
     db: Db,
@@ -44,8 +34,6 @@ impl BrowserLogin {
         }
     }
 
-    /// Remembers an app's sign-in and returns the web client page that asks the user about
-    /// it. `redirect_uri` must be an app's address: the web client signs in on its own.
     pub(crate) async fn start(
         &self,
         redirect_uri: &str,
@@ -82,7 +70,6 @@ impl BrowserLogin {
         Ok(append_query(paths::WEB_AUTHORIZE, ("flow", flow)))
     }
 
-    /// What the user is asked about: which kind of app, on which device.
     pub(crate) async fn describe(&self, flow: &str) -> Result<BrowserLoginFlow, AuthError> {
         let login = self
             .db
@@ -95,9 +82,6 @@ impl BrowserLogin {
         })
     }
 
-    /// `user_id`, signed in with `session_id`, lets the app in: returns its redirect with a
-    /// one-time code. The app's session will say the user signed in as they did for
-    /// `session_id`, so a click does not count as proving who they are.
     pub(crate) async fn approve(
         &self,
         sessions: &Sessions,
@@ -115,8 +99,6 @@ impl BrowserLogin {
         Ok(append_query(&login.client_redirect, ("code", code)))
     }
 
-    /// The user turned the app away: returns its redirect with `error=access_denied`, so the
-    /// app stops waiting.
     pub(crate) async fn deny(&self, flow: &str) -> Result<String, AuthError> {
         let login = self.take(flow).await?;
         Ok(append_query(
@@ -125,8 +107,6 @@ impl BrowserLogin {
         ))
     }
 
-    /// The user the app's `code` was issued to and how they signed in, when `code_verifier`
-    /// answers its challenge.
     pub(crate) async fn exchange(
         &self,
         code: &str,
@@ -143,7 +123,6 @@ impl BrowserLogin {
     }
 }
 
-/// Refuses a `redirect_uri` that is not an app's address: only apps sign in in the browser.
 pub(crate) fn require_app_redirect(redirect_uri: &str) -> Result<(), AuthError> {
     match native_app(redirect_uri) {
         Some(_) => Ok(()),
@@ -153,8 +132,6 @@ pub(crate) fn require_app_redirect(redirect_uri: &str) -> Result<(), AuthError> 
     }
 }
 
-/// The device name as it is shown: one line of at most [`MAX_DEVICE_NAME_CHARS`], or `None`
-/// when nothing is left of it.
 fn clean_device_name(name: &str) -> Option<String> {
     let line: String = name.chars().filter(|c| !c.is_control()).collect();
     let short: String = line.trim().chars().take(MAX_DEVICE_NAME_CHARS).collect();

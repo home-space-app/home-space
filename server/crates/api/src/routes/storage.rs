@@ -1,5 +1,3 @@
-//! How much a user stores and the room left on the server.
-
 use axum::{Json, Router, extract::State, routing::get};
 
 use protocol::Storage;

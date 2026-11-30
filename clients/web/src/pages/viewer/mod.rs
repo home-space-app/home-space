@@ -1,8 +1,3 @@
-//! The built-in viewer, picked by MIME type in [`client_core::viewers`], shown in a popup over
-//! the page the file was opened from. The page names the file in its query (`?file=…`, see
-//! [`route::with_viewer`]); closing the popup drops it again, so the user stays where they were.
-//! Each [`ViewerKind`] has its own component here.
-
 mod image;
 mod pdf;
 mod shared;
@@ -51,10 +46,8 @@ const LOCKED: &str =
     "This file is in a protected folder that is locked. Unlock the folder to see it.";
 const CLOSE: &str = "Close";
 const KEY_ESCAPE: &str = "Escape";
-/// Set on the document while the popup is open, so the page under it does not scroll.
 const OPEN_CLASS: &str = "viewer-open";
 
-/// Links that open one of the user's files in the viewer, over the page that is open now.
 #[derive(Clone, Copy)]
 pub struct ViewLink {
     path: Memo<String>,
@@ -77,7 +70,6 @@ pub fn use_view_link() -> ViewLink {
     }
 }
 
-/// Where the viewer used to be, `/files/<id>/view`: Home, with the file open over it.
 #[component]
 pub fn LegacyViewer() -> impl IntoView {
     let params = use_params_map();
@@ -88,7 +80,6 @@ pub fn LegacyViewer() -> impl IntoView {
     view! { <Redirect path=route::with_viewer(HOME_PATH, "", id) /> }
 }
 
-/// The user's file named by the page's query, in a popup over the page.
 #[component]
 pub fn FileViewer(auth: Auth) -> impl IntoView {
     let location = use_location();
@@ -111,8 +102,6 @@ pub fn FileViewer(auth: Auth) -> impl IntoView {
     }
 }
 
-/// The popup a viewer is shown in: the page darkened behind it, closed by the header's close
-/// button or Escape, which go to `close`.
 #[component]
 pub fn ViewerOverlay(close: Memo<String>, children: Children) -> impl IntoView {
     let panel = NodeRef::<html::Div>::new();
@@ -128,7 +117,6 @@ pub fn ViewerOverlay(close: Memo<String>, children: Children) -> impl IntoView {
         }
         let path = close.get_untracked();
         event.prevent_default();
-        // Unsaved edits hold the popup open while the viewer asks about them.
         if guard.allows(&path) {
             navigate(&path, keep_scroll());
         }
@@ -158,8 +146,6 @@ pub fn ViewerOverlay(close: Memo<String>, children: Children) -> impl IntoView {
     }
 }
 
-/// Navigation between the popup and the page under it: the page stays scrolled where the user
-/// left it, rather than jumping back to the top.
 pub(super) fn keep_scroll() -> NavigateOptions {
     NavigateOptions {
         scroll: false,
@@ -167,7 +153,6 @@ pub(super) fn keep_scroll() -> NavigateOptions {
     }
 }
 
-/// Marks the document while the popup is open.
 fn mark_open(open: bool) {
     let Some(root) = web_sys::window()
         .and_then(|window| window.document())
@@ -176,7 +161,6 @@ fn mark_open(open: bool) {
         return;
     };
     let classes = root.class_list();
-    // Without the class the page under the popup only scrolls along.
     let _ = if open {
         classes.add_1(OPEN_CLASS)
     } else {
@@ -184,8 +168,6 @@ fn mark_open(open: bool) {
     };
 }
 
-/// `file` as the viewer shows it: in the protected folder `inside`, with its name opened and
-/// its type taken from the name; `None` while that folder is locked.
 fn shown_file(vault: Vault, inside: Option<NodeId>, file: Node) -> Option<Node> {
     match inside {
         None => Some(file),
@@ -195,15 +177,12 @@ fn shown_file(vault: Vault, inside: Option<NodeId>, file: Node) -> Option<Node> 
     }
 }
 
-/// The user's file `id`, kept up to date as it changes. A file of a protected folder is
-/// decrypted in the page while the folder is unlocked, and closed when it locks.
 #[component]
 fn OwnViewer(auth: Auth, id: Memo<Option<NodeId>>, close: Memo<String>) -> impl IntoView {
     let node = RwSignal::new(None::<Node>);
     let error = RwSignal::new(None::<String>);
     let deleted = RwSignal::new(false);
     let vault = use_vault();
-    // The protected folder the file is in.
     let inside = RwSignal::new(None::<NodeId>);
     let locked = Memo::new(move |_| {
         inside
@@ -214,7 +193,6 @@ fn OwnViewer(auth: Auth, id: Memo<Option<NodeId>>, close: Memo<String>) -> impl 
     let resource = load::load(
         move || {
             let id = id.get();
-            // Loaded again when a folder locks or unlocks.
             vault.track();
             async move {
                 let Some(id) = id else {
@@ -272,7 +250,6 @@ fn OwnViewer(auth: Auth, id: Memo<Option<NodeId>>, close: Memo<String>) -> impl 
             .unwrap_or_default()
     });
 
-    // Each version of a file has its own hash; its size is what a decrypting source needs.
     let version = Memo::new(move |_| {
         node.read()
             .as_ref()
@@ -306,35 +283,32 @@ fn OwnViewer(auth: Auth, id: Memo<Option<NodeId>>, close: Memo<String>) -> impl 
                     view! { <ImageViewer auth node viewer header protected=protected_in /> }
                         .into_any()
                 }
-                ViewerKind::Pdf | ViewerKind::Video => {
-                    // Opened again for each version of the file.
-                    (move || {
-                        version.get().map(|((id, size), _)| {
-                            let source = match protected_in {
-                                Some(folder) => Source::Protected {
-                                    folder,
-                                    node: id,
-                                    size,
-                                },
-                                None => Source::Own(id),
-                            };
-                            match viewer.kind {
-                                ViewerKind::Pdf => view! {
-                                    <PdfViewer
-                                        auth
-                                        source
-                                        name=name.get_untracked()
-                                        max_bytes=viewer.max_bytes
-                                        header
-                                    />
-                                }
-                                .into_any(),
-                                _ => view! { <VideoViewer auth source header /> }.into_any(),
+                ViewerKind::Pdf | ViewerKind::Video => (move || {
+                    version.get().map(|((id, size), _)| {
+                        let source = match protected_in {
+                            Some(folder) => Source::Protected {
+                                folder,
+                                node: id,
+                                size,
+                            },
+                            None => Source::Own(id),
+                        };
+                        match viewer.kind {
+                            ViewerKind::Pdf => view! {
+                                <PdfViewer
+                                    auth
+                                    source
+                                    name=name.get_untracked()
+                                    max_bytes=viewer.max_bytes
+                                    header
+                                />
                             }
-                        })
+                            .into_any(),
+                            _ => view! { <VideoViewer auth source header /> }.into_any(),
+                        }
                     })
-                    .into_any()
-                }
+                })
+                .into_any(),
             },
             (None, true) => view! {
                 {header.view(None)}
@@ -355,7 +329,6 @@ fn OwnViewer(auth: Auth, id: Memo<Option<NodeId>>, close: Memo<String>) -> impl 
     }
 }
 
-/// The top of the viewer: the file name, the viewer's buttons and the way out of the popup.
 #[derive(Clone, Copy)]
 pub(super) struct ViewerHeader {
     close: Memo<String>,
@@ -387,7 +360,6 @@ impl ViewerHeader {
     }
 }
 
-/// The content of `file`, decrypted when it is in the protected folder `protected`.
 pub(super) async fn file_content(
     auth: Auth,
     file: &Node,
@@ -401,7 +373,6 @@ pub(super) async fn file_content(
     }
 }
 
-/// The content of file `id`, fetched with a download ticket.
 pub(super) async fn fetch_content(auth: Auth, id: NodeId) -> Result<Vec<u8>, String> {
     let client = session::client();
     let ticket = client
@@ -413,8 +384,6 @@ pub(super) async fn fetch_content(auth: Auth, id: NodeId) -> Result<Vec<u8>, Str
         .map_err(|err| download_failed(&err))
 }
 
-/// "the download failed: …" with the server's answer, or that it could not be reached; the
-/// browser's own error text is a stack trace, not a message.
 pub(super) fn download_failed(err: &JsValue) -> String {
     let reason = err.as_string().unwrap_or_else(|| UNREACHABLE.to_owned());
     format!("the download failed: {reason}")

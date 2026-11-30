@@ -1,6 +1,3 @@
-//! Shares other users made for the signed-in user: "Shared with me". They are read-only; the
-//! user opens and downloads them, or saves copies into their own files.
-
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -19,10 +16,8 @@ pub const NEVER: &str = "Never";
 pub const SAVE_TO_MY_FILES: &str = "Save to my files…";
 pub const NOTHING_SHARED_WITH_ME: &str =
     "Nothing is shared with you yet. Files and folders other people share with you show up here.";
-/// The access of every share for now: open and download, never change.
 pub const VIEW_ONLY: &str = "Can view";
 
-/// One item shared with the user, with the share it came through.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SharedItem {
     pub share_id: Uuid,
@@ -31,7 +26,6 @@ pub struct SharedItem {
     pub expires_at: Option<OffsetDateTime>,
 }
 
-/// Every item of `shares` as its own row: folders first, then by name.
 pub fn shared_items(shares: &[ReceivedShare]) -> Vec<SharedItem> {
     let mut items: Vec<SharedItem> = shares
         .iter()
@@ -48,13 +42,10 @@ pub fn shared_items(shares: &[ReceivedShare]) -> Vec<SharedItem> {
     items
 }
 
-/// The share holding `share_id`, among `shares`.
 pub fn find_share(shares: &[ReceivedShare], share_id: Uuid) -> Option<&ReceivedShare> {
     shares.iter().find(|share| share.id == share_id)
 }
 
-/// The built-in viewer for a shared `item`, read-only since shares cannot be changed; folders
-/// and files no viewer shows have none.
 pub fn shared_viewer(viewers: &Viewers, item: &SharedNode) -> Option<Viewer> {
     match item.kind {
         NodeKind::Folder => None,
@@ -67,8 +58,6 @@ pub fn shared_viewer(viewers: &Viewers, item: &SharedNode) -> Option<Viewer> {
     }
 }
 
-/// The shared files beside the one shown that open in the same viewer, such as the pictures
-/// of a shared folder, in listing order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SharedGallery {
     items: Vec<SharedNode>,
@@ -76,8 +65,6 @@ pub struct SharedGallery {
 }
 
 impl SharedGallery {
-    /// The gallery of `current` among `listing`, the items beside it. `None` when `current`
-    /// has no viewer, or its viewer does not step between files.
     pub fn new(viewers: &Viewers, listing: &[SharedNode], current: &SharedNode) -> Option<Self> {
         let kind = shared_viewer(viewers, current)
             .map(|viewer| viewer.kind)
@@ -93,26 +80,22 @@ impl SharedGallery {
         })
     }
 
-    /// The file before the one shown; none at the first file.
     pub fn previous(&self) -> Option<&SharedNode> {
         self.index()
             .and_then(|index| index.checked_sub(1))
             .and_then(|index| self.items.get(index))
     }
 
-    /// The file after the one shown; none at the last file.
     pub fn next(&self) -> Option<&SharedNode> {
         self.index()
             .and_then(|index| index.checked_add(1))
             .and_then(|index| self.items.get(index))
     }
 
-    /// Where the file shown is, counting from 1, and how many files there are.
     pub fn position(&self) -> Option<(usize, usize)> {
         self.index().map(|index| (index + 1, self.items.len()))
     }
 
-    /// Shows file `id` instead.
     pub fn move_to(&mut self, id: NodeId) {
         self.current = id;
     }
@@ -122,7 +105,6 @@ impl SharedGallery {
     }
 }
 
-/// "Save “report.pdf” to my files" or "Save 3 items to my files".
 pub fn save_copy_title(names: &[&str]) -> String {
     match names {
         [name] => format!("Save “{name}” to my files"),

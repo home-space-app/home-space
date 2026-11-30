@@ -1,6 +1,3 @@
-//! Sending files and folders to a device: who can see a device, making a transfer from the
-//! sender's tree or from uploads, and what the recipient can do with it.
-
 mod common;
 
 use axum::{
@@ -105,7 +102,6 @@ async fn upload_file(app: &TestApp, token: &str, name: &str, content: &'static s
     response.json()["id"].as_str().expect("id").to_owned()
 }
 
-/// Uploads `content` as the bytes of a transfer item, in chunks.
 async fn upload_item(app: &TestApp, token: &str, item: &str, content: &str) -> Response {
     let created = app
         .json(
@@ -481,7 +477,6 @@ async fn a_transfer_downloads_as_one_zip(pool: PgPool) {
         .expect("read");
     assert_eq!(text, "aaa");
 
-    // Once the download is confirmed, there is nothing left to archive.
     assert_eq!(
         post(&app, &format!("{TRANSFERS}/{id}/received"), &u.alice).await,
         StatusCode::NO_CONTENT
@@ -887,11 +882,9 @@ async fn nothing_is_sent_to_a_disabled_user_or_one_marked_for_deletion(pool: PgP
     let later = time::OffsetDateTime::now_utc() + time::Duration::minutes(10);
     app.db.mark_for_deletion(alice, later).await.expect("mark");
 
-    // Alice's devices are no longer offered, and sending to one anyway is refused.
     assert_eq!(targets(&app, &u.bob).await.len(), 1);
     let refused = send(&app, &u.bob, "alice", u.alice_laptop, item.clone()).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
-    // Nor do the bytes of a transfer made before the mark still arrive.
     let upload = app
         .json(
             Method::POST,
@@ -915,7 +908,6 @@ async fn nothing_is_sent_to_a_disabled_user_or_one_marked_for_deletion(pool: PgP
     let sent = send(&app, &u.bob, "alice", u.alice_laptop, item.clone()).await;
     assert_eq!(sent.status, StatusCode::CREATED);
 
-    // A disabled user gets nothing either.
     app.db.set_disabled(alice, true).await.expect("disable");
     assert_eq!(targets(&app, &u.bob).await.len(), 1);
     let refused = send(&app, &u.bob, "alice", u.alice_laptop, item).await;
@@ -945,7 +937,6 @@ async fn saving_a_transfer_counts_against_the_recipients_quota(pool: PgPool) {
     .await
     .json();
     let id = created["id"].as_str().expect("id");
-    // The bytes belong to the transfer until it is saved, so the sender is not charged.
     let uploaded = upload_item(&app, &u.bob, &item_id(&created, "a.txt"), "hello").await;
     assert!(uploaded.status.is_success(), "{}", uploaded.status);
 
@@ -961,7 +952,6 @@ async fn saving_a_transfer_counts_against_the_recipients_quota(pool: PgPool) {
     assert_eq!(refused.status, StatusCode::INSUFFICIENT_STORAGE);
     assert_eq!(refused.json()["error"], "quota_exceeded");
 
-    // Still ready: once there is room, it saves.
     app.db.set_quota(alice, Some(5)).await.expect("quota");
     let saved = post(&app, &format!("{TRANSFERS}/{id}/save"), &u.alice).await;
     assert_eq!(saved, StatusCode::OK);

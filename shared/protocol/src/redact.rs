@@ -1,8 +1,5 @@
-//! `Debug` output that leaves secrets out: passwords, codes, recovery keys.
-
 use std::fmt;
 
-/// Stands for a secret in `Debug` output.
 #[derive(Clone, Copy)]
 pub struct Redacted;
 
@@ -12,7 +9,6 @@ impl fmt::Debug for Redacted {
     }
 }
 
-/// [`Redacted`] for a secret that is there, `None` for one that is not.
 pub fn redacted<T>(secret: Option<&T>) -> Option<Redacted> {
     secret.map(|_| Redacted)
 }

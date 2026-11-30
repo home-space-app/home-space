@@ -11,51 +11,38 @@ use store_file::{forget, load, save};
 #[cfg(feature = "keyring")]
 use store_keyring::{forget, load, save};
 
-/// A session kept between runs: in the system keyring with the `keyring` feature, otherwise
-/// in `session.json` in the [data folder](data_dir).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Saved {
     pub server: String,
     pub refresh_token: String,
 }
 
-/// The app's data folder in the home folder, outside Windows.
 #[cfg(not(windows))]
 const DATA_DIR: &str = ".local/share/home-space";
-/// The app's data folder in `%LOCALAPPDATA%`, on Windows.
 #[cfg(windows)]
 const WINDOWS_DATA_DIR: &str = "HomeSpace";
 #[cfg(windows)]
 const LOCAL_APP_DATA: &str = "LOCALAPPDATA";
-/// What an error says when there is no data folder.
 pub const NO_DATA_DIR: &str = "no folder to keep the app's data in";
 
-/// Where the app keeps its files between runs: `~/.local/share/home-space`, and on Windows,
-/// which has no `HOME`, `%LOCALAPPDATA%\HomeSpace`.
 #[cfg(not(windows))]
 pub fn data_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
     Some(PathBuf::from(home).join(DATA_DIR))
 }
 
-/// Where the app keeps its files between runs: `~/.local/share/home-space`, and on Windows,
-/// which has no `HOME`, `%LOCALAPPDATA%\HomeSpace`.
 #[cfg(windows)]
 pub fn data_dir() -> Option<PathBuf> {
     let local = std::env::var_os(LOCAL_APP_DATA).filter(|dir| !dir.is_empty())?;
     Some(PathBuf::from(local).join(WINDOWS_DATA_DIR))
 }
 
-/// The result of resuming the saved session at startup.
 #[derive(Debug, Clone)]
 pub enum Restored {
     SignedIn { client: Client, me: Me },
     Failed { server: String, error: ApiError },
 }
 
-/// A client for `server` that keeps its refresh token between runs, so the
-/// next start can resume the session; signing out removes it. It signs in as this
-/// install's [device](crate::device).
 pub fn client(server: &str) -> Client {
     let (sender, receiver) = mpsc::channel::<Option<String>>();
     let server = server.to_owned();
@@ -73,12 +60,10 @@ pub fn client(server: &str) -> Client {
     }
 }
 
-/// The session saved by an earlier run, if any.
 pub async fn load_saved() -> Option<Saved> {
     tokio::task::spawn_blocking(load).await.ok().flatten()
 }
 
-/// Forgets the session saved by an earlier run, without telling the server, which may be away.
 pub async fn forget_saved() {
     let result = tokio::task::spawn_blocking(forget).await;
     if let Ok(Err(err)) = result {
@@ -86,7 +71,6 @@ pub async fn forget_saved() {
     }
 }
 
-/// Resumes a session saved by an earlier run.
 pub async fn resume(saved: Saved) -> Restored {
     let client = client(&saved.server);
     match client.restore(&saved.refresh_token).await {
@@ -149,7 +133,6 @@ mod store_file {
 
     use super::{NO_DATA_DIR, Saved, data_dir};
 
-    /// `session.json` in the data folder.
     fn path() -> Option<PathBuf> {
         Some(data_dir()?.join("session.json"))
     }
@@ -165,7 +148,6 @@ mod store_file {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
         }
-        // Write a sibling and rename it over, so a crash never leaves half a session behind.
         let tmp = path.with_extension("json.tmp");
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);

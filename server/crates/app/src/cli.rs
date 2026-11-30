@@ -1,6 +1,3 @@
-//! The command line: the server takes no subcommands, only its configuration from flags or
-//! environment. Administration is done with `homespace-ctl`.
-
 use clap::Parser;
 
 use crate::config::Config;

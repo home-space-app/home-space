@@ -1,5 +1,3 @@
-//! Saving a received transfer, or copies of shared items, into a folder of the user's tree.
-
 use leptos::{html::Input, prelude::*, task::spawn_local};
 use uuid::Uuid;
 use web_sys::KeyboardEvent;
@@ -22,17 +20,13 @@ use crate::{
 const KEY_ENTER: &str = "Enter";
 const KEY_ESCAPE: &str = "Escape";
 
-/// `Documents / Receipts`, or `Home` at the top.
 fn location(path: &[Node]) -> String {
     folder_path(path.iter().map(|folder| folder.name.as_str()))
 }
 
-/// What the save dialog puts into the picked folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SaveSource {
-    /// A transfer sent to the user.
     Transfer(Uuid),
-    /// Copies of items of a share made for the user.
     Shared { share: Uuid, nodes: Vec<NodeId> },
 }
 
@@ -48,7 +42,6 @@ impl SaveSource {
     }
 }
 
-/// Picks a folder and saves `transfer` into it; `on_close` gets whether it was saved.
 #[component]
 pub fn SaveTransferDialog(
     transfer: TransferSummary,
@@ -63,8 +56,6 @@ pub fn SaveTransferDialog(
     view! { <SaveDialog title subtitle source=SaveSource::Transfer(transfer.id) auth on_close /> }
 }
 
-/// Picks a folder of the user's tree and saves `source` into it; `on_close` gets whether it
-/// was saved.
 #[component]
 pub fn SaveDialog(
     title: String,
@@ -73,9 +64,7 @@ pub fn SaveDialog(
     auth: Auth,
     on_close: Callback<bool>,
 ) -> impl IntoView {
-    // The folders opened so far, the last one being where the list is.
     let trail = RwSignal::new(Vec::<Node>::new());
-    // A folder of the list picked as the destination, instead of the open one.
     let picked = RwSignal::new(None::<Node>);
     let folders = RwSignal::new(Vec::<Node>::new());
     let error = RwSignal::new(None::<String>);

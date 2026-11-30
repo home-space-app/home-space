@@ -1,6 +1,3 @@
-//! Two-factor sign-in: the second step of a sign-in, and the user's own authenticator app and
-//! recovery codes.
-
 use axum::{
     Json, Router,
     http::{HeaderMap, StatusCode},
@@ -26,8 +23,6 @@ pub fn routes() -> Router<AppState> {
         .route("/me/recovery-codes", post(new_recovery_codes))
 }
 
-/// Finishes a sign-in that answered `second-factor-required` with a code, or a passkey's or
-/// security key's answer.
 async fn login_verify(
     tenant: Tenant,
     ClientIp(address): ClientIp,
@@ -39,7 +34,6 @@ async fn login_verify(
         (Some(code), _, _) => SecondFactorProof::Totp(code),
         (None, Some(code), _) => SecondFactorProof::Recovery(code),
         (None, None, Some(answer)) => SecondFactorProof::WebAuthn(answer),
-        // Validation lets through only requests with one of them.
         (None, None, None) => return Err(ApiError::BadRequest("a code is missing".to_owned())),
     };
     let pair = tenant
@@ -54,7 +48,6 @@ async fn login_verify(
     Ok(session(&tenant, pair, browser))
 }
 
-/// A new authenticator app secret for the caller, kept once its first code is confirmed.
 async fn start_totp(tenant: Tenant, user: AuthUser) -> Result<Json<TotpEnrolment>, ApiError> {
     let me = tenant.accounts.me(user.id).await?;
     let account = match site_host(&tenant) {
@@ -68,7 +61,6 @@ async fn start_totp(tenant: Tenant, user: AuthUser) -> Result<Json<TotpEnrolment
     Ok(Json(enrolment))
 }
 
-/// Confirms the caller's new authenticator app, answering their recovery codes.
 async fn confirm_totp(
     tenant: Tenant,
     user: AuthUser,
@@ -81,13 +73,11 @@ async fn confirm_totp(
     Ok(Json(codes))
 }
 
-/// Removes the caller's authenticator app and recovery codes.
 async fn remove_totp(tenant: Tenant, user: AuthUser) -> Result<StatusCode, ApiError> {
     tenant.auth.remove_totp(user.id, user.session_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// A new set of recovery codes for the caller, voiding the old ones.
 async fn new_recovery_codes(
     tenant: Tenant,
     user: AuthUser,
@@ -99,7 +89,6 @@ async fn new_recovery_codes(
     Ok(Json(codes))
 }
 
-/// The host the tenant is reached at, to tell its accounts apart in an authenticator app.
 fn site_host(tenant: &Tenant) -> Option<String> {
     let authority = match &tenant.public_url {
         Some(url) => url.split_once("://").map_or(url.as_str(), |(_, rest)| rest),

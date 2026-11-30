@@ -19,7 +19,6 @@ use objc2_user_notifications::{
 
 use super::Notice;
 
-/// How long a brief notice stays, after which it is taken back from the notification centre.
 const BRIEF: Duration = Duration::from_secs(5);
 
 pub async fn show(notice: &Notice) {
@@ -38,7 +37,6 @@ pub async fn show(notice: &Notice) {
     }
 }
 
-/// The notification centre; `None` without a bundle, where asking for it raises.
 fn center() -> Option<Retained<UNUserNotificationCenter>> {
     NSBundle::mainBundle().bundleIdentifier()?;
     let center = UNUserNotificationCenter::currentNotificationCenter();
@@ -46,13 +44,11 @@ fn center() -> Option<Retained<UNUserNotificationCenter>> {
     DELEGATE.call_once(|| {
         let delegate = Delegate::new();
         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        // The centre does not keep its delegate, which has to live as long as the app.
         std::mem::forget(delegate);
     });
     Some(center)
 }
 
-/// Asks the user, the first time, whether the app may notify; the answer comes later.
 fn authorize() -> Option<oneshot::Receiver<bool>> {
     let center = center()?;
     let (answer, answered) = oneshot::channel();
@@ -67,7 +63,6 @@ fn authorize() -> Option<oneshot::Receiver<bool>> {
     Some(answered)
 }
 
-/// Shows `notice`; the id it is shown under.
 fn deliver(notice: &Notice) -> Option<String> {
     let center = center()?;
     let content = UNMutableNotificationContent::new();
@@ -83,7 +78,6 @@ fn deliver(notice: &Notice) -> Option<String> {
     Some(id)
 }
 
-/// Takes the notice shown under `id` away.
 fn withdraw(id: &str) {
     if let Some(center) = center() {
         let ids = NSArray::from_retained_slice(&[NSString::from_str(id)]);
@@ -92,8 +86,6 @@ fn withdraw(id: &str) {
 }
 
 define_class!(
-    /// Has notices shown while the app is in front too: the window has just closed when
-    /// the first one tells that the app goes on in the menu bar.
     #[unsafe(super(NSObject))]
     #[name = "HomeSpaceNotificationDelegate"]
     struct Delegate;

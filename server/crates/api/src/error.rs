@@ -1,5 +1,3 @@
-//! The one error type of the handlers, answered as an RFC 9457 problem (`docs/api-errors.md`).
-
 mod rejection;
 mod response;
 
@@ -13,12 +11,8 @@ use files::FilesError;
 use search::SearchError;
 use shares::ShareError;
 
-/// What `too-many-connections` asks a client to wait: a connection is free again once one of
-/// the account's other sockets closes, which a client cannot see, so it tries again later.
 const RECONNECT_AFTER_SECS: u64 = 30;
 
-/// Error returned by handlers. Each variant, and each variant of the errors it wraps, answers
-/// with exactly one [`ProblemType`].
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
     #[error("authentication required")]
@@ -29,29 +23,22 @@ pub enum ApiError {
     NotFound,
     #[error("too many connections are open for this account")]
     TooManyConnections,
-    /// No tenant answers on the host the request was sent to.
     #[error("this server does not answer on this host")]
     UnknownHost,
-    /// The tenant of the host is disabled, being deleted, or not configured.
     #[error("this site is not available")]
     TenantUnavailable,
-    /// Apps cannot sign in in the browser, as the server does not serve the web client.
     #[error("this server does not serve the web client, so apps cannot sign in in the browser")]
     BrowserLoginUnavailable,
-    /// The request cannot be read: the body, query, path or a header.
     #[error("{0}")]
     BadRequest(String),
     #[error("{0}")]
     UnsupportedMediaType(String),
-    /// The body is larger than the endpoint takes.
     #[error("{0}")]
     BodyTooLarge(String),
     #[error("this endpoint does not take this method")]
     MethodNotAllowed,
-    /// The request was read, but these fields are not acceptable.
     #[error("{}", describe(.0))]
     Invalid(Vec<FieldError>),
-    /// The `Range` lies outside a file of `size` bytes.
     #[error("the range lies outside the file of {size} bytes")]
     RangeNotSatisfiable { size: u64 },
     #[error(transparent)]
@@ -68,13 +55,11 @@ pub enum ApiError {
     Internal(String),
 }
 
-/// The details of `errors`, as one sentence for `detail`.
 fn describe(errors: &[FieldError]) -> String {
     let details: Vec<&str> = errors.iter().map(|error| error.detail.as_str()).collect();
     details.join("; ")
 }
 
-/// The fields a request's [`Validate`](protocol::Validate) found at fault.
 impl From<Vec<FieldError>> for ApiError {
     fn from(errors: Vec<FieldError>) -> Self {
         Self::Invalid(errors)
@@ -82,13 +67,10 @@ impl From<Vec<FieldError>> for ApiError {
 }
 
 impl ApiError {
-    /// One field at `pointer` (a JSON Pointer, such as `/recipients`) is not acceptable for a
-    /// reason that needs more than the request to see, such as who is asking.
     pub fn invalid(pointer: &str, detail: impl Into<String>) -> Self {
         Self::Invalid(vec![FieldError::new(pointer, detail)])
     }
 
-    /// The problem this error answers with.
     pub fn problem(&self) -> Problem {
         let kind = self.problem_type();
         let detail = if kind.hides_detail() {

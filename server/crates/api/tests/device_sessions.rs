@@ -1,5 +1,3 @@
-//! An app's extensions get sessions of their own on the app's device, which end with it.
-
 mod common;
 
 use axum::{body::Body, http::Method, http::StatusCode};
@@ -95,7 +93,6 @@ async fn an_extension_session_refreshes_on_its_own(pool: PgPool) {
 
     let next = refresh(&app, &share.refresh).await.expect("refresh share");
     assert_eq!(status_of(&app, &next.access).await, StatusCode::OK);
-    // The app's own token is untouched by it.
     let app_next = refresh(&app, &phone.refresh).await.expect("refresh app");
     assert_eq!(status_of(&app, &app_next.access).await, StatusCode::OK);
     assert_eq!(status_of(&app, &next.access).await, StatusCode::OK);
@@ -253,8 +250,6 @@ async fn a_password_change_keeps_the_extensions_of_the_device_that_changed_it(po
     );
 }
 
-/// The device id is the client's word: a second sign-in that names the same device must not
-/// get a session that outlives a password change, nor touch the first one's extensions.
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_password_change_ends_extensions_of_another_session_naming_the_same_device(pool: PgPool) {
     let app = setup(pool).await;
@@ -270,7 +265,6 @@ async fn a_password_change_ends_extensions_of_another_session_naming_the_same_de
     let intruder_share = extension(&app, &intruder.access, "share")
         .await
         .expect("intruder share");
-    // Starting the same label from another session leaves the phone's own alone.
     assert_eq!(status_of(&app, &phone_share.access).await, StatusCode::OK);
 
     let response = app

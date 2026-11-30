@@ -1,5 +1,3 @@
-//! The pieces the browser's pages share: the box a list sits in, its header and buttons.
-
 use iced::{
     Alignment, Element, Length, Padding, Rectangle,
     widget::{Column, Row, button, center, container, row, space, text, tooltip},
@@ -18,19 +16,16 @@ pub(super) const LIST_PADDING: Padding = Padding {
     bottom: 0.0,
     left: 16.0,
 };
-/// A list with checkboxes starts closer to the edge, to fit them.
 pub(super) const CHECK_LIST_PADDING: Padding = Padding {
     top: 0.0,
     right: 8.0,
     bottom: 0.0,
     left: 12.0,
 };
-/// The same with no menu column to keep the last column clear of the scrollbar.
 pub(super) const CHECK_LIST_PADDING_WIDE: Padding = Padding {
     right: 20.0,
     ..CHECK_LIST_PADDING
 };
-/// The same for a list without checkboxes.
 pub(super) const LIST_PADDING_WIDE: Padding = Padding {
     right: 20.0,
     ..LIST_PADDING
@@ -73,7 +68,6 @@ const SWITCH_INSET: f32 = 2.0;
 const THUMB: f32 = 16.0;
 pub(crate) const FIELD_PADDING: [f32; 2] = [9.0, 10.0];
 
-/// A hairline across the box.
 pub(super) fn divider<'a, M: 'a>() -> Element<'a, M> {
     container(space())
         .width(Length::Fill)
@@ -82,7 +76,6 @@ pub(super) fn divider<'a, M: 'a>() -> Element<'a, M> {
         .into()
 }
 
-/// `content` in the box that rests on the window, reaching its edges inside the border.
 pub(super) fn list_box<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
     container(content)
         .padding(BOX_PADDING)
@@ -92,7 +85,6 @@ pub(super) fn list_box<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element
         .into()
 }
 
-/// The tinted strip with the column titles, and the hairline under it.
 pub(super) fn header_bar<'a, M: 'a>(cells: Row<'a, M>, padding: Padding) -> Element<'a, M> {
     iced::widget::column![
         container(cells.spacing(COLUMN_GAP).align_y(Alignment::Center))
@@ -105,7 +97,6 @@ pub(super) fn header_bar<'a, M: 'a>(cells: Row<'a, M>, padding: Padding) -> Elem
     .into()
 }
 
-/// A column title.
 pub(super) fn title<'a, M: 'a>(
     label: &str,
     width: impl Into<Length>,
@@ -119,7 +110,6 @@ pub(super) fn title<'a, M: 'a>(
         .into()
 }
 
-/// A cell in the secondary text colour, cut short when it does not fit.
 pub(super) fn muted_cell<'a, M: 'a>(
     content: impl Into<String>,
     width: impl Into<Length>,
@@ -131,8 +121,6 @@ pub(super) fn muted_cell<'a, M: 'a>(
         .into()
 }
 
-/// The three dots of a row, which open its menu hanging from `on_press`'s bounds. `filler` is
-/// never sent: the anchor takes the press, and the button only needs a handler to look enabled.
 pub(super) fn menu_button<'a, M: Clone + 'a>(
     filler: M,
     on_press: impl Fn(Rectangle) -> M + 'a,
@@ -148,7 +136,6 @@ pub(super) fn menu_button<'a, M: Clone + 'a>(
         .into()
 }
 
-/// The empty state of a list.
 pub(super) fn empty<'a, M: 'a>(hint: &'a str) -> Element<'a, M> {
     container(text(hint).style(theme::muted_text))
         .padding(EMPTY_PADDING)
@@ -156,7 +143,6 @@ pub(super) fn empty<'a, M: 'a>(hint: &'a str) -> Element<'a, M> {
         .into()
 }
 
-/// A notice over the page saying what went wrong, with what can be done about it.
 pub(crate) fn alert_error<'a, M: 'a>(
     icon: Icon,
     message: impl text::IntoFragment<'a>,
@@ -165,7 +151,6 @@ pub(crate) fn alert_error<'a, M: 'a>(
     alert(icon, Tint::Danger, message, action, theme::alert_error)
 }
 
-/// A notice over the page saying how something went.
 pub(super) fn alert_info<'a, M: 'a>(
     icon: Icon,
     message: impl text::IntoFragment<'a>,
@@ -174,7 +159,6 @@ pub(super) fn alert_info<'a, M: 'a>(
     alert(icon, Tint::Accent, message, action, theme::alert_info)
 }
 
-/// A notice over the page with more in it than a line, such as how a long job goes.
 pub(super) fn notice_info<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
     container(content)
         .padding(ALERT_PADDING)
@@ -240,7 +224,6 @@ fn sized<'a, M: Clone + 'a>(
         .into()
 }
 
-/// A flat button.
 pub(super) fn ghost<'a, M: Clone + 'a>(
     icon: Option<Icon>,
     label: impl text::IntoFragment<'a>,
@@ -250,7 +233,6 @@ pub(super) fn ghost<'a, M: Clone + 'a>(
     sized(icon, label, theme::tool, GHOST_PADDING_X, message)
 }
 
-/// A flat button showing only `icon`, named by a tooltip below it.
 pub(super) fn ghost_icon<'a, M: Clone + 'a>(
     icon: Icon,
     label: &'a str,
@@ -274,7 +256,6 @@ pub(super) fn ghost_icon<'a, M: Clone + 'a>(
     .into()
 }
 
-/// A page's top line: `Loading…` while it loads, then `button`.
 pub(super) fn page_action<'a, M: 'a>(loading: bool, button: Element<'a, M>) -> Element<'a, M> {
     row![
         text(if loading { "Loading…" } else { "" }).style(theme::muted_text),
@@ -285,7 +266,6 @@ pub(super) fn page_action<'a, M: 'a>(loading: bool, button: Element<'a, M>) -> E
     .into()
 }
 
-/// A flat button for something destructive.
 pub(super) fn ghost_danger<'a, M: Clone + 'a>(
     icon: Icon,
     label: impl text::IntoFragment<'a>,
@@ -300,7 +280,6 @@ pub(super) fn ghost_danger<'a, M: Clone + 'a>(
     )
 }
 
-/// An outlined button.
 pub(crate) fn outlined<'a, M: Clone + 'a>(
     icon: Option<Icon>,
     label: impl text::IntoFragment<'a>,
@@ -310,7 +289,6 @@ pub(crate) fn outlined<'a, M: Clone + 'a>(
     sized(icon, label, theme::secondary, OUTLINED_PADDING_X, message)
 }
 
-/// A small outlined button, inside a row or a notice.
 pub(super) fn small_outlined<'a, M: Clone + 'a>(
     label: impl text::IntoFragment<'a>,
     message: Option<M>,
@@ -321,7 +299,6 @@ pub(super) fn small_outlined<'a, M: Clone + 'a>(
         .into()
 }
 
-/// A small outlined button with an icon.
 pub(super) fn small_outlined_icon<'a, M: Clone + 'a>(
     icon: Icon,
     label: impl text::IntoFragment<'a>,
@@ -339,7 +316,6 @@ pub(super) fn small_outlined_icon<'a, M: Clone + 'a>(
     .into()
 }
 
-/// A small button for something destructive.
 pub(super) fn small_danger<'a, M: Clone + 'a>(
     label: impl text::IntoFragment<'a>,
     message: Option<M>,
@@ -350,7 +326,6 @@ pub(super) fn small_danger<'a, M: Clone + 'a>(
         .into()
 }
 
-/// The button that carries out a dialog.
 pub(crate) fn primary<'a, M: Clone + 'a>(
     icon: Option<Icon>,
     label: impl text::IntoFragment<'a>,
@@ -360,7 +335,6 @@ pub(crate) fn primary<'a, M: Clone + 'a>(
     sized(icon, label, theme::primary, OUTLINED_PADDING_X, message)
 }
 
-/// The button that carries out a dialog doing something destructive.
 pub(super) fn danger<'a, M: Clone + 'a>(
     label: impl text::IntoFragment<'a>,
     message: Option<M>,
@@ -368,7 +342,6 @@ pub(super) fn danger<'a, M: Clone + 'a>(
     sized(None, label, theme::danger, OUTLINED_PADDING_X, message)
 }
 
-/// The title of a dialog.
 pub(super) fn dialog_title<'a, M: 'a>(title: impl text::IntoFragment<'a>) -> Element<'a, M> {
     text(title)
         .size(DIALOG_TITLE_SIZE)
@@ -376,7 +349,6 @@ pub(super) fn dialog_title<'a, M: 'a>(title: impl text::IntoFragment<'a>) -> Ele
         .into()
 }
 
-/// A dialog of `lines`, closed by the `buttons` on its last line.
 pub(super) fn dialog<'a, M: 'a>(
     width: f32,
     lines: Column<'a, M>,
@@ -385,7 +357,6 @@ pub(super) fn dialog<'a, M: 'a>(
     dialog_with_aside(width, lines, None, buttons)
 }
 
-/// The title of a dialog with a line about it below.
 pub(super) fn dialog_head<'a, M: 'a>(
     title: impl text::IntoFragment<'a>,
     subtitle: impl text::IntoFragment<'a>,
@@ -400,8 +371,6 @@ pub(super) fn dialog_head<'a, M: 'a>(
     .into()
 }
 
-/// A dialog like [`dialog`] with `aside`, such as a secondary action, at the start of its last
-/// line.
 pub(super) fn dialog_with_aside<'a, M: 'a>(
     width: f32,
     lines: Column<'a, M>,
@@ -421,7 +390,6 @@ pub(super) fn dialog_with_aside<'a, M: 'a>(
         .into()
 }
 
-/// `input` with the `label` above it and, if any, a `hint` below.
 pub(crate) fn field<'a, M: 'a>(
     label: impl text::IntoFragment<'a>,
     input: impl Into<Element<'a, M>>,
@@ -433,7 +401,6 @@ pub(crate) fn field<'a, M: 'a>(
         .into()
 }
 
-/// A small primary button.
 pub(super) fn small_primary<'a, M: Clone + 'a>(
     icon: Icon,
     label: impl text::IntoFragment<'a>,
@@ -451,7 +418,6 @@ pub(super) fn small_primary<'a, M: Clone + 'a>(
     .into()
 }
 
-/// An on/off switch, which sends `message` when flipped; with `None` it cannot be flipped.
 pub(super) fn switch<'a, M: Clone + 'a>(on: bool, message: Option<M>) -> Element<'a, M> {
     let thumb = container(space())
         .width(THUMB)

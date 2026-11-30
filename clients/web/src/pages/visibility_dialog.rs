@@ -1,5 +1,3 @@
-//! Choosing who can see one of the user's devices and send files to it.
-
 use leptos::{prelude::*, task::spawn_local};
 
 use client_core::{
@@ -19,7 +17,6 @@ use crate::{
 const VISIBILITY_GROUP: &str = "device-visibility";
 const PICKER_ID: &str = "visibility-users";
 
-/// Asks who can see `device`; `on_close` gets whether a new setting was saved.
 #[component]
 pub fn VisibilityDialog(device: Device, auth: Auth, on_close: Callback<bool>) -> impl IntoView {
     let id = device.id;
@@ -46,7 +43,6 @@ pub fn VisibilityDialog(device: Device, auth: Auth, on_close: Callback<bool>) ->
             }
         });
     };
-    // Visible to specific users with nobody picked would be the same as only you.
     let can_save = move || {
         !saving.get() && (choice.get() != DeviceVisibility::Users || !picked.read().is_empty())
     };
@@ -143,7 +139,6 @@ pub fn VisibilityDialog(device: Device, auth: Auth, on_close: Callback<bool>) ->
     }
 }
 
-/// The users picked so far, each removable, and the button that picks more.
 #[component]
 fn UserChips(
     picked: RwSignal<Vec<UserRef>>,

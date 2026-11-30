@@ -10,22 +10,16 @@ use super::{
     model::{Base, RemoteNode},
 };
 
-/// The sync state shown on a file or folder; nodes outside every mapping have none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Badge {
     Synced,
     Pending,
     Problem,
-    /// Set to not sync by the user.
     Disabled,
 }
 
-/// The badges of all nodes, with Home's under `None`.
 pub type Badges = HashMap<Option<NodeId>, Badge>;
 
-/// Works out every badge: synced nodes are [`Badge::Synced`] once recorded, nodes with
-/// work ahead are [`Badge::Pending`] and failed ones [`Badge::Problem`]. A folder shows the
-/// worst state of anything inside it, and so do the mapped folders and Home.
 pub fn badges(
     layout: &Layout,
     nodes: &HashMap<NodeId, RemoteNode>,
@@ -68,7 +62,6 @@ pub fn badges(
     for path in problems {
         raise(&mut badges, path, Badge::Problem);
     }
-    // Up the parents, a folder outside every mapping above a mapped one gets no badge.
     badges.retain(|id, _| match id {
         Some(id) => {
             layout.paths.contains_key(id) || layout.folders.values().any(|f| *f == Some(*id))
@@ -81,7 +74,6 @@ pub fn badges(
     badges
 }
 
-/// The node standing for `path`, or for the nearest folder above it that has one.
 fn owner(layout: &Layout, path: &Path) -> Option<Option<NodeId>> {
     if let Some(node) = layout.entries.get(path) {
         return Some(Some(node.id));
@@ -91,7 +83,6 @@ fn owner(layout: &Layout, path: &Path) -> Option<Option<NodeId>> {
         .find_map(|parent| layout.folders.get(parent).copied())
 }
 
-/// The ids of the recorded bases.
 pub fn based(bases: &[Base]) -> HashSet<NodeId> {
     bases.iter().map(|base| base.node).collect()
 }

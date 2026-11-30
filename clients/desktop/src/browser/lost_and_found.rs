@@ -1,10 +1,7 @@
-//! What Lost & Found holds, which decides whether the sidebar offers it.
-
 use std::collections::HashSet;
 
 use protocol::{Event, Node, NodeId};
 
-/// The direct children of Lost & Found, kept current from the server events.
 #[derive(Debug)]
 pub struct LostAndFound {
     id: NodeId,
@@ -23,17 +20,14 @@ impl LostAndFound {
         self.id
     }
 
-    /// Whether it holds anything: only then does the sidebar show it.
     pub fn has_files(&self) -> bool {
         !self.children.is_empty()
     }
 
-    /// Takes in a fetched listing of Lost & Found.
     pub fn loaded(&mut self, children: &[Node]) {
         self.children = children.iter().map(|node| node.id).collect();
     }
 
-    /// Applies a server event; returns whether the listing has to be fetched again.
     pub fn apply(&mut self, event: &Event) -> bool {
         match event {
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {

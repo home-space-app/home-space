@@ -1,5 +1,3 @@
-//! The vault key and what unlocks it: security keys, phones and the recovery key.
-
 use uuid::Uuid;
 
 use db::{
@@ -15,8 +13,6 @@ use super::{VaultService, check_wrapped};
 use crate::AccountError;
 
 impl VaultService {
-    /// The user's vault, with its devices when `devices`; `NotFound` before they enabled a
-    /// key or a recovery key.
     pub async fn vault(&self, user: UserId, devices: bool) -> Result<Vault, AccountError> {
         let stored = self
             .db
@@ -26,8 +22,6 @@ impl VaultService {
         Ok(vault_of(stored))
     }
 
-    /// Enables a folder key or sets the recovery key, for the user of `session`. A folder key's
-    /// `rp_id` must be a host `own_host` accepts, where the tenant's pages are.
     pub async fn add_unlocker(
         &self,
         user: UserId,
@@ -88,7 +82,6 @@ impl VaultService {
             .ok_or(AccountError::NotFound)
     }
 
-    /// Removes an unlocker; refused while it is the last one of protected folders.
     pub async fn remove_unlocker(
         &self,
         user: UserId,
@@ -104,7 +97,6 @@ impl VaultService {
         Ok(())
     }
 
-    /// Replaces the vault key, with everything wrapped under the new one.
     pub async fn rotate(
         &self,
         user: UserId,
@@ -160,7 +152,6 @@ impl VaultService {
             other => other?,
         };
         tracing::info!(user = %user, "vault key rotated");
-        // Each security-key folder's secret is wrapped anew, under the next epoch.
         for folder in self.db.protected_folders(user).await? {
             if request
                 .folders
@@ -174,7 +165,6 @@ impl VaultService {
     }
 }
 
-/// The folder key `request` enables, once each of its fields is there and fits.
 fn folder_key<'a>(
     request: &'a AddUnlocker,
     own_host: impl Fn(&str) -> bool,
@@ -221,7 +211,6 @@ fn folder_key<'a>(
     })
 }
 
-/// The phone's key `request` enables, once each of its fields is there and fits.
 fn device_key(request: &AddUnlocker) -> Result<DeviceKey<'_>, AccountError> {
     let missing = |field| {
         AccountError::invalid(

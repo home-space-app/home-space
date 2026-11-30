@@ -1,7 +1,3 @@
-//! Two-factor sign-in in the user's settings: the authenticator app, sign-in and folder keys
-//! (in `keys`), and the recovery codes. A user linked to the identity provider has only their
-//! folder keys here: the provider keeps the rest.
-
 use leptos::{ev::SubmitEvent, prelude::*, task::spawn_local};
 use qrcode::{QrCode, render::svg};
 
@@ -17,29 +13,20 @@ mod keys;
 
 use keys::{FolderKeysSection, KeysSection};
 
-/// Few enough recovery codes left to suggest making new ones.
 pub const FEW_RECOVERY_CODES: u32 = 3;
-/// What the provider is called until the server names it.
 const SOME_PROVIDER: &str = "your identity provider";
 
-/// Where the card is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Step {
-    /// Showing whether the app is on.
     Overview,
-    /// A new app's secret, waiting for its first code.
     Adding(TotpEnrolment),
-    /// Recovery codes to write down, shown once.
     Codes(Vec<String>),
 }
 
-/// Whether the server offers two-factor sign-in. A user linked to the identity provider is
-/// shown that the provider keeps theirs, beside their folder keys.
 pub fn offered(auth: Auth) -> bool {
     auth.user.get().is_some() && session::client().supports(features::TWO_FACTOR)
 }
 
-/// Where a user linked to the identity provider manages how they sign in.
 fn managed_by(provider: Option<&str>) -> String {
     format!(
         "Signed in through {}. Your sign-in, two-factor and passkeys are managed there.",
@@ -167,7 +154,6 @@ pub fn SecurityCard(auth: Auth) -> impl IntoView {
     }
 }
 
-/// Whether the authenticator app is set up, with the button to add or remove it.
 #[component]
 fn AppSection(
     on: Signal<bool>,
@@ -227,7 +213,6 @@ fn AppSection(
     }
 }
 
-/// What the card asks the server for.
 #[derive(Clone)]
 enum Action {
     Start,
@@ -237,11 +222,8 @@ enum Action {
 }
 
 impl Action {
-    /// Runs it, asking the user to confirm it is them when the server wants that. The step
-    /// to show next, or `None` when they cancelled.
     async fn run(self, reconfirm: Reconfirm) -> Result<Option<Step>, ApiError> {
         let client = session::client();
-        // Confirming an app on an account that has a key already brings no new codes.
         let codes = |RecoveryCodes { codes }| {
             if codes.is_empty() {
                 Step::Overview
@@ -270,7 +252,6 @@ impl Action {
     }
 }
 
-/// The new app's QR code and secret, and the field for its first code.
 #[component]
 fn AddApp(
     enrolment: TotpEnrolment,
@@ -319,7 +300,6 @@ fn AddApp(
     }
 }
 
-/// Recovery codes, shown once, with ways to keep them.
 #[component]
 fn ShowCodes(codes: Vec<String>, done: impl Fn() + Copy + 'static) -> impl IntoView {
     let text = codes.join("\n");
@@ -356,7 +336,6 @@ fn ShowCodes(codes: Vec<String>, done: impl Fn() + Copy + 'static) -> impl IntoV
     }
 }
 
-/// How many recovery codes are left, as a sentence.
 pub fn recovery_left(left: u32) -> String {
     match left {
         0 => "No recovery codes left. Make new ones so you can still sign in if you lose your devices."
@@ -366,7 +345,6 @@ pub fn recovery_left(left: u32) -> String {
     }
 }
 
-/// The key in groups of four, as apps show them, so it is easier to type.
 fn grouped(secret: &str) -> String {
     secret
         .as_bytes()
@@ -376,8 +354,6 @@ fn grouped(secret: &str) -> String {
         .join(" ")
 }
 
-/// The QR code of `uri` as SVG markup for the page, without the XML declaration a file
-/// would start with.
 fn qr_svg(uri: &str) -> String {
     let Ok(code) = QrCode::new(uri.as_bytes()) else {
         return String::new();

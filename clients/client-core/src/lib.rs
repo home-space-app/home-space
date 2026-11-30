@@ -1,5 +1,3 @@
-//! UI-agnostic logic shared by the web and desktop clients.
-
 pub mod accounts;
 pub mod app_link;
 pub mod duplicates;

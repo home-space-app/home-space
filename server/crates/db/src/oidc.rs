@@ -3,19 +3,15 @@ use time::OffsetDateTime;
 
 use crate::{Db, DbError, TenantId};
 
-/// A sign-in sent to the identity provider that has not come back yet.
 #[derive(Clone, Debug, FromRow)]
 pub struct OidcPending {
     pub nonce: String,
     pub idp_pkce_verifier: String,
-    /// Where the client wants to be sent once the sign-in is done.
     pub client_redirect: String,
-    /// S256 challenge of the verifier the client will present when exchanging its code.
     pub client_challenge: String,
 }
 
 impl Db {
-    /// Remembers a sign-in to `tenant` until the provider sends the user back.
     pub async fn insert_oidc_pending(
         &self,
         tenant: TenantId,
@@ -41,8 +37,6 @@ impl Db {
         Ok(())
     }
 
-    /// Removes and returns an unexpired pending sign-in to `tenant`, so a `state` works only
-    /// once. One sent from another tenant is left alone and not returned.
     pub async fn take_oidc_pending(
         &self,
         tenant: TenantId,
@@ -60,9 +54,6 @@ impl Db {
         Ok(pending)
     }
 
-    /// Deletes expired pending sign-ins, browser sign-ins, login codes and sign-ins waiting for a
-    /// second factor, returning how many
-    /// were removed.
     pub async fn prune_sign_ins(&self) -> Result<u64, DbError> {
         let mut removed = 0;
         for query in [

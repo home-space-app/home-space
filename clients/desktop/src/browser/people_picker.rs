@@ -1,6 +1,3 @@
-//! The panel that picks people on the server: a search box over everyone, each with a
-//! checkbox. The browser floats it over the dialog it opens from.
-
 use iced::{
     Alignment, Element, Length,
     widget::{button, column, container, row, scrollable, space, text, text_input},
@@ -15,7 +12,6 @@ use crate::{
     theme,
 };
 
-/// How wide the panel is unless what it opens from is wider.
 pub const MIN_WIDTH: f32 = 300.0;
 const LIST_HEIGHT: f32 = 180.0;
 const PADDING: f32 = 6.0;
@@ -32,20 +28,16 @@ const SEARCH_PEOPLE: &str = "Search people";
 const NOBODY_MATCHES: &str = "Nobody else matches.";
 const SERVER_ONLY: &str = "Only accounts on this server are listed.";
 
-/// What the picker lists and how it answers.
 pub struct Picker<'a, M> {
     pub users: &'a [UserRef],
     pub query: &'a str,
-    /// The id of the search box, to focus it when the picker opens.
     pub search_id: &'static str,
     pub width: f32,
     pub on_query: fn(String) -> M,
-    /// Picks a user, or takes back one picked.
     pub on_toggle: fn(UserRef) -> M,
 }
 
 impl<'a, M: Clone + 'a> Picker<'a, M> {
-    /// The panel, with the users `picked` says are picked checked.
     pub fn view(self, picked: impl Fn(UserId) -> bool) -> Element<'a, M> {
         let shown = matching(self.users, self.query);
         let rows: Element<'a, M> = if shown.is_empty() {

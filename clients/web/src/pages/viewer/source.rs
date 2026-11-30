@@ -1,7 +1,3 @@
-//! Where the file a viewer shows comes from: one of the user's own files, one shared with
-//! them, or a file of a protected folder, decrypted in the page. The PDF and video viewers read
-//! any of them the same way.
-
 use protocol::{NodeId, TicketRequest};
 use uuid::Uuid;
 
@@ -18,7 +14,6 @@ pub(super) enum Source {
         share: Uuid,
         node: NodeId,
     },
-    /// File `node`, of `size` bytes as stored, in the unlocked protected folder `folder`.
     Protected {
         folder: NodeId,
         node: NodeId,
@@ -27,7 +22,6 @@ pub(super) enum Source {
 }
 
 impl Source {
-    /// The file's whole content, through a single-use download ticket.
     pub(super) async fn bytes(self, auth: Auth) -> Result<Vec<u8>, String> {
         let request = match self {
             Self::Own(node_id) => TicketRequest::Download { node_id },
@@ -43,9 +37,6 @@ impl Source {
         fetch_bytes(&url).await.map_err(|err| download_failed(&err))
     }
 
-    /// A URL a player can fetch the file from in as many range requests as it needs, until the
-    /// stream ticket in it expires. A protected folder's file is decrypted whole into a `blob:`
-    /// URL instead, revoked when the folder locks.
     pub(super) async fn stream_url(self, auth: Auth) -> Result<String, String> {
         let request = match self {
             Self::Own(node_id) => TicketRequest::Stream { node_id },
@@ -55,7 +46,6 @@ impl Source {
             },
             Self::Protected { folder, .. } => {
                 let plain = self.bytes(auth).await?;
-                // Without a type: the player tells the format from the bytes.
                 let url = protected::untyped_blob_url(&plain)
                     .ok_or_else(|| "The video could not be loaded.".to_owned())?;
                 protected::vault().keep_url(folder, url.clone());
@@ -83,7 +73,6 @@ impl Source {
     }
 }
 
-/// "… is too large to show here", for content over the viewer's limit.
 pub(super) fn too_large(name: &str) -> String {
     format!("{name} is too large to show here. Download it to open it.")
 }

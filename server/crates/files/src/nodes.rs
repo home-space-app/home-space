@@ -1,5 +1,3 @@
-//! A user's folders and files: creating, storing, reading, renaming and moving them.
-
 use bytes::Bytes;
 use futures_util::Stream;
 use time::OffsetDateTime;
@@ -15,9 +13,6 @@ use crate::{
     emitted, tree,
 };
 
-/// A file to store with [`NodeService::upload`]: in `parent` (the root when `None`) as `name`.
-/// A missing `content_type` is guessed from the name; `modified_at` is when the content last
-/// changed, if the client knows.
 #[derive(Clone, Copy, Debug)]
 pub struct NewFile<'a> {
     pub parent: Option<NodeId>,
@@ -26,7 +21,6 @@ pub struct NewFile<'a> {
     pub modified_at: Option<OffsetDateTime>,
 }
 
-/// A user's folders and files.
 #[derive(Clone, Debug)]
 pub struct NodeService {
     pub(crate) content: ContentStore,
@@ -37,15 +31,12 @@ impl NodeService {
         Self { content }
     }
 
-    /// The same service, recording `device` as the maker of the changes made through it.
     pub(crate) fn acting(&self, device: Option<Uuid>) -> Self {
         Self {
             content: self.content.acting(device),
         }
     }
 
-    /// What changed in `owner`'s tree after the journal position `since`, `limit` changes at
-    /// most; [`FilesError::ChangesPruned`] once those changes are no longer kept.
     pub async fn changes(
         &self,
         owner: UserId,
@@ -58,12 +49,10 @@ impl NodeService {
         }
     }
 
-    /// The largest file a single upload may hold.
     pub fn max_upload_bytes(&self) -> u64 {
         self.content.max_upload_bytes
     }
 
-    /// Creates a folder under `parent` (or at the root).
     pub async fn create_folder(
         &self,
         actor: Actor,
@@ -75,11 +64,6 @@ impl NodeService {
             .await
     }
 
-    /// Stores a file streamed from `body`.
-    ///
-    /// A new name creates the file, identical content under an existing name changes nothing,
-    /// and different content becomes a new version of the existing file. Content last changed
-    /// at `modified_at`, before the existing file, is kept as one of its versions instead.
     pub async fn upload<S>(
         &self,
         actor: Actor,
@@ -94,9 +78,6 @@ impl NodeService {
             .await
     }
 
-    /// Replaces the content of an existing file; different content becomes a new version, or
-    /// an older one when it was last changed before the current content. A missing content type
-    /// is guessed from the file's name.
     pub async fn replace_content<S>(
         &self,
         actor: Actor,
@@ -113,7 +94,6 @@ impl NodeService {
             .await
     }
 
-    /// Opens a file for download.
     pub async fn download(
         &self,
         owner: UserId,
@@ -128,7 +108,6 @@ impl NodeService {
         }
     }
 
-    /// Returns a node's predefined properties.
     pub async fn properties(
         &self,
         owner: UserId,
@@ -137,17 +116,14 @@ impl NodeService {
         Ok(self.content.db.node_properties(owner, id).await?)
     }
 
-    /// Returns a node's metadata.
     pub async fn get(&self, owner: UserId, id: NodeId) -> Result<Node, FilesError> {
         Ok(self.content.db.get_node(owner, id).await?)
     }
 
-    /// Lists the ancestors of a node from the root down to its parent.
     pub async fn ancestors(&self, owner: UserId, id: NodeId) -> Result<Vec<Node>, FilesError> {
         Ok(self.content.db.list_ancestors(owner, id).await?)
     }
 
-    /// Lists a folder (or the root when `parent` is `None`).
     pub async fn list(
         &self,
         owner: UserId,
@@ -156,7 +132,6 @@ impl NodeService {
         Ok(self.content.db.list_children(owner, parent).await?)
     }
 
-    /// Renames and/or moves a node.
     pub async fn update(
         &self,
         actor: Actor,
@@ -168,8 +143,6 @@ impl NodeService {
             .await
     }
 
-    /// Moves several nodes into `parent` (the root when `None`). Folders merge into
-    /// same-named folders; `on_conflict` decides what happens to files whose name is taken.
     pub async fn move_nodes(
         &self,
         actor: Actor,

@@ -1,15 +1,9 @@
-//! The rules of the tree that need no database: names for clashing files and folders, when
-//! content is new, and what a file holds after another is merged into it.
-
 use db::{FileState, NewContent, Node};
 use protocol::rules::MAX_NODE_NAME_CHARS;
 use time::OffsetDateTime;
 
-/// A longer "extension" is not one, and is not kept apart when a number is added to a name.
 const MAX_NUMBERED_EXTENSION: usize = 32;
 
-/// The file name `name` with a number before its extension, still within the limit on names:
-/// `IMG_1.HEIC` becomes `IMG_1 (2).HEIC`.
 pub(crate) fn numbered_file_name(name: &str, number: u32) -> String {
     let (stem, extension) = match name.rfind('.') {
         Some(dot) if dot > 0 && name.len() - dot <= MAX_NUMBERED_EXTENSION => name.split_at(dot),
@@ -21,7 +15,6 @@ pub(crate) fn numbered_file_name(name: &str, number: u32) -> String {
     format!("{stem}{suffix}")
 }
 
-/// The folder name `name`, or `name (n)` for n > 0.
 pub(crate) fn numbered_folder_name(name: &str, number: usize) -> String {
     if number == 0 {
         name.to_owned()
@@ -30,13 +23,10 @@ pub(crate) fn numbered_folder_name(name: &str, number: usize) -> String {
     }
 }
 
-/// Whether `file` already holds content of `size` bytes hashing to `sha256`.
 pub(crate) fn same_content(file: &Node, size: i64, sha256: Option<&[u8]>) -> bool {
     file.size == size && file.sha256.as_deref() == sha256
 }
 
-/// `content` with a client time in the future counted as `now`: such a time would win every
-/// later conflict.
 pub(crate) fn not_after(content: NewContent, now: OffsetDateTime) -> NewContent {
     NewContent {
         modified_at: content.modified_at.map(|at| at.min(now)),
@@ -44,20 +34,14 @@ pub(crate) fn not_after(content: NewContent, now: OffsetDateTime) -> NewContent 
     }
 }
 
-/// What becomes of content stored in an existing file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ContentFate {
-    /// It is the content the file holds already; nothing changes.
     Unchanged,
-    /// It was changed before the current content, at this time, so it is kept as a version
-    /// and the current content stays current. Neither side is lost.
     Older(OffsetDateTime),
-    /// It becomes current, and the previous content a version.
     Current,
 }
 
 impl ContentFate {
-    /// The fate of `content` stored in `file`.
     pub(crate) fn of(file: &Node, content: &NewContent) -> Self {
         if same_content(file, content.size, Some(&content.sha256)) {
             Self::Unchanged
@@ -70,21 +54,14 @@ impl ContentFate {
     }
 }
 
-/// How file `source` is merged into the same-named file `dest` it is moved onto.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FileMerge {
-    /// Whether both hold the same content, so no version is added.
     pub(crate) identical: bool,
-    /// How much the version numbers of `source` are raised to follow those of `dest`.
     pub(crate) version_offset: i32,
-    /// What `dest` holds afterwards.
     pub(crate) state: FileState,
 }
 
 impl FileMerge {
-    /// The newer content of the two stays current. `dest` keeps its history and gains that of
-    /// `source` after it; with different content its current content becomes a version first.
-    /// The merged file was created when the older one was and changed when the newer one was.
     pub(crate) fn of(source: &Node, dest: &Node) -> Self {
         let identical = same_content(dest, source.size, source.sha256.as_deref());
         let (version_offset, version, current) = if identical {

@@ -1,7 +1,3 @@
-//! Starting the app at login, in the tray (`--background`). On Linux an XDG autostart entry, or
-//! inside Flatpak the Background portal, which writes that entry for the sandbox. On macOS a
-//! launch agent of the user's, which System Settings lists under Login Items.
-
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::{
     io::ErrorKind,
@@ -11,23 +7,17 @@ use std::{
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::atomic_file;
 
-/// Whether this system can start the app at login.
 pub const SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 
-/// The argument that starts the app with no window, in the tray.
 pub const BACKGROUND_ARG: &str = "--background";
 
-/// Starts the app at login, or stops doing so with `false`.
 pub async fn set(enabled: bool) -> Result<(), String> {
     imp::set(enabled).await
 }
 
-/// The file that marks a folder as a cache, which cargo writes into its target folder.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const CACHE_DIR_TAG: &str = "CACHEDIR.TAG";
 
-/// The running executable, to start at login. A build in a cargo target folder (`cargo run`) is
-/// refused: it would be started at every login from there until the folder is cleaned.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn installed_exe() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|err| err.to_string())?;
@@ -40,7 +30,6 @@ fn installed_exe() -> Result<PathBuf, String> {
     }
 }
 
-/// The cache folder, such as cargo's target folder, that `exe` is in.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn build_dir(exe: &Path) -> Option<&Path> {
     exe.ancestors()
@@ -48,7 +37,6 @@ fn build_dir(exe: &Path) -> Option<&Path> {
         .find(|dir| dir.join(CACHE_DIR_TAG).is_file())
 }
 
-/// Writes `contents` to the file at `path`, or removes the file with `None`.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn write_file(path: &Path, contents: Option<String>) -> Result<(), String> {
     let Some(contents) = contents else {

@@ -1,5 +1,3 @@
-//! One group of identical files: a summary row that expands into a row per copy.
-
 use std::collections::HashSet;
 
 use leptos::prelude::*;

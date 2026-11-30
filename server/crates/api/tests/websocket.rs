@@ -33,7 +33,6 @@ async fn sign_in_from(app: &TestApp, username: &str, device: Uuid) -> String {
     sign_in_with_refresh(app, username, device).await.0
 }
 
-/// Signs in on `device`, returning the access and the refresh token.
 async fn sign_in_with_refresh(app: &TestApp, username: &str, device: Uuid) -> (String, String) {
     app.auth.create_user(username, PASSWORD).await.ok();
     let response = app
@@ -85,7 +84,6 @@ async fn last_seen(app: &TestApp, token: &str) -> OffsetDateTime {
     OffsetDateTime::parse(seen, &Rfc3339).expect("rfc3339")
 }
 
-/// Waits for `check` to hold, since the server handles a socket's open and close on its own.
 async fn eventually<F: Future<Output = bool>>(mut check: impl FnMut() -> F) -> bool {
     for _ in 0..POLLS {
         if check().await {
@@ -205,7 +203,6 @@ async fn a_hello_whose_device_could_not_be_registered_is_retried_at_the_next_pin
         .execute(&pool)
         .await
         .expect("accept devices");
-    // The socket answers pings meanwhile, as a client would; the next one registers it.
     let registered = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             tokio::select! {
@@ -285,8 +282,6 @@ async fn other_sockets_of_the_user_hear_a_device_come_online(pool: PgPool) {
     assert_eq!(next_text(&mut browser).await["type"], "devices_changed");
 }
 
-/// Reads `socket` until the server closes it, failing on any file event on the way: once its
-/// session has ended, the socket must not deliver the user's files.
 async fn closes_for_ended_session(socket: &mut Socket) {
     loop {
         let message = tokio::time::timeout(SHORT_WAIT * 10, socket.next())
@@ -444,7 +439,6 @@ async fn a_socket_opened_with_a_ticket_closes_when_its_session_ends(pool: PgPool
     closes_for_ended_session(&mut socket).await;
 }
 
-/// Sockets one user may have open; the same number as in the websocket route.
 const MAX_SOCKETS: usize = 32;
 
 async fn try_connect(addr: SocketAddr, token: &str) -> Option<Socket> {
@@ -469,7 +463,6 @@ async fn a_user_can_open_only_so_many_sockets(pool: PgPool) {
         sockets.push(connect(addr, &alice).await);
     }
     assert!(try_connect(addr, &alice).await.is_none());
-    // Another user is not held up, and a closed socket makes room again.
     connect(addr, &bob).await;
     sockets
         .pop()

@@ -1,10 +1,3 @@
-//! Live events from the server, while the app is in front.
-//!
-//! The apps open a stream when they come to the front and stop it when they leave: iOS suspends
-//! a backgrounded app within seconds and Android cuts its network, so a socket kept across that
-//! would die without either end noticing. Every connection, the first included, is followed by
-//! [`LiveEvent::Resync`], since whatever is shown may have changed while no socket was open.
-
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -25,17 +18,12 @@ use crate::{CoreClient, RUNTIME};
 
 const MIN_RETRY: Duration = Duration::from_secs(1);
 const MAX_RETRY: Duration = Duration::from_secs(30);
-/// How long connecting, TLS and the upgrade may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// The server pings every 15 seconds, so this long without a frame means the connection is
-/// dead even though no error came, as after switching between Wi-Fi and mobile data.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(45);
-/// A connection that lasted this long counts as working, and the next retry starts quickly again.
 const STABLE_AFTER: Duration = Duration::from_secs(20);
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-/// The same certificate checks as the rest of the client: the platform's own.
 static TLS: LazyLock<Option<Arc<ClientConfig>>> = LazyLock::new(|| {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     ClientConfig::builder_with_provider(provider)
@@ -45,28 +33,19 @@ static TLS: LazyLock<Option<Arc<ClientConfig>>> = LazyLock::new(|| {
         .ok()
 });
 
-/// What the server pushed, as much of it as the apps act on.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum LiveEvent {
-    /// A file or folder was created, changed, moved or deleted. `parent_id` is the folder it is
-    /// in now (`None` for Home), or was in when deleted. A shown folder that lists `id` or is
-    /// `parent_id` needs reloading; a moved node may have left the shown folder.
     NodeChanged {
         id: String,
         parent_id: Option<String>,
     },
-    /// Files entered or left the recycle bin.
     TrashChanged,
-    /// A device of the user came online, went offline, or was renamed or signed out.
     DevicesChanged,
-    /// A transfer arrived for the user, or one they sent or received changed: reload the lists.
     TransfersChanged,
-    /// Events may have been missed: reload whatever is shown.
     Resync,
 }
 
 impl LiveEvent {
-    /// The event the apps are told about.
     fn from_event(event: Event) -> Option<Self> {
         Some(match event {
             Event::NodeCreated { node } | Event::NodeUpdated { node } => Self::NodeChanged {
@@ -79,7 +58,6 @@ impl LiveEvent {
             },
             Event::TrashChanged => Self::TrashChanged,
             Event::DevicesChanged => Self::DevicesChanged,
-            // What a protected folder shows changes as a whole: the apps fetch it all again.
             Event::Resync | Event::ProtectionChanged { .. } => Self::Resync,
             Event::TransferReceived { .. } | Event::TransferChanged { .. } => {
                 Self::TransfersChanged
@@ -88,17 +66,12 @@ impl LiveEvent {
     }
 }
 
-/// Told what the server pushes.
-///
-/// Called on a background thread, so hand it to the UI thread. It must not throw.
 #[uniffi::export(with_foreign)]
 pub trait EventsListener: Send + Sync {
     fn event(&self, event: LiveEvent);
-    /// The session ended; no further events come. Sign the user out.
     fn session_ended(&self);
 }
 
-/// A running stream of live events; it ends on [`stop`](Self::stop) or when dropped.
 #[derive(uniffi::Object)]
 pub struct EventStream {
     stop: watch::Sender<bool>,
@@ -106,7 +79,6 @@ pub struct EventStream {
 
 #[uniffi::export]
 impl EventStream {
-    /// Closes the socket and stops reconnecting. Stopping twice does nothing.
     pub fn stop(&self) {
         self.stop.send_replace(true);
     }
@@ -120,8 +92,6 @@ impl Drop for EventStream {
 
 #[uniffi::export]
 impl CoreClient {
-    /// Starts passing live events to `listener` until the stream is stopped or the session
-    /// ends. Start it when the app comes to the front and stop it when the app leaves.
     pub fn listen_events(&self, listener: Arc<dyn EventsListener>) -> Arc<EventStream> {
         let (stop, stopped) = watch::channel(false);
         RUNTIME.spawn(run(self.inner.clone(), listener, stopped));
@@ -172,13 +142,10 @@ async fn run(
     }
 }
 
-/// Resolves once the stream is stopped. The guard `wait_for` returns is dropped here, since it
-/// may not be held across an await.
 async fn stopping(stopped: &mut watch::Receiver<bool>) {
     let _ = stopped.wait_for(|stop| *stop).await;
 }
 
-/// Opens the socket and sends the hello naming this device; `None` when either fails.
 async fn connect(client: &api_client::Client, url: &str) -> Option<Socket> {
     let connector = TLS.clone().map(Connector::Rustls);
     let mut request = url.into_client_request().ok()?;
@@ -200,7 +167,6 @@ async fn connect(client: &api_client::Client, url: &str) -> Option<Socket> {
     Some(socket)
 }
 
-/// Passes events on until the socket closes or goes quiet; `true` once stopped.
 async fn forward(
     mut socket: Socket,
     listener: &dyn EventsListener,
@@ -209,7 +175,6 @@ async fn forward(
     loop {
         let message = tokio::select! {
             () = stopping(stopped) => {
-                // Tell the server right away, so the device shows offline now.
                 let _ = timeout(Duration::from_secs(2), socket.close(None)).await;
                 return true;
             }
@@ -224,7 +189,6 @@ async fn forward(
                     listener.event(event);
                 }
             }
-            // Pings are answered by the socket itself; they only show the line is alive.
             Ok(Some(Ok(tungstenite::Message::Close(_)) | Err(_)) | None) | Err(_) => {
                 return false;
             }
@@ -386,7 +350,6 @@ mod tests {
         let socket = connect(&client, &client.events_url("t"))
             .await
             .expect("open");
-        // Paused only now, so that connecting isn't timed out by the clock jumping ahead.
         tokio::time::pause();
         let (_stop, mut stopped) = watch::channel(false);
         let recorder = Recorder::default();

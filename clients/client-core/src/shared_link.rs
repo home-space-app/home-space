@@ -1,5 +1,3 @@
-//! A share link as its visitor sees it: the page's words and the order of the items.
-
 use std::cmp::Ordering;
 
 use protocol::{NodeId, NodeKind, SharedNode};
@@ -16,7 +14,6 @@ pub const EMPTY_FOLDER: &str = "This folder is empty.";
 pub const DOWNLOAD: &str = "Download";
 pub const DOWNLOAD_ALL: &str = "Download all";
 
-/// "1 item" or "3 items".
 pub fn item_count(count: u32) -> String {
     if count == 1 {
         "1 item".to_owned()
@@ -25,12 +22,10 @@ pub fn item_count(count: u32) -> String {
     }
 }
 
-/// The line under the title of the shared items, e.g. "sam shared 3 items."
 pub fn shared_summary(owner: &str, count: u32) -> String {
     format!("{owner} shared {}.", item_count(count))
 }
 
-/// What the password page asks of the visitor.
 pub fn password_prompt(owner: &str, count: u32) -> String {
     let them = if count == 1 { "it" } else { "them" };
     format!(
@@ -39,17 +34,14 @@ pub fn password_prompt(owner: &str, count: u32) -> String {
     )
 }
 
-/// "Shared by sam".
 pub fn shared_by(owner: &str) -> String {
     format!("Shared by {owner}")
 }
 
-/// "Expires 19 Nov 2026", from a date the client formatted.
 pub fn expires_on(date: &str) -> String {
     format!("Expires {date}")
 }
 
-/// The first letter of `owner`, for their avatar.
 pub fn initial(owner: &str) -> String {
     owner
         .chars()
@@ -58,7 +50,6 @@ pub fn initial(owner: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The folder `id` among `items`, if it is one of them.
 pub fn child_folder(items: &[SharedNode], id: NodeId) -> Option<SharedNode> {
     items
         .iter()
@@ -66,18 +57,14 @@ pub fn child_folder(items: &[SharedNode], id: NodeId) -> Option<SharedNode> {
         .cloned()
 }
 
-/// Folders first, then by name, ignoring case.
 pub fn sort_shared(items: &mut [SharedNode]) {
     items.sort_by(shared_order);
 }
 
-/// Folders before files, then by name, ignoring case.
 pub fn shared_order(a: &SharedNode, b: &SharedNode) -> Ordering {
     folders_first(a.kind, b.kind).then_with(|| by_name(&a.name, &b.name))
 }
 
-/// How many folders of the open `trail` still lead to `path`: those need not be looked up
-/// again.
 pub fn kept_depth(trail: &[SharedNode], path: &[NodeId]) -> usize {
     trail
         .iter()

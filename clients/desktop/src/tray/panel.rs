@@ -1,10 +1,7 @@
-//! What the desktop's panel, which shows the tray, is like.
-
 use iced::theme::Mode;
 
 use super::Shade;
 
-/// The desktops whose trays have monochrome icons, as `XDG_CURRENT_DESKTOP` names them.
 const MONOCHROME: [&str; 2] = ["KDE", "GNOME"];
 
 pub fn monochrome_desktop() -> bool {
@@ -13,8 +10,6 @@ pub fn monochrome_desktop() -> bool {
         .any(|desktop| MONOCHROME.contains(&desktop.as_str()))
 }
 
-/// The shade that stands out on the panel. GNOME's top bar is dark in either colour scheme;
-/// a Plasma style can be light or dark whatever the scheme is; other panels follow it.
 pub fn shade(mode: Mode) -> Shade {
     let desktops = current_desktops();
     let has = |name: &str| desktops.iter().any(|desktop| desktop == name);
@@ -30,7 +25,6 @@ fn shade_of(gnome: bool, plasma_style: Option<&str>, mode: Mode) -> Shade {
     }
 }
 
-/// The desktops the session runs, from `XDG_CURRENT_DESKTOP` such as `ubuntu:GNOME`.
 fn current_desktops() -> Vec<String> {
     std::env::var("XDG_CURRENT_DESKTOP")
         .unwrap_or_default()
@@ -39,7 +33,6 @@ fn current_desktops() -> Vec<String> {
         .collect()
 }
 
-/// The Plasma style the panel has, from `~/.config/plasmarc`, when it is not the default.
 fn plasma_style() -> Option<String> {
     let home = std::env::var_os("HOME")?;
     let text =
@@ -47,7 +40,6 @@ fn plasma_style() -> Option<String> {
     theme_name(&text).map(str::to_owned)
 }
 
-/// The `name` in the `[Theme]` group of a `plasmarc`.
 fn theme_name(plasmarc: &str) -> Option<&str> {
     let mut in_theme = false;
     for line in plasmarc.lines().map(str::trim) {

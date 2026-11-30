@@ -323,7 +323,6 @@ mod security_keys {
         }
     }
 
-    /// A vault with one folder key on `auth`.
     fn vault_with_key(auth: &mut SoftAuthenticator) -> Vault {
         let credential = auth.register(RP);
         let request =
@@ -551,7 +550,6 @@ mod security_keys {
         let mut key = SoftAuthenticator::new();
         let mut vault = vault_with_key(&mut key);
         let [first] = folder_keys(&vault).try_into().expect("one key");
-        // The phone answers as a security key would for a credential with no RP id.
         let mut phone = SoftAuthenticator::new();
         let alias = phone.register("");
         let (added, (request, keys)) = with_vault(
@@ -606,7 +604,6 @@ mod security_keys {
         );
     }
 
-    /// Answers for the credentials of either key.
     struct Both<'a>(&'a mut SoftAuthenticator, &'a mut SoftAuthenticator);
 
     impl vault_core::Authenticator for Both<'_> {
@@ -621,7 +618,6 @@ mod security_keys {
         }
     }
 
-    /// The vault as the server keeps it after `rotation`.
     fn rotated(vault: &Vault, rotation: &Rotation) -> Vault {
         let mut unlockers: Vec<VaultUnlocker> = vault
             .unlockers
@@ -651,7 +647,6 @@ mod security_keys {
         }
     }
 
-    /// The folder as `GET /protected` lists it after `rotation`.
     fn rotated_folder(folder: &ProtectedFolder, rotation: &Rotation) -> ProtectedFolder {
         let [new] = rotation.request.folders.as_slice() else {
             panic!("one folder");
@@ -664,8 +659,6 @@ mod security_keys {
         }
     }
 
-    /// A vault with key A on `a`, key B on `b` and a recovery key, and a folder protected
-    /// with it whose name "tax.pdf" was sealed.
     fn two_keys_and_a_folder(
         a: &mut SoftAuthenticator,
         b: &mut SoftAuthenticator,
@@ -736,7 +729,6 @@ mod security_keys {
             &[key_b.id],
         )
         .expect("rotated");
-        // One touch to open the vault, one to wrap it anew for A.
         assert_eq!(a.touches, touches + 2);
         assert_eq!(rotation.request.epoch, 1);
         let old_recovery_id = recovery_unlocker(&vault).expect("recovery").id;
@@ -790,7 +782,6 @@ mod security_keys {
         assert!(opens_tax_pdf(&new_vault, proof, &new_folder, &sealed));
         let proof = VaultProof::<SoftAuthenticator>::RecoveryKey(&typed);
         assert!(opens_tax_pdf(&new_vault, proof, &new_folder, &sealed));
-        // The old wrapping no longer matters: the old vault key does not open the new folder.
         let old_keys = folder_keys(&vault);
         let proof = VaultProof::Key {
             auth: &mut a,
@@ -816,7 +807,6 @@ mod security_keys {
         );
         assert!(matches!(refused, Err(ProtectedError::VaultChanged)));
 
-        // B stays but only A answers.
         let refused = rotate_vault(
             &mut a,
             &vault,

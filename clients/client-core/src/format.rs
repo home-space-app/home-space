@@ -5,7 +5,6 @@ const STEP: f64 = 1024.0;
 const REPLACEMENT: char = '_';
 const FORBIDDEN: &[char] = &['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
 
-/// Formats a byte count the way file managers do, e.g. `1.5 MB`.
 pub fn human_size(bytes: i64) -> String {
     let bytes = bytes.max(0);
     let mut value = bytes as f64;
@@ -22,7 +21,6 @@ pub fn human_size(bytes: i64) -> String {
     }
 }
 
-/// Formats a UTC timestamp as `YYYY-MM-DD HH:MM`.
 pub fn short_date(time: OffsetDateTime) -> String {
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}",
@@ -34,7 +32,6 @@ pub fn short_date(time: OffsetDateTime) -> String {
     )
 }
 
-/// Title of the dialog listing files that already exist at `location`, e.g. `“Photos”`.
 pub fn conflicts_title(count: usize, location: &str) -> String {
     match count {
         1 => format!("1 file already exists in {location}"),
@@ -42,7 +39,6 @@ pub fn conflicts_title(count: usize, location: &str) -> String {
     }
 }
 
-/// Replaces characters that are not allowed in a local file name.
 pub fn sanitize_component(name: &str) -> String {
     let cleaned: String = name
         .chars()

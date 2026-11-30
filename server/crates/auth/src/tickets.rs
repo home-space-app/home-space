@@ -1,12 +1,3 @@
-//! Tickets: short-lived, single-use tokens for one request, for the URLs of downloads and the
-//! events websocket, which cannot carry an `Authorization` header.
-//!
-//! A stream ticket ([`TicketRequest::Stream`], [`TicketRequest::SharedStream`]) is the one
-//! exception: a video player fetches its file in many range requests and cannot ask for a
-//! ticket before each, so a stream ticket opens that file's download URL until it expires. It
-//! is bound to one file and one session, which still has to be signed in, and it lasts
-//! [`STREAM_TTL_SECS`]; a player whose ticket expired asks for a new one and resumes.
-
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, PoisonError},
@@ -30,20 +21,15 @@ const SCOPE_DOWNLOAD_PREFIX: &str = "download:";
 const SCOPE_STREAM_PREFIX: &str = "stream:";
 const SCOPE_SHARED_STREAM_PREFIX: &str = "shared-stream:";
 
-/// Who a ticket was issued to.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Ticketed {
     pub user_id: UserId,
     pub session_id: Uuid,
 }
 
-/// Issues and redeems the tickets of one tenant.
 #[derive(Clone, Debug)]
 pub(crate) struct Tickets {
     keys: Keys,
-    /// Tickets already used, by id, with the time they expire and can be forgotten. Kept in
-    /// memory: after a restart a used ticket would be accepted again, for the rest of its
-    /// [`TICKET_TTL_SECS`] at most.
     pub(crate) used: Arc<Mutex<HashMap<Uuid, i64>>>,
 }
 
@@ -55,7 +41,6 @@ impl Tickets {
         }
     }
 
-    /// The tickets of another tenant, sharing the list of used ones: ticket ids are unique.
     pub(crate) fn for_tenant(&self, keys: Keys) -> Self {
         Self {
             keys,
@@ -63,7 +48,6 @@ impl Tickets {
         }
     }
 
-    /// A ticket for `request`'s scope only.
     pub(crate) fn issue(
         &self,
         user_id: UserId,
@@ -82,10 +66,6 @@ impl Tickets {
         })
     }
 
-    /// Whom a ticket for `request`'s scope was issued to. A ticket works once: it reaches the
-    /// server in a URL, so a copy of it, from a proxy's log or the browser's history, must be
-    /// worth nothing after the request it was made for. A download of a file also takes a
-    /// stream ticket for that file, which works until it expires (see the module docs).
     pub(crate) fn redeem(
         &self,
         ticket: &str,
@@ -109,9 +89,6 @@ impl Tickets {
         })
     }
 
-    /// Marks a ticket used; `false` when it already was. Only tickets that passed validation
-    /// get here, and each is forgotten once it has expired, so the list stays as short as the
-    /// tickets used within one lifetime.
     pub(crate) fn use_once(&self, id: Uuid, expires_at: i64) -> bool {
         let now = OffsetDateTime::now_utc().unix_timestamp();
         let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
@@ -148,7 +125,6 @@ fn is_stream(request: &TicketRequest) -> bool {
     )
 }
 
-/// The stream ticket that also opens the download `request` asks for, if one does.
 fn stream_of(request: &TicketRequest) -> Option<TicketRequest> {
     match *request {
         TicketRequest::Download { node_id } => Some(TicketRequest::Stream { node_id }),

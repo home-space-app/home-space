@@ -24,20 +24,15 @@ use objc2_foundation::{
 use super::{Badge, Event, Look, OPEN, PAUSE, QUIT, RESUME, Style, SyncControl, dot};
 use crate::APP_TITLE;
 
-/// The icon's size in the menu bar, in points.
 const POINTS: f64 = 18.0;
-/// The house alone, which the menu bar draws in its own colour, at one and at two pixels a
-/// point; it draws the one for its screen. From `packaging/home-space-menubar.svg`.
 const ICONS: [&[u8]; 2] = [
     include_bytes!("../../packaging/icons/menubar/home-space.png"),
     include_bytes!("../../packaging/icons/menubar/home-space@2x.png"),
 ];
-/// The app's icon in its colours, for the same size, at one and at two pixels a point.
 const COLOUR_ICONS: [&[u8]; 2] = [
     include_bytes!("../../packaging/icons/hicolor/24x24/apps/home-space.png"),
     include_bytes!("../../packaging/icons/hicolor/48x48/apps/home-space.png"),
 ];
-/// The app's icon at the head of the menu, in points.
 const HEADER_POINTS: f64 = 32.0;
 const HEADER_ICONS: [&[u8]; 2] = [
     include_bytes!("../../packaging/icons/hicolor/32x32/apps/home-space.png"),
@@ -45,20 +40,14 @@ const HEADER_ICONS: [&[u8]; 2] = [
 ];
 const TITLE_SIZE: f64 = 14.0;
 const STATUS_SIZE: f64 = 12.0;
-/// The light before the status at the head of the menu.
 const LIGHT: &str = "\u{25CF}";
-/// The Apple Event a start from the Finder, Spotlight or the Dock sends the app already
-/// running, which may have no window and no Dock icon: `kCoreEventClass`,
-/// `kAEReopenApplication`.
 const CORE_EVENT_CLASS: u32 = u32::from_be_bytes(*b"aevt");
 const REOPEN_APPLICATION: u32 = u32::from_be_bytes(*b"rapp");
 
 thread_local! {
-    /// The icon in the menu bar, on the main thread, where AppKit has it.
     static ICON: RefCell<Option<StatusIcon>> = const { RefCell::new(None) };
 }
 
-/// Sets the look of the running icon.
 #[derive(Clone)]
 pub struct Handle(());
 
@@ -69,7 +58,6 @@ impl fmt::Debug for Handle {
 }
 
 impl Handle {
-    /// Shows `look`.
     pub async fn show(self, look: Look) {
         on_main(move |mtm| {
             ICON.with_borrow(|icon| {
@@ -90,7 +78,6 @@ pub fn window_shown(shown: bool) {
         let app = NSApplication::sharedApplication(mtm);
         if shown {
             app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
-            // `activate` is only there from macOS 14.
             #[allow(deprecated)]
             app.activateIgnoringOtherApps(true);
         } else {
@@ -102,10 +89,7 @@ pub fn window_shown(shown: bool) {
 fn running() -> impl Stream<Item = Event> {
     iced::stream::channel(8, async move |mut output: mpsc::Sender<Event>| {
         let (events, mut received) = mpsc::unbounded();
-        // A second icon, from a restarted subscription, takes the place of the first.
         on_main(move |mtm| ICON.set(Some(StatusIcon::new(events, mtm))));
-        // The menu bar is always there; the icon follows in the main thread's queue, before
-        // any look that is shown.
         if output.send(Event::Ready(Handle(()))).await.is_err() {
             return;
         }
@@ -117,7 +101,6 @@ fn running() -> impl Stream<Item = Event> {
     })
 }
 
-/// Runs `work` on the main thread, which AppKit takes its calls on, once it gets to it.
 fn on_main(work: impl FnOnce(MainThreadMarker) + Send + 'static) {
     DispatchQueue::main().exec_async(move || {
         if let Some(mtm) = MainThreadMarker::new() {
@@ -127,7 +110,6 @@ fn on_main(work: impl FnOnce(MainThreadMarker) + Send + 'static) {
 }
 
 define_class!(
-    /// Takes the menu's choices and the reopen event to the app.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "HomeSpaceStatusTarget"]
@@ -175,15 +157,12 @@ impl Target {
     }
 }
 
-/// The item in the menu bar, with its menu.
 struct StatusIcon {
     item: Retained<NSStatusItem>,
     target: Retained<Target>,
-    /// The head of the menu: the app and how the sync is doing. A click opens the window.
     header: Retained<NSMenuItem>,
     pause: Retained<NSMenuItem>,
     resume: Retained<NSMenuItem>,
-    /// The separator above Quit, which is there only with something above it.
     separator: Retained<NSMenuItem>,
     images: Images,
 }
@@ -253,8 +232,6 @@ impl StatusIcon {
         self.separator.setHidden(look.sync == SyncControl::None);
     }
 
-    /// Opens the window when the app is started again while it runs. AppKit would hand
-    /// that to the app's delegate, winit's, which does nothing with it.
     fn handle_reopen(&self) {
         let target: &AnyObject = &self.target;
         unsafe {
@@ -286,10 +263,8 @@ impl Drop for StatusIcon {
     }
 }
 
-/// The colour of the light before the status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Light {
-    /// Nothing syncs, or no one is signed in.
     Idle,
     Running,
     Paused,
@@ -316,8 +291,6 @@ impl Light {
     }
 }
 
-/// The head of the menu: the app's name over a light and the status, like other apps in
-/// the menu bar show theirs.
 fn header_title(look: &Look) -> Retained<NSAttributedString> {
     let title = NSMutableAttributedString::new();
     let add = |text: &str, font: &NSFont, color: &NSColor| {
@@ -348,13 +321,11 @@ fn header_title(look: &Look) -> Retained<NSAttributedString> {
     Retained::into_super(title)
 }
 
-/// The icon in each style.
 struct Images {
     monochrome: Badged,
     colour: Badged,
 }
 
-/// The icon in one style, plain and with each dot.
 struct Badged {
     plain: Retained<NSImage>,
     paused: Retained<NSImage>,
@@ -364,8 +335,6 @@ struct Badged {
 impl Images {
     fn new() -> Self {
         Self {
-            // The menu bar draws only its shape, light or dark as the bar is; the dot is a
-            // hole and a disc in it, whose meaning the menu tells.
             monochrome: Badged::new(&ICONS, true),
             colour: Badged::new(&COLOUR_ICONS, false),
         }
@@ -385,7 +354,6 @@ impl Images {
 }
 
 impl Badged {
-    /// The icon of `pngs` with each dot; a `template` the menu bar draws in its colour.
     fn new(pngs: &[&[u8]], template: bool) -> Self {
         let image = |badge| {
             let image = image(pngs, POINTS, badge);
@@ -400,7 +368,6 @@ impl Badged {
     }
 }
 
-/// The image of `pngs`, one for each pixel density, `points` wide, with the dot of `badge`.
 fn image(pngs: &[&[u8]], points: f64, badge: Badge) -> Retained<NSImage> {
     let size = NSSize::new(points, points);
     let image = NSImage::initWithSize(NSImage::alloc(), size);
@@ -420,7 +387,6 @@ fn image(pngs: &[&[u8]], points: f64, badge: Badge) -> Retained<NSImage> {
     image
 }
 
-/// The RGBA image as a PNG, which AppKit reads its images from.
 fn encode_png(rgba: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     let mut png = Vec::new();
     let mut encoder = png::Encoder::new(&mut png, width, height);

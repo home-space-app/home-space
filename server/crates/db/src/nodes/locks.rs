@@ -1,11 +1,8 @@
-//! Reading nodes inside a [`Tx`], locking the rows a change will write.
-
 use uuid::Uuid;
 
 use crate::{DbError, Node, NodeId, NodeKind, Tx};
 
 impl Tx {
-    /// Locks a live node of the owner; `NotFound` when there is none.
     pub async fn lock_node(&mut self, id: NodeId) -> Result<Node, DbError> {
         let node = sqlx::query_as::<_, Node>(concat!(
             "SELECT ",
@@ -21,7 +18,6 @@ impl Tx {
         Ok(node)
     }
 
-    /// Locks a live folder of the owner; `NotFound` when there is none or it is a file.
     pub async fn lock_folder(&mut self, id: NodeId) -> Result<Node, DbError> {
         let node = self.lock_node(id).await?;
         if node.kind == NodeKind::Folder {
@@ -31,8 +27,6 @@ impl Tx {
         }
     }
 
-    /// Locks the live nodes `ids`, in the order of their ids; `NotFound` unless every one of
-    /// them is a live node of the owner. `ids` must not repeat.
     pub async fn lock_nodes(&mut self, ids: &[NodeId]) -> Result<Vec<Node>, DbError> {
         let found = sqlx::query_as::<_, Node>(concat!(
             "SELECT ",
@@ -52,7 +46,6 @@ impl Tx {
         }
     }
 
-    /// The ones of `ids` that sit somewhere below another one of them.
     pub async fn nested_in(&mut self, ids: &[NodeId]) -> Result<Vec<NodeId>, DbError> {
         let nested = sqlx::query_scalar::<_, NodeId>(
             "WITH RECURSIVE chain AS ( \
@@ -68,7 +61,6 @@ impl Tx {
         Ok(nested)
     }
 
-    /// Locks the children of `parent`, binned ones included, folders first, then by name.
     pub async fn lock_children(&mut self, parent: NodeId) -> Result<Vec<Node>, DbError> {
         let nodes = sqlx::query_as::<_, Node>(concat!(
             "SELECT ",
@@ -82,8 +74,6 @@ impl Tx {
         Ok(nodes)
     }
 
-    /// Locks the live node of `kind` named `name` in `parent` (the root when `None`), other
-    /// than `exclude`.
     pub async fn find_sibling(
         &mut self,
         parent: Option<NodeId>,
@@ -110,12 +100,10 @@ impl Tx {
         Ok(node)
     }
 
-    /// `NotFound` unless `id` is a live folder of the owner; the root (`None`) always is.
     pub async fn require_folder(&mut self, id: Option<NodeId>) -> Result<(), DbError> {
         super::require_folder(&mut self.conn, self.owner, id).await
     }
 
-    /// Whether `candidate` is `ancestor` or lies somewhere below it.
     pub async fn is_within(
         &mut self,
         candidate: NodeId,

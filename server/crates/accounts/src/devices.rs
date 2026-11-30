@@ -14,10 +14,8 @@ use protocol::{
 
 use crate::AccountError;
 
-/// This server's version, which every crate of the workspace shares.
 pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// How a client of `version` that requires `requires` fits this server.
 fn client_compatibility(version: &str, requires: &[String]) -> Compatibility {
     protocol::compat::check(
         Some(SERVER_VERSION),
@@ -27,14 +25,11 @@ fn client_compatibility(version: &str, requires: &[String]) -> Compatibility {
     )
 }
 
-/// The devices users sign in from: who sees them, and which are online.
 #[derive(Clone, Debug)]
 pub struct DeviceService {
     db: Db,
     auth: AuthService,
-    /// Ends the uploads a signed-out device left unfinished.
     uploads: UploadService,
-    /// Knows which devices have their websocket open.
     hub: Hub,
     events: Events,
 }
@@ -56,7 +51,6 @@ impl DeviceService {
         }
     }
 
-    /// The devices of `user`, marking `current` as the one that asks.
     pub async fn list(
         &self,
         user: UserId,
@@ -90,7 +84,6 @@ impl DeviceService {
             .collect())
     }
 
-    /// The devices `user` can send files to, grouped by their owner: `user`'s own first.
     pub async fn targets(
         &self,
         user: UserId,
@@ -121,7 +114,6 @@ impl DeviceService {
         Ok(targets)
     }
 
-    /// Sets who can see a device and send files to it, and tells everyone whose list changed.
     pub async fn set_visibility(
         &self,
         user: UserId,
@@ -155,14 +147,10 @@ impl DeviceService {
         id: Uuid,
         request: &RenameDevice,
     ) -> Result<(), AccountError> {
-        // The request was checked; this only takes the blanks off.
         let name = protocol::rules::device_name(&request.name).unwrap_or(&request.name);
         Ok(self.db.rename_device(user, id, name).await?)
     }
 
-    /// Ends the device's sessions, closing their websockets, and cancels the uploads it left
-    /// unfinished. The device stays in the list, signed out, until it has been gone for as
-    /// long as a session lasts unrefreshed.
     pub async fn sign_out(&self, user: UserId, id: Uuid) -> Result<(), AccountError> {
         self.db.sign_out_device(user, id).await?;
         self.auth.sessions_ended(user);
@@ -170,8 +158,6 @@ impl DeviceService {
         Ok(())
     }
 
-    /// Signs the device out and forgets it at once, telling everyone who could see it. The
-    /// transfers sent to it are deleted with it; it comes back if it signs in again.
     pub async fn remove(&self, user: UserId, id: Uuid) -> Result<(), AccountError> {
         let affected = self.db.remove_device(user, id).await?;
         self.auth.sessions_ended(user);
@@ -184,8 +170,6 @@ impl DeviceService {
         Ok(())
     }
 
-    /// Records that `device` was just seen. A failure is logged: it only shows a slightly
-    /// older last-seen time.
     pub async fn seen(&self, user: UserId, device: Uuid) {
         if let Err(err) = self.db.touch_device(user, device).await {
             tracing::warn!(error = %err, "recording when a device was last seen failed");

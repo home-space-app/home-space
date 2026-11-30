@@ -1,7 +1,3 @@
-//! The authentication of one tenant, as the API uses it. The work is done by the parts it
-//! is made of: [`PasswordHasher`], [`LoginThrottle`], [`Sessions`], [`Tickets`],
-//! [`OidcLogin`] and [`BrowserLogin`].
-
 use std::{net::IpAddr, sync::Arc};
 
 use time::Duration;
@@ -27,10 +23,8 @@ use crate::{
     token::Keys,
 };
 
-/// Token settings.
 #[derive(Clone, Debug)]
 pub struct AuthConfig {
-    /// The tenant this service signs users of that tenant in to.
     pub tenant: TenantId,
     pub jwt_secret: Vec<u8>,
     pub access_ttl: Duration,
@@ -47,24 +41,19 @@ impl AuthConfig {
     }
 }
 
-/// A valid access token: its claims and the device of its session.
 #[derive(Clone, Copy, Debug)]
 pub struct Access {
     pub claims: Claims,
-    /// `None` when the client did not name its device at sign-in.
     pub device_id: Option<Uuid>,
 }
 
-/// Whom a ticket or token was issued to: the user, their live session and its device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Grant {
     pub user_id: UserId,
     pub session_id: Uuid,
-    /// `None` when the session names no device.
     pub device_id: Option<Uuid>,
 }
 
-/// Passwords, sign-in, sessions and tickets of one tenant.
 #[derive(Clone, Debug)]
 pub struct AuthService {
     db: Db,
@@ -77,12 +66,10 @@ pub struct AuthService {
     oidc: Option<OidcLogin>,
     browser: BrowserLogin,
     password_login: bool,
-    /// Keeps authenticator app secrets; `None` without `HOMESPACE_SECRETS_KEY`.
     secret_box: Option<Arc<SecretBox>>,
 }
 
 impl AuthService {
-    /// Creates the service; fails only if the password hasher cannot run.
     pub fn new(db: Db, config: AuthConfig) -> Result<Self, AuthError> {
         let keys = config.keys();
         Ok(Self {
@@ -100,10 +87,6 @@ impl AuthService {
         })
     }
 
-    /// A service for another tenant, with that tenant's keys and no identity provider yet.
-    /// It shares with this one what belongs to the process rather than to a tenant: the
-    /// database, the password hashing turns, the used tickets (their ids are unique) and the
-    /// notices of ended sessions (user ids are unique).
     pub fn for_tenant(&self, config: AuthConfig) -> Self {
         let keys = config.keys();
         Self {
@@ -123,22 +106,16 @@ impl AuthService {
         }
     }
 
-    /// Enables sign-in through an identity provider. With `password_login` off, only that
-    /// provider can be used to sign in.
     pub fn with_oidc(mut self, oidc: OidcService, password_login: bool) -> Self {
         self.oidc = Some(OidcLogin::new(self.db.clone(), self.tenant, oidc));
         self.password_login = password_login;
         self
     }
 
-    /// The tenant whose users this service signs in.
     pub fn tenant(&self) -> TenantId {
         self.tenant
     }
 
-    /// The ways users can sign in on this server. Browser sign-in for apps needs the web
-    /// client, which this service knows nothing of, so it is left off here; the API turns it
-    /// on where the web client is served.
     pub fn providers(&self) -> Providers {
         Providers {
             password: self.password_login,
@@ -151,8 +128,6 @@ impl AuthService {
         }
     }
 
-    /// What the tenant's share links need of it: hashing their passwords, and signing the
-    /// proof that one was given.
     pub fn share_passwords(&self) -> SharePasswords {
         SharePasswords {
             tenant: self.tenant,
@@ -162,15 +137,12 @@ impl AuthService {
         }
     }
 
-    /// Creates a user after validating username and password.
     pub async fn create_user(&self, username: &str, password: &str) -> Result<User, AuthError> {
         offline::check_username(username)?;
         let hashed = self.hasher.hash_new(password).await?;
         offline::insert_user(&self.db, self.tenant, username, &hashed).await
     }
 
-    /// Changes a user's password and revokes their sessions. A user linked to the identity
-    /// provider becomes a local one, which this says.
     pub async fn set_password(
         &self,
         user_id: UserId,
@@ -185,10 +157,6 @@ impl AuthService {
         Ok(set)
     }
 
-    /// Replaces the password of a signed-in user after checking the current one, and ends
-    /// their other sessions; `session_id` is the session asking, which stays signed in, and
-    /// counts as just confirmed (see [`reauthenticate`](Self::reauthenticate)). Once the
-    /// account has a second factor, a recent proof with one is needed too.
     pub async fn change_password(
         &self,
         user_id: UserId,
@@ -212,10 +180,6 @@ impl AuthService {
         Ok(())
     }
 
-    /// Verifies credentials and starts a session on `device`, when the client names one.
-    ///
-    /// Counts wrong passwords as coming from an unknown address; see
-    /// [`login_from`](Self::login_from).
     pub async fn login(
         &self,
         username: &str,
@@ -225,27 +189,6 @@ impl AuthService {
         self.login_from(username, password, device, None).await
     }
 
-    /// Verifies credentials sent from `address` and starts a session on `device`, when the
-    /// client names one.
-    ///
-    /// After a few wrong passwords for a username from one address, each further attempt from
-    /// there waits twice as long as the one before; the correct password starts the count
-    /// again. Other addresses are not held up, so guessing at a username does not lock its
-    /// owner out. Usernames that do not exist are counted the same way, so that a block does
-    /// not tell which ones do.
-    ///
-    /// A device the user has signed in from before is counted on its own instead of with its
-    /// address. Its id is known only to that install and the server, so the owner can still
-    /// sign in from their phone when someone on the same network, or their own browser, has
-    /// used up the address's attempts. A device id the user never signed in from earns
-    /// nothing: it is counted with the address.
-    ///
-    /// An address is also counted over all usernames, so that trying a new name every time
-    /// does not get around the limit, and nothing is hashed or stored for it while it waits.
-    /// A device the user has signed in from before is not held up by this either.
-    ///
-    /// A user with a second factor gets [`AuthError::SecondFactorRequired`] after the right
-    /// password; see [`login_with`](Self::login_with) to finish such a sign-in.
     pub async fn login_from(
         &self,
         username: &str,
@@ -257,9 +200,6 @@ impl AuthService {
             .await
     }
 
-    /// Like [`login_from`](Self::login_from); with `two_step`, the
-    /// [`AuthError::SecondFactorRequired`] of a user with a second factor carries the token
-    /// that [`login_verify`](Self::login_verify) finishes the sign-in with.
     pub async fn login_with(
         &self,
         username: &str,
@@ -268,8 +208,6 @@ impl AuthService {
         address: Option<IpAddr>,
         two_step: bool,
     ) -> Result<TokenPair, AuthError> {
-        // No user has such a name, so it is refused before anything is stored for it.
-        // Nor has anyone a password that long, and hashing it would take its time.
         if username.is_empty()
             || username.chars().count() > MAX_USERNAME_LEN
             || password.len() > MAX_PASSWORD_LEN
@@ -288,8 +226,6 @@ impl AuthService {
             .await
     }
 
-    /// What a sign-in counts against: the username, from a device the user signed in from
-    /// before or else from the address; and the address as a whole unless it is such a device.
     async fn login_counters(
         &self,
         username: &str,
@@ -318,41 +254,28 @@ impl AuthService {
         Ok(counters)
     }
 
-    /// The user called `username`, if `password` is theirs and they may sign in with it.
     async fn check_password(&self, username: &str, password: &str) -> Result<User, AuthError> {
         let user = self.db.find_user_by_username(self.tenant, username).await?;
-        // Always verify against some hash so the timing does not reveal whether the user exists,
-        // has a password, or may use password login at all.
         let hash = user
             .as_ref()
             .and_then(|user| user.password_hash.clone())
             .filter(|_| self.password_login);
         let verified = self.hasher.verify_or_pretend(password, hash).await?;
         let user = user.filter(|_| verified).ok_or(AuthError::WrongLogin)?;
-        // Only the right password learns that the provider signs this account in.
         if user.external {
             return Err(AuthError::ExternalAccount);
         }
         Ok(user)
     }
 
-    /// Exchanges a refresh token for a new pair, revoking the old token.
-    ///
-    /// Presenting an already-used token ends the whole session.
     pub async fn refresh(&self, refresh_token: &str) -> Result<TokenPair, AuthError> {
         self.sessions.refresh(refresh_token, false).await
     }
 
-    /// Like [`refresh`](Self::refresh), for a token kept in a browser's cookie, which all of
-    /// its tabs share. Two tabs may send the same token at the same moment, so the one that
-    /// comes second, within seconds, gets an access token for the session and no refresh
-    /// token: the cookie already holds the one the first tab was given.
     pub async fn refresh_shared(&self, refresh_token: &str) -> Result<TokenPair, AuthError> {
         self.sessions.refresh(refresh_token, true).await
     }
 
-    /// Starts a session labelled `label` for an extension of the app on the device of the
-    /// app's own session `parent`; see [`Sessions::start_for_extension`].
     pub async fn start_device_session(
         &self,
         user_id: UserId,
@@ -364,44 +287,34 @@ impl AuthService {
             .await
     }
 
-    /// Ends the session of `refresh_token`, and with the app's own session the sessions of
-    /// extensions it started; unknown tokens are ignored.
     pub async fn logout(&self, refresh_token: &str) -> Result<(), AuthError> {
         self.sessions.logout(refresh_token).await
     }
 
-    /// Tells open websockets that sessions of `user_id` ended, so each checks whether its own
-    /// still lives. Call it after ending sessions anywhere else, such as signing out a device.
     pub fn sessions_ended(&self, user_id: UserId) {
         self.sessions.ended(user_id);
     }
 
-    /// Notices from [`sessions_ended`](Self::sessions_ended), for every user.
     pub fn ended_sessions(&self) -> broadcast::Receiver<UserId> {
         self.sessions.ended_sessions()
     }
 
-    /// Whether `grant`'s session still lives.
     pub async fn is_live(&self, grant: &Grant) -> Result<bool, AuthError> {
         self.sessions.is_live(grant).await
     }
 
-    /// Validates an access token: a good signature is not enough, its session must still exist.
     pub async fn verify_access(&self, token: &str) -> Result<Access, AuthError> {
         self.sessions.verify_access(token).await
     }
 
-    /// Lifetime of access tokens.
     pub fn access_ttl(&self) -> Duration {
         self.sessions.access_ttl()
     }
 
-    /// Lifetime of refresh tokens: how long a session lasts without being refreshed.
     pub fn refresh_ttl(&self) -> Duration {
         self.sessions.refresh_ttl()
     }
 
-    /// Issues a short-lived ticket limited to `request`'s scope.
     pub fn issue_ticket(
         &self,
         user_id: UserId,
@@ -411,7 +324,6 @@ impl AuthService {
         self.tickets.issue(user_id, session_id, request)
     }
 
-    /// Validates a ticket for `request`'s scope, once, and returns whom it was issued to.
     pub async fn verify_ticket(
         &self,
         ticket: &str,
@@ -429,8 +341,6 @@ impl AuthService {
         })
     }
 
-    /// The device of `grant`'s session. A session that names none takes `device`, which is
-    /// registered to the user first; one that already names a device keeps it.
     pub async fn session_device(
         &self,
         grant: &Grant,
@@ -439,7 +349,6 @@ impl AuthService {
         self.sessions.device(grant, device).await
     }
 
-    /// Starts a single sign-on: returns the provider URL to send the user to.
     pub async fn oidc_start(
         &self,
         redirect_uri: &str,
@@ -451,8 +360,6 @@ impl AuthService {
         oidc.start(redirect_uri, code_challenge).await
     }
 
-    /// Finishes a single sign-on after the provider sent the user back, returning the client
-    /// URL to redirect to; see [`OidcLogin::callback`].
     pub async fn oidc_callback(
         &self,
         state: Option<&str>,
@@ -461,8 +368,6 @@ impl AuthService {
         self.oidc()?.callback(&self.sessions, state, code).await
     }
 
-    /// Exchanges the one-time code from the redirect for a session on `device`, when the
-    /// client names one.
     pub async fn oidc_exchange(
         &self,
         code: &str,

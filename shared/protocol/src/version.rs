@@ -1,9 +1,5 @@
-//! Release versions (`0.13.0`, `v0.14.0-rc.1`) as the release script writes them.
-
 use std::cmp::Ordering;
 
-/// A parsed `major.minor.patch[-pre][+build]` version. Build metadata is dropped; a
-/// pre-release sorts before its release, and two pre-releases compare as text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
     pub major: u64,
@@ -13,7 +9,6 @@ pub struct Version {
 }
 
 impl Version {
-    /// Parses `text`, with or without a leading `v`. `None` when it is not a version.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
         let text = text.strip_prefix('v').unwrap_or(text);

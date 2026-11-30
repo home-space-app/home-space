@@ -1,5 +1,3 @@
-//! The queue of picked files, kept between runs of the app.
-
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -55,7 +53,6 @@ fn row_of(row: &rusqlite::Row<'_>) -> Result<Row> {
         ready: row.get(5)?,
         size: row.get::<_, i64>(6)?.cast_unsigned(),
         done: row.get::<_, i64>(7)?.cast_unsigned(),
-        // One that can't be read is one the server can't be asked about, so it starts anew.
         session: session.and_then(|id| Uuid::parse_str(&id).ok()),
         problem: row.get(9)?,
         paused: row.get(10)?,
@@ -80,11 +77,9 @@ impl Store {
         let db = Connection::open(path)?;
         db.execute_batch("PRAGMA journal_mode = WAL;")?;
         db.execute_batch(SCHEMA)?;
-        // A queue from before pausing keeps its files.
         if !has_column(&db, "paused")? {
             db.execute_batch("ALTER TABLE queue ADD COLUMN paused INTEGER NOT NULL DEFAULT 0")?;
         }
-        // A queue from before types were kept leaves them to the server, as it did.
         if !has_column(&db, "mime")? {
             db.execute_batch("ALTER TABLE queue ADD COLUMN mime TEXT")?;
         }
@@ -112,7 +107,6 @@ impl Store {
         Ok(())
     }
 
-    /// Everything in the order it goes up.
     pub fn rows(&self) -> Result<Vec<Row>> {
         let db = self.db();
         let mut statement =
@@ -121,8 +115,6 @@ impl Store {
         rows.collect()
     }
 
-    /// The next one that can go: not paused or stopped by a problem, and with a copy or a way to
-    /// make one.
     pub fn next(&self) -> Result<Option<Row>> {
         self.db()
             .query_row(
@@ -137,7 +129,6 @@ impl Store {
             .optional()
     }
 
-    /// The copy is complete. False if the row has gone meanwhile.
     pub fn mark_ready(&self, key: &str, name: Option<&str>, size: u64) -> Result<bool> {
         let changed = self.db().execute(
             "UPDATE queue SET ready = 1, source = NULL, size = ?2, name = COALESCE(?3, name)
@@ -147,7 +138,6 @@ impl Store {
         Ok(changed > 0)
     }
 
-    /// False if the row has gone meanwhile.
     pub fn set_session(&self, key: &str, session: Uuid, done: u64) -> Result<bool> {
         let changed = self.db().execute(
             "UPDATE queue SET session = ?2, done = ?3 WHERE key = ?1",
@@ -172,14 +162,12 @@ impl Store {
         Ok(())
     }
 
-    /// Everything that could still go waits for the user.
     pub fn pause_all(&self) -> Result<()> {
         self.db()
             .execute("UPDATE queue SET paused = 1 WHERE problem IS NULL", [])?;
         Ok(())
     }
 
-    /// It can go again, whether it was paused or stopped by a problem.
     pub fn resume(&self, key: &str) -> Result<()> {
         self.db().execute(
             "UPDATE queue SET problem = NULL, paused = 0 WHERE key = ?1",
@@ -188,7 +176,6 @@ impl Store {
         Ok(())
     }
 
-    /// The copy has gone and the original can't be reached. Retrying can't help.
     pub fn lost(&self, key: &str, problem: &str) -> Result<()> {
         self.db().execute(
             "UPDATE queue SET ready = 0, source = NULL, problem = ?2 WHERE key = ?1",
@@ -197,7 +184,6 @@ impl Store {
         Ok(())
     }
 
-    /// Rows whose copy the app was still making when it ended, with no way back to the original.
     pub fn lose_unprepared(&self, problem: &str) -> Result<()> {
         self.db().execute(
             "UPDATE queue SET problem = ?1

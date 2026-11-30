@@ -19,15 +19,12 @@ use crate::{
 
 const TEMP_FOLDER: &str = "home-space";
 
-/// What the upload dialog lets the user pick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Picking {
     Files,
-    /// Folders, uploaded with everything in them.
     Folders,
 }
 
-/// Asks for files or folders to upload into `parent` and plans their transfer.
 pub fn pick_upload(parent: Option<NodeId>, picking: Picking) -> Task<Message> {
     crate::file_dialog::over_window(|dialog| dialog).then(move |dialog| {
         Task::perform(
@@ -52,15 +49,12 @@ pub fn pick_upload(parent: Option<NodeId>, picking: Picking) -> Task<Message> {
     })
 }
 
-/// Plans the upload of dropped `paths` into `parent`.
 pub fn plan_upload(parent: Option<NodeId>, paths: Vec<PathBuf>) -> Task<Message> {
     Task::perform(transfers::plan_upload(paths), move |result| {
         Message::UploadPlanned(parent, result)
     })
 }
 
-/// Asks where to save `nodes` and plans their download; `inside` decrypts them when they are in
-/// an unlocked protected folder.
 pub fn download(client: &Client, nodes: Vec<Node>, inside: Option<Inside>) -> Task<Message> {
     match nodes.as_slice() {
         [node] if node.kind == NodeKind::File => {
@@ -112,8 +106,6 @@ pub fn download(client: &Client, nodes: Vec<Node>, inside: Option<Inside>) -> Ta
     }
 }
 
-/// Where `node` is downloaded to be opened: a folder of its own in the system's temp folder, so
-/// the file keeps its name and the system picks the app by its extension.
 pub fn temp_target(node: &Node) -> PathBuf {
     std::env::temp_dir()
         .join(TEMP_FOLDER)
@@ -121,8 +113,6 @@ pub fn temp_target(node: &Node) -> PathBuf {
         .join(sanitize_component(&node.name))
 }
 
-/// Opens the file `node` of an unlocked protected folder with the default app, from a copy
-/// decrypted into the private folder, which is deleted when the folder locks.
 pub fn open_protected(node: &Node, inside: Inside) -> Task<Message> {
     let node = node.clone();
     Task::perform(
@@ -137,17 +127,13 @@ pub fn open_protected(node: &Node, inside: Inside) -> Task<Message> {
     )
 }
 
-/// The copy of a file in a synced folder, on disk.
 #[derive(Debug, Clone)]
 pub struct SyncedCopy {
     pub path: PathBuf,
-    /// What was last agreed with the server about the file, if anything.
     pub base: Option<Base>,
 }
 
 impl SyncedCopy {
-    /// Whether the server is known to have moved on from this copy. A copy with edits, or one
-    /// nothing is recorded about, is left for the sync to sort out and still counts as current.
     pub(super) fn is_behind(&self, node: &Node) -> bool {
         self.base
             .as_ref()
@@ -159,15 +145,12 @@ impl SyncedCopy {
     }
 }
 
-/// How a file gets opened.
 #[derive(Debug)]
 enum Opening {
     Local(PathBuf),
     Download(DownloadFile),
 }
 
-/// Opens the file `node` with the default app: from a local copy that is the server's version,
-/// or else from a download to the temp folder.
 pub fn open(client: &Client, node: Node, synced: Option<SyncedCopy>) -> Task<Message> {
     let client = client.clone();
     Task::perform(
@@ -181,9 +164,6 @@ pub fn open(client: &Client, node: Node, synced: Option<SyncedCopy>) -> Task<Mes
     )
 }
 
-/// Asks the server for the current version of `node` and picks what to open. While the server
-/// can't be reached, any copy will do. The synced folder belongs to the sync, so a newer version
-/// goes to the temp folder and the sync updates the synced copy itself.
 async fn plan_open(
     client: &Client,
     node: Node,
@@ -216,7 +196,6 @@ async fn plan_open(
     Ok(Opening::Download(DownloadFile::opening(&current, target)))
 }
 
-/// Whether the file at `path` has the content of `node`.
 async fn holds_version(path: &Path, node: &Node) -> bool {
     let Some(sha256) = node.sha256.clone() else {
         return false;
@@ -246,7 +225,6 @@ mod tests {
 
     use super::*;
 
-    /// A file node of its own, so that its temp folder is too.
     fn file(sha256: Option<&str>) -> Node {
         Node {
             id: NodeId(Uuid::new_v4()),
@@ -273,7 +251,6 @@ mod tests {
         hash_file(path, &AtomicBool::new(false)).expect("hash")
     }
 
-    /// A file with `content`, and the base saying it is what was agreed with the server.
     fn synced(node: &Node, content: &str) -> SyncedCopy {
         let path = folder().join(&node.name);
         fs::write(&path, content).expect("file");
@@ -299,7 +276,6 @@ mod tests {
         path
     }
 
-    /// A server the client is signed in to, which runs until the returned handle is dropped.
     async fn signed_in() -> (MockServer, Client) {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -333,7 +309,6 @@ mod tests {
         (server, client)
     }
 
-    /// A server behind a gateway that can't reach it.
     async fn unreachable_server(node: &Node) -> (MockServer, Client) {
         let (server, client) = signed_in().await;
         Mock::given(method("GET"))

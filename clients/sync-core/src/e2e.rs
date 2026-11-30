@@ -1,13 +1,3 @@
-//! The sync engine against a real server; ignored unless asked for:
-//!
-//! ```sh
-//! HOME_SPACE_E2E_SERVER=http://127.0.0.1:8080 HOME_SPACE_E2E_USER=alice \
-//! HOME_SPACE_E2E_PASSWORD=... cargo test -p sync-core e2e -- --ignored --test-threads 1
-//! ```
-//!
-//! Each run works in a fresh root folder of that account. A second client stands for the
-//! other user (another device, or the web client) in the conflict scenarios.
-
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -23,7 +13,6 @@ use std::sync::Arc;
 
 use super::{Command, Engine, Mapping, Platform, PrivateFiles, Update, store::Store};
 
-/// The desktop client's rules: the user owns the local folders.
 struct UserFolders;
 
 impl Platform for UserFolders {
@@ -114,7 +103,6 @@ async fn setup(name: &str) -> Setup {
 }
 
 impl Setup {
-    /// Runs passes until the engine has nothing left to do.
     async fn sync(&mut self) {
         for _ in 0..PASSES {
             match self.engine.pass(&mut self.output, &mut self.commands).await {
@@ -209,8 +197,6 @@ async fn a_folder_moved_here_is_moved_on_the_server_not_uploaded_again() {
     assert_eq!(s.content(file.id).await, "content");
 }
 
-/// Scenario 1: the same new file on both sides; the later one is current, the other a
-/// version.
 #[tokio::test]
 #[ignore = "needs a running server, see the module docs"]
 async fn a_file_created_on_both_sides_keeps_both_versions() {
@@ -228,8 +214,6 @@ async fn a_file_created_on_both_sides_keeps_both_versions() {
     assert_eq!(read(&s.local.join("a.txt")), "server");
 }
 
-/// Scenario 2: deleted on the server while changed here: the deleted one stays in the
-/// recycle bin and the changed one comes back as a new file.
 #[tokio::test]
 #[ignore = "needs a running server, see the module docs"]
 async fn a_file_changed_here_after_a_remote_delete_is_uploaded_anew() {
@@ -246,7 +230,6 @@ async fn a_file_changed_here_after_a_remote_delete_is_uploaded_anew() {
     assert!(binned.iter().any(|item| item.node.id == original.id));
 }
 
-/// Scenario 3: both sides changed the file; the later change is current.
 #[tokio::test]
 #[ignore = "needs a running server, see the module docs"]
 async fn a_file_changed_on_both_sides_keeps_the_later_change() {
@@ -358,7 +341,6 @@ async fn a_server_file_with_a_name_the_sync_ignores_is_left_alone() {
     assert!(!s.local.join("notes.tmp").exists());
 }
 
-/// An engine under the app's own rules, with `remote` as its rescue folder, and nothing mapped.
 async fn app_owned(name: &str) -> Setup {
     let mine = client().await;
     let other = client().await;

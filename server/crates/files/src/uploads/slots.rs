@@ -1,6 +1,3 @@
-//! What this server keeps in memory about the uploads in progress: the running hash of each
-//! one's bytes, behind a lock that also keeps its chunks in order.
-
 use std::{
     collections::HashMap,
     fmt,
@@ -10,7 +7,6 @@ use std::{
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-/// The running hash of an upload's received bytes.
 pub(super) struct Hashing {
     pub(super) hasher: Sha256,
     pub(super) hashed: u64,
@@ -25,10 +21,8 @@ impl Hashing {
     }
 }
 
-/// One upload's in-memory state. Its lock also keeps chunks of the same upload in order.
 pub(super) type Slot = Arc<tokio::sync::Mutex<Option<Hashing>>>;
 
-/// In-memory state of the uploads in progress on this server.
 #[derive(Clone, Default)]
 pub(crate) struct Uploads {
     slots: Arc<Mutex<HashMap<Uuid, Slot>>>,

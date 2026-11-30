@@ -1,5 +1,3 @@
-//! Protecting a folder, and taking its protection away again.
-
 use uuid::Uuid;
 
 use db::{
@@ -15,18 +13,11 @@ use super::{VaultService, check_kdf, check_wrapped};
 use crate::AccountError;
 
 impl VaultService {
-    /// The user's protected folders.
     pub async fn folders(&self, user: UserId) -> Result<Vec<ProtectedFolder>, AccountError> {
         let stored = self.db.protected_folders(user).await?;
         Ok(stored.into_iter().map(folder_of).collect())
     }
 
-    /// Protects one of the user's folders with a secret the client made and wrapped: with the
-    /// vault key (security key) or the folder's password and its recovery key (password). An
-    /// empty one is protected at once. One with content stays `protecting` while the client
-    /// replaces it: it downloads the files, deletes them (their history goes with them), and
-    /// uploads them encrypted, then calls [`Self::finish`]. Needs a recent sign-in: with a
-    /// stolen token alone, nobody may lock the user's files with their own key.
     pub async fn protect(
         &self,
         user: UserId,
@@ -106,8 +97,6 @@ impl VaultService {
         Ok(folder_of(stored))
     }
 
-    /// Records that the client has replaced the content of a `protecting` folder with its
-    /// encrypted form.
     pub async fn finish(
         &self,
         user: UserId,
@@ -122,9 +111,6 @@ impl VaultService {
         .await
     }
 
-    /// Starts unprotecting: the client replaces the content with its decrypted form, then
-    /// calls [`Self::remove`]. Needs a recent sign-in, since the folder's secret goes at the
-    /// end.
     pub async fn unprotect(
         &self,
         user: UserId,
@@ -141,9 +127,6 @@ impl VaultService {
         .await
     }
 
-    /// Forgets a folder's protection once its content is plain again: after unprotecting, or to
-    /// cancel protecting. A `protected` folder is refused, since its secret would go and its
-    /// files could not be read any more. Needs a recent sign-in.
     pub async fn remove(
         &self,
         user: UserId,
@@ -165,7 +148,6 @@ impl VaultService {
         Ok(())
     }
 
-    /// Refuses with `refusal` when any of `nodes` is a protected folder or inside one.
     pub async fn refuse_protected(
         &self,
         user: UserId,
@@ -218,8 +200,6 @@ pub(super) fn folder_of(stored: StoredProtection) -> ProtectedFolder {
     }
 }
 
-/// The parameters as clients read them; the database keeps them as checked on the way in, so
-/// they are never negative.
 fn kdf_of(stored: StoredKdf) -> PasswordKdf {
     let count = |value: i32| u32::try_from(value).unwrap_or_default();
     PasswordKdf {

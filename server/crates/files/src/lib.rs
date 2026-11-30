@@ -1,6 +1,3 @@
-//! File management for home-space: blob storage on disk plus ownership-scoped operations on
-//! the folder/file tree, split by concern over one [`ContentStore`](content::ContentStore).
-
 mod actor;
 mod archive;
 mod content;

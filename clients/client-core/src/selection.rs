@@ -1,6 +1,5 @@
 use protocol::NodeId;
 
-/// How many of the listed nodes are selected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Coverage {
     None,
@@ -8,7 +7,6 @@ pub enum Coverage {
     All,
 }
 
-/// How much of `listed` is selected; an empty listing covers nothing.
 pub fn coverage(
     listed: impl IntoIterator<Item = NodeId>,
     is_selected: impl Fn(NodeId) -> bool,
@@ -29,8 +27,6 @@ pub fn coverage(
     }
 }
 
-/// Whether the toolbar swaps its usual commands for the bulk actions: only once several
-/// nodes are selected, since a single node has its own row actions.
 pub fn shows_bulk_actions(selected: usize) -> bool {
     selected > 1
 }

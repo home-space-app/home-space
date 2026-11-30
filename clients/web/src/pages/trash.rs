@@ -20,7 +20,6 @@ use crate::{
     session::{self, Auth},
 };
 
-/// What a finished restore reports: how many files came back and where to.
 #[derive(Clone)]
 struct Restored {
     count: usize,

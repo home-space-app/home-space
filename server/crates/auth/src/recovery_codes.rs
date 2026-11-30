@@ -1,21 +1,14 @@
-//! Recovery codes: one-time codes for signing in when the authenticator app is lost. They are
-//! random and long, so a SHA-256 hash keeps them as well as a password hash would.
-
 use sha2::{Digest, Sha256};
 
-/// How many codes a set has.
 pub(crate) const CODES_PER_SET: usize = 10;
-/// Letters and digits that can't be mistaken for one another: no `0`, `1`, `i`, `l` or `o`.
 const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
 const GROUP_LEN: usize = 5;
 
-/// A new set of codes, each `xxxxx-xxxxx`.
 pub(crate) fn new_set() -> Vec<String> {
     (0..CODES_PER_SET).map(|_| new_code()).collect()
 }
 
 fn new_code() -> String {
-    // Bytes from 248 up are dropped, so that every character is as likely.
     let limit = u8::try_from(256 - 256 % ALPHABET.len()).unwrap_or(u8::MAX);
     let mut chars = Vec::with_capacity(2 * GROUP_LEN);
     while chars.len() < 2 * GROUP_LEN {
@@ -37,8 +30,6 @@ fn new_code() -> String {
     )
 }
 
-/// The hash a code is stored under. Case, spaces and dashes don't matter, so a code typed
-/// as `ABCDE FGHIJ` is the same as `abcde-fghij`.
 pub(crate) fn hash(code: &str) -> Vec<u8> {
     let normal: String = code
         .chars()

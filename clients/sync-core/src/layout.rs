@@ -12,44 +12,26 @@ use super::{
     scan::is_ignored,
 };
 
-/// The longest file name, in bytes, on the file systems the clients run on.
 pub const MAX_NAME_BYTES: usize = 255;
 
-/// Where every synced remote node lives on disk.
-///
-/// A node belongs to its nearest mapped ancestor: it sits under that mapping's local folder,
-/// at its path relative to the mapped remote folder. A folder with a mapping of its own is
-/// therefore left out of its parent's local folder, and one set to not sync is left out
-/// everywhere.
 #[derive(Debug, Clone, Default)]
 pub struct Layout {
-    /// The synced nodes by local path; mapped folders themselves are not entries.
     pub entries: HashMap<PathBuf, RemoteNode>,
-    /// The local path of each entry.
     pub paths: HashMap<NodeId, PathBuf>,
-    /// The remote folder each synced local folder stands for, including the mapped roots
-    /// (`None` for Home).
     pub folders: HashMap<PathBuf, Option<NodeId>>,
-    /// The local folders of the mappings.
     pub roots: Vec<PathBuf>,
-    /// Those of them that hold a single mapped file rather than stand for a remote folder.
     pub file_roots: HashSet<PathBuf>,
-    /// Local paths that would hold a folder mapped elsewhere or set to not sync, which the
-    /// mapping they are in leaves alone.
     pub skipped: HashSet<PathBuf>,
-    /// Folders set to not sync.
     pub disabled: HashSet<NodeId>,
 }
 
 impl Layout {
-    /// Places the `nodes` according to `mappings`.
     pub fn new(nodes: &HashMap<NodeId, RemoteNode>, mappings: &[Mapping]) -> Self {
         let mut children: HashMap<Option<NodeId>, Vec<&RemoteNode>> = HashMap::new();
         for node in nodes.values() {
             children.entry(node.parent).or_default().push(node);
         }
         for siblings in children.values_mut() {
-            // Two names can clash once sanitized; the order settles which one is synced.
             siblings.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.0.cmp(&b.id.0)));
         }
         let mapped: HashSet<Option<NodeId>> = mappings.iter().map(|m| m.remote).collect();
@@ -75,7 +57,6 @@ impl Layout {
         layout
     }
 
-    /// A mapped file sits alone in its local folder under its current name.
     fn place_file(&mut self, node: &RemoteNode, root: &Path) {
         let name = local_name(&node.name);
         if is_ignored(&name) {
@@ -99,7 +80,6 @@ impl Layout {
         while let Some((parent, dir)) = pending.pop() {
             for child in children.get(&parent).into_iter().flatten() {
                 let name = local_name(&child.name);
-                // The scan never sees such a file here, which would read as deleted locally.
                 if is_ignored(&name) && child.kind == NodeKind::File {
                     continue;
                 }
@@ -121,7 +101,6 @@ impl Layout {
         }
     }
 
-    /// The local folder of the synced remote folder `remote` (`None` for Home), if it has one.
     pub fn folder_of(&self, remote: Option<NodeId>) -> Option<&Path> {
         self.folders
             .iter()
@@ -129,7 +108,6 @@ impl Layout {
             .map(|(path, _)| path.as_path())
     }
 
-    /// The local path of each synced file.
     pub fn files(&self) -> HashMap<NodeId, PathBuf> {
         self.entries
             .iter()
@@ -138,13 +116,11 @@ impl Layout {
             .collect()
     }
 
-    /// Whether `path` is inside the folder of a mapped file.
     pub fn in_file_root(&self, path: &Path) -> bool {
         path.parent()
             .is_some_and(|parent| self.file_roots.contains(parent))
     }
 
-    /// Whether `path` is synced: under a mapping's folder and not left out of it.
     pub fn covers(&self, path: &Path) -> bool {
         self.roots
             .iter()
@@ -153,8 +129,6 @@ impl Layout {
     }
 }
 
-/// `name` as a file name here: nothing the file system forbids, and short enough for it, keeping
-/// the extension that apps go by.
 pub fn local_name(name: &str) -> String {
     let name = sanitize_component(name);
     if name.len() <= MAX_NAME_BYTES {
@@ -170,8 +144,6 @@ pub fn local_name(name: &str) -> String {
     format!("{}{extension}", &stem[..end])
 }
 
-/// Why `local` cannot be the folder of a new mapping next to `others`: local folders may not
-/// lie inside one another, nor inside the app's own data.
 pub fn conflict(local: &Path, others: &[&Path], data_dir: Option<&Path>) -> Option<String> {
     if !local.is_absolute() {
         return Some("choose an absolute folder".to_owned());
@@ -219,7 +191,6 @@ pub(super) mod tests {
         }
     }
 
-    /// Home with `Docs/a.txt`, `Photos/p.jpg` and `Photos/Raw/r.raw`.
     fn home() -> HashMap<NodeId, RemoteNode> {
         tree(vec![
             node(1, None, NodeKind::Folder, "Docs"),

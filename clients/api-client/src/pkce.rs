@@ -1,15 +1,8 @@
-//! PKCE (RFC 7636, `S256`) for signing in through the server's single sign-on.
-
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
-/// Bytes of randomness in a verifier; 32 bytes encode to the 43 characters PKCE requires.
 pub const VERIFIER_BYTES: usize = 32;
 
-/// A one-time secret (the verifier) and the challenge that commits to it.
-///
-/// The challenge goes to the server when a sign-in starts; the verifier is kept and shown only
-/// when exchanging the login code, so an intercepted code is useless without it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pkce {
     verifier: String,
@@ -17,13 +10,10 @@ pub struct Pkce {
 }
 
 impl Pkce {
-    /// Builds a pair from `bytes`, which must come from a cryptographically secure source
-    /// (`crypto.getRandomValues` in the browser, the OS random generator natively).
     pub fn from_random(bytes: [u8; VERIFIER_BYTES]) -> Self {
         Self::from_verifier(URL_SAFE_NO_PAD.encode(bytes))
     }
 
-    /// Rebuilds a pair from a saved verifier.
     pub fn from_verifier(verifier: impl Into<String>) -> Self {
         let verifier = verifier.into();
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));

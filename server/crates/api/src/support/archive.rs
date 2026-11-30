@@ -1,5 +1,3 @@
-//! Sending files and folders as one zip, made while it is sent.
-
 use std::{
     fs::File,
     io::{self, BufWriter, Write},
@@ -20,18 +18,12 @@ use zip::{CompressionMethod, DateTime, ZipWriter, write::SimpleFileOptions};
 use files::ArchiveEntry;
 use protocol::{NodeKind, encoding::percent_encode};
 
-/// Names the zip of a share with several items, before the owner's name.
 const SHARED_BY: &str = "Shared by";
 const ZIP_MIME: &str = "application/zip";
 const ZIP_EXTENSION: &str = ".zip";
-/// How much of an archive is gathered before it is sent on.
 const ARCHIVE_CHUNK_BYTES: usize = 64 * 1024;
-/// How many chunks of an archive may wait for a slow client.
 const ARCHIVE_QUEUE: usize = 4;
 
-/// `entries` as a zip attachment called `name.zip`. The zip is written without compression
-/// while it is sent, so it has no length up front and cannot resume; a failure on the way
-/// ends the response with an error, so the client does not keep a cut-off zip.
 pub(crate) fn zip_response(name: &str, entries: Vec<ArchiveEntry>) -> Response {
     let (sender, receiver) = mpsc::channel::<io::Result<Bytes>>(ARCHIVE_QUEUE);
     let archive = name.to_owned();
@@ -58,7 +50,6 @@ pub(crate) fn zip_response(name: &str, entries: Vec<ArchiveEntry>) -> Response {
     response
 }
 
-/// Hands what is written to the response, a chunk at a time.
 struct ChunkWriter(mpsc::Sender<io::Result<Bytes>>);
 
 impl Write for ChunkWriter {
@@ -74,8 +65,6 @@ impl Write for ChunkWriter {
     }
 }
 
-/// Writes `entries` into a zip on `out`: folders as entries of their own, files with their
-/// bytes at their path.
 fn write_archive(out: impl Write, entries: &[ArchiveEntry]) -> zip::result::ZipResult<()> {
     let mut zip = ZipWriter::new_stream(out);
     for entry in entries {
@@ -102,7 +91,6 @@ fn write_archive(out: impl Write, entries: &[ArchiveEntry]) -> zip::result::ZipR
     Ok(())
 }
 
-/// The name of a share's zip: its only top-level entry, or who shared it.
 pub(crate) fn archive_name(owner_name: &str, entries: &[ArchiveEntry]) -> String {
     let mut top = entries.iter().filter(|entry| !entry.path.contains('/'));
     match (top.next(), top.next()) {

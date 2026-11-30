@@ -1,6 +1,3 @@
-//! Sending a file's bytes, one `Range` of them when asked, so an interrupted download can
-//! resume.
-
 use std::io::SeekFrom;
 
 use axum::{
@@ -22,11 +19,8 @@ use crate::ApiError;
 
 const FALLBACK_MIME: &str = "application/octet-stream";
 const BYTES: &str = "bytes";
-/// How much of a file is read into the response at a time; the default 4 KiB costs a trip to
-/// the blocking pool per 4 KiB and slows a fast download.
 const READ_BYTES: usize = 256 * 1024;
 
-/// What is sent as the downloaded file.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Download<'a> {
     pub name: &'a str,
@@ -35,7 +29,6 @@ pub(crate) struct Download<'a> {
 }
 
 impl<'a> Download<'a> {
-    /// A stored file, under its own name and type.
     pub(crate) fn of(node: &'a db::Node) -> Self {
         Self {
             name: &node.name,
@@ -45,8 +38,6 @@ impl<'a> Download<'a> {
     }
 }
 
-/// `file` as an attachment called `download.name`, the whole of it or the one range the
-/// request's `Range` header asks for. A range that cannot be satisfied answers 416.
 pub(crate) async fn ranged(
     request: &HeaderMap,
     download: Download<'_>,
@@ -78,7 +69,6 @@ pub(crate) async fn ranged(
     Ok(response)
 }
 
-/// The headers of a download of `len` bytes from `start`.
 fn headers_for(
     headers: &mut HeaderMap,
     download: Download<'_>,
@@ -108,8 +98,6 @@ fn headers_for(
     }
 }
 
-/// Parses a single `bytes=` range of a file of `size` bytes into inclusive bounds; `None`
-/// when it cannot be satisfied.
 fn parse_range(value: &str, size: u64) -> Option<(u64, u64)> {
     let spec = value.trim().strip_prefix("bytes=")?;
     if spec.contains(',') || size == 0 {

@@ -1,5 +1,3 @@
-//! Starting an upload: where its bytes will go, and the row and file that receive them.
-
 use uuid::Uuid;
 
 use db::{NewUpload, NodeId, NodeKind, UserId};
@@ -8,7 +6,6 @@ use protocol::TransferState;
 use super::{UploadRequest, UploadService, UploadStatus, UploadTarget, slots::Hashing};
 use crate::{FilesError, StoreOptions, tree::guard};
 
-/// Where an upload's bytes go once they have all arrived.
 #[derive(Default)]
 struct Placement {
     parent_id: Option<NodeId>,
@@ -19,7 +16,6 @@ struct Placement {
 }
 
 impl UploadService {
-    /// Starts a resumable upload of `size` bytes from `device`, when the client named one.
     pub async fn create_upload(
         &self,
         owner: UserId,
@@ -64,7 +60,6 @@ impl UploadService {
         })
     }
 
-    /// Checks that `target` can take `size` bytes and works out where they will go.
     async fn resolve_target(
         &self,
         owner: UserId,
@@ -123,13 +118,11 @@ impl UploadService {
         }
     }
 
-    /// Records the upload `new` and creates its empty file, ready for the first chunk.
     async fn open_upload(&self, owner: UserId, new: NewUpload) -> Result<(), FilesError> {
         let id = new.id;
         let for_transfer = new.transfer_item_id.is_some();
         match self.content.db.create_upload(owner, new).await {
             Ok(_) => {}
-            // The transfer's recipient is disabled or marked for deletion.
             Err(db::DbError::NotFound) if for_transfer => return Err(FilesError::Gone),
             Err(err) => return Err(err.into()),
         }

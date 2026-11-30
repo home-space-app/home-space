@@ -1,5 +1,3 @@
-//! Shares made for a signed-in user: what they read through `/shared`, and copies they save.
-
 mod common;
 
 use axum::{
@@ -52,7 +50,6 @@ async fn file(
     id_of(&response)
 }
 
-/// Alice shares `node_ids` with bob; answers the share's id.
 async fn share_with_bob(app: &TestApp, alice: &str, node_ids: &[&str]) -> String {
     let bob = app.user_id("bob").await.to_string();
     let response = app

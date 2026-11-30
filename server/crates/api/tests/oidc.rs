@@ -69,7 +69,6 @@ async fn request_start(app: &TestApp, redirect: &str, challenge: &str) -> Respon
         .await
 }
 
-/// Starts a sign-in and returns what the provider was told.
 async fn start(app: &TestApp, redirect: &str) -> Started {
     let response = request_start(app, redirect, &challenge()).await;
     assert_eq!(response.status, StatusCode::SEE_OTHER);
@@ -109,7 +108,6 @@ async fn exchange(app: &TestApp, code: &str, verifier: &str) -> Response {
     .await
 }
 
-/// The client redirect a callback answered with: its base URL and query parameters.
 fn client_redirect(response: &Response) -> (String, HashMap<String, String>) {
     assert_eq!(response.status, StatusCode::SEE_OTHER);
     let mut url = Url::parse(&response.location()).expect("client url");
@@ -118,7 +116,6 @@ fn client_redirect(response: &Response) -> (String, HashMap<String, String>) {
     (url.to_string(), params)
 }
 
-/// Runs a whole sign-in at the provider and returns the callback's response.
 async fn sign_in(
     app: &TestApp,
     idp: &FakeIdp,
@@ -130,7 +127,6 @@ async fn sign_in(
     callback(app, &[("state", &started.state), ("code", PROVIDER_CODE)]).await
 }
 
-/// Signs in and exchanges the login code, returning the access token.
 async fn sign_in_for_access(
     app: &TestApp,
     idp: &FakeIdp,
@@ -147,7 +143,6 @@ async fn sign_in_for_access(
         .to_owned()
 }
 
-/// Signs in and exchanges the login code, returning the `/me` document.
 async fn sign_in_and_get_me(
     app: &TestApp,
     idp: &FakeIdp,
@@ -430,7 +425,6 @@ async fn only_members_of_the_required_group_may_sign_in(pool: PgPool) {
             .is_empty()
     );
 
-    // Keycloak reports group paths with a leading slash.
     let member = sign_in_and_get_me(&app, &idp, |nonce| {
         IdToken::new("member", nonce).with(json!({ "groups": ["/family"] }))
     })
@@ -464,7 +458,6 @@ async fn a_login_code_needs_the_matching_verifier(pool: PgPool) {
         exchange(&app, &code, &wrong).await.status,
         StatusCode::UNAUTHORIZED
     );
-    // A failed attempt burns the code, so an intercepted code cannot be guessed against.
     assert_eq!(
         exchange(&app, &code, VERIFIER).await.status,
         StatusCode::UNAUTHORIZED
@@ -494,8 +487,6 @@ async fn a_state_works_only_once(pool: PgPool) {
             .1
             .contains_key("code")
     );
-    // A provider resuming the same sign-in again, e.g. after the back button, lands on the web
-    // client's error page instead of a bare API error, and no code is handed out.
     let (base, again) = client_redirect(&callback(&app, &params).await);
     assert_eq!(base, WEB_REDIRECT);
     assert_eq!(
@@ -594,7 +585,6 @@ async fn oidc_users_cannot_log_in_with_a_password(pool: PgPool) {
     }
 }
 
-/// The slug of a problem response's `type`.
 fn problem(response: &Response) -> String {
     response.json()["type"]
         .as_str()
@@ -644,7 +634,6 @@ async fn provider_users_get_no_local_factors_and_confirm_at_the_provider(pool: P
         .await;
     assert_eq!(problem(&key), "external-account", "{}", key.json());
 
-    // A password from before the provider signs nothing in.
     app.auth.create_user("bob", PASSWORD).await.expect("bob");
     sqlx::query(
         "UPDATE users SET password_hash = \
@@ -663,7 +652,6 @@ async fn provider_users_get_no_local_factors_and_confirm_at_the_provider(pool: P
         .await;
     assert_eq!(problem(&login), "external-account");
 
-    // Confirming it is them means signing in at the provider again.
     sqlx::query("UPDATE sessions SET authenticated_at = now() - interval '1 hour'")
         .execute(&pool)
         .await
@@ -672,7 +660,6 @@ async fn provider_users_get_no_local_factors_and_confirm_at_the_provider(pool: P
         .json(Method::POST, "/api/v1/me/totp", Some(&access), json!({}))
         .await;
     assert_eq!(problem(&stale), "reauthentication-required");
-    // No way to confirm here: none is named.
     assert!(stale.json()["methods"].as_array().is_none_or(Vec::is_empty));
     let by_password = app
         .json(
@@ -809,7 +796,6 @@ async fn a_provider_only_tenant_sends_app_browser_sign_ins_to_the_provider(pool:
     let query: HashMap<String, String> = location.query_pairs().into_owned().collect();
     assert_eq!(query["client_id"], CLIENT_ID);
 
-    // The provider's answer comes back to the app, which trades it where it started.
     idp.respond_with(IdToken::new("subject-1", &query["nonce"]))
         .await;
     let back = callback(&app, &[("state", &query["state"]), ("code", PROVIDER_CODE)]).await;
@@ -881,10 +867,8 @@ async fn a_provider_only_tenant_keeps_its_page_where_a_local_passkey_works(pool:
         }
     };
 
-    // Where alice's passkey works, the page offers it beside the provider.
     let page = start("Files.Example.com:8443").await;
     assert!(page.starts_with("/authorize?flow="), "{page}");
-    // Elsewhere nobody could use a passkey, so the browser goes straight to the provider.
     for host in ["other.example.com", "192.168.1.10:8080"] {
         let provider = Url::parse(&start(host).await).expect("provider url");
         let query: HashMap<String, String> = provider.query_pairs().into_owned().collect();

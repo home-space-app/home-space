@@ -1,6 +1,3 @@
-//! How this app fits its server and the latest release: the version chip above the sync
-//! status with its details, the red banner, and the "New version available" toast.
-
 use iced::{
     Alignment, Element, Length, Padding, Task,
     widget::{button, column, container, row, space, text},
@@ -49,22 +46,15 @@ const CLOSE: &str = "Close";
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    /// Opens or closes the details above the chip.
     Toggle,
-    /// Hides the red banner for this run.
     DismissBanner,
-    /// The latest release, or `None` when it could not be read.
     Checked(Option<Release>),
-    /// Hides the toast for this run.
     CloseToast,
-    /// Hides the toast until a newer release is out.
     Skip,
     OpenRelease,
-    /// Turns the check for new versions on or off.
     SetCheck(bool),
 }
 
-/// The versions and what the user chose about them.
 #[derive(Debug)]
 pub struct Versions {
     compatibility: Option<Compatibility>,
@@ -72,15 +62,11 @@ pub struct Versions {
     open: bool,
     banner_dismissed: bool,
     prefs: UpdatePrefs,
-    /// The release the toast offers, while it shows.
     offered: Option<Release>,
-    /// Why the choices could not be saved.
     error: Option<String>,
 }
 
 impl Versions {
-    /// The versions of `client`'s server, and the check for the latest release when the
-    /// user has not turned it off.
     pub fn new(client: &Client) -> (Self, Task<Message>) {
         let prefs = UpdatePrefs::load();
         let check = if prefs.check {
@@ -143,8 +129,6 @@ impl Versions {
         self.error = self.prefs.save().err();
     }
 
-    /// The chip above the sync status, and its details above it while open. Nothing when the
-    /// server's capabilities could not be read.
     pub fn sidebar(&self, compact: bool) -> Option<Element<'_, BrowserMessage>> {
         let compatibility = self.compatibility.as_ref()?;
         let tone = versions::tone(compatibility);
@@ -220,7 +204,6 @@ impl Versions {
             .into()
     }
 
-    /// The one-line red banner over the page, until dismissed.
     pub fn banner(&self) -> Option<Element<'_, BrowserMessage>> {
         let compatibility = self.compatibility.as_ref()?;
         let Compatibility::Error { reason } = compatibility else {
@@ -268,7 +251,6 @@ impl Versions {
         )
     }
 
-    /// The "New version available" toast, while a release is offered.
     pub fn toast(&self) -> Option<Element<'_, BrowserMessage>> {
         let release = self.offered.as_ref()?;
         let head = row![

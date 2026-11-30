@@ -1,5 +1,3 @@
-//! Reading request bodies.
-
 use axum::{
     body::{Body, Bytes},
     http::{HeaderMap, header::CONTENT_TYPE},
@@ -8,13 +6,10 @@ use futures_util::{Stream, StreamExt, TryStreamExt};
 
 use files::BodyError;
 
-/// The bytes of a request body. Any error reading it means the body stopped coming.
 pub(crate) fn body_stream(body: Body) -> impl Stream<Item = Result<Bytes, BodyError>> {
     body.into_data_stream().map_err(|_| BodyError::Interrupted)
 }
 
-/// Like [`body_stream`], refusing the body with [`BodyError::TooLarge`] once more than
-/// `limit` bytes of it came.
 pub(crate) fn limited_body_stream(
     body: Body,
     limit: u64,

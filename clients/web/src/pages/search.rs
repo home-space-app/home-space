@@ -28,7 +28,6 @@ enum Status {
     Failed(String),
 }
 
-/// Where a hit leads: a file with a built-in viewer opens in it, anything else in its folder.
 fn target(hit: &SearchHit, link: ViewLink) -> String {
     if viewers().viewer_for_node(&hit.node).is_some() {
         link.href(hit.node.id)
@@ -141,7 +140,6 @@ pub fn SearchPage(auth: Auth) -> impl IntoView {
 #[component]
 fn HitRow(hit: SearchHit) -> impl IntoView {
     let href = target(&hit, use_view_link());
-    // A file opening in the viewer keeps the results where they are under it.
     let scroll = viewers().viewer_for_node(&hit.node).is_none();
     let icon = node_icon(&hit.node);
     let is_folder = hit.node.kind == NodeKind::Folder;

@@ -1,6 +1,3 @@
-//! The vault and protected folders: enabling folder keys, the recovery key, rotation, and
-//! protecting folders with a security key or a password.
-
 #[path = "webauthn/authenticator.rs"]
 #[allow(dead_code)]
 mod authenticator;
@@ -61,7 +58,6 @@ fn problem(response: &common::Response) -> String {
         .to_owned()
 }
 
-/// Adds a sign-in passkey made by `device`; returns its id.
 async fn add_key(app: &TestApp, token: &str, device: &mut Authenticator) -> String {
     let started = send(
         app,
@@ -89,7 +85,6 @@ async fn add_key(app: &TestApp, token: &str, device: &mut Authenticator) -> Stri
         .to_owned()
 }
 
-/// A folder key made on [`HOST_A`], whose credential has the id `credential_id`.
 fn folder_key(credential_id: &[u8], epoch: i32) -> Value {
     json!({
         "kind": "security_key",
@@ -117,7 +112,6 @@ async fn enable(app: &TestApp, token: &str, credential_id: &[u8], epoch: i32) ->
     add_unlocker(app, token, folder_key(credential_id, epoch)).await
 }
 
-/// Where `response`, a refusal, says the fault is.
 fn pointer(response: &common::Response) -> Value {
     response.json()["errors"][0]["pointer"].clone()
 }
@@ -135,7 +129,6 @@ async fn folder(app: &TestApp, token: &str, name: &str) -> String {
     made.json()["id"].as_str().expect("id").to_owned()
 }
 
-/// Protects `node` with the vault at `epoch`.
 async fn protect(app: &TestApp, token: &str, node: &str, epoch: i32) -> common::Response {
     send(
         app,
@@ -150,7 +143,6 @@ async fn protect(app: &TestApp, token: &str, node: &str, epoch: i32) -> common::
     .await
 }
 
-/// Gives the user of `token` a vault at epoch 1, unlocked by a recovery key.
 async fn recovery_vault(app: &TestApp, token: &str) {
     let made = send(
         app,
@@ -241,10 +233,8 @@ async fn a_folder_key_unlocks_the_vault_and_locks_folders(pool: PgPool) {
     assert_eq!(listed[0]["node_id"], papers);
     assert_eq!(listed[0]["recipient"], RECIPIENT);
 
-    // Sign-in keys come and go without the vault.
     let mut passkey = Authenticator::new();
     let sign_in = add_key(&app, &token, &mut passkey).await;
-    // Removing a second factor takes a recent proof with one, as if confirmed with the key.
     sqlx::query("UPDATE sessions SET second_factor_at = now()")
         .execute(&pool)
         .await
@@ -253,7 +243,6 @@ async fn a_folder_key_unlocks_the_vault_and_locks_folders(pool: PgPool) {
     assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.json());
     assert_eq!(app.get("/api/v1/vault", &token).await.json(), vault);
 
-    // The only key of a locked folder stays until another unlocks it too.
     let unlocker = vault["unlockers"][0]["id"].as_str().expect("id");
     let removing = delete(&app, &format!("/api/v1/vault/unlockers/{unlocker}"), &token).await;
     assert_eq!(removing.status, StatusCode::CONFLICT);
@@ -364,7 +353,6 @@ async fn rotation_needs_the_current_epoch_and_every_folder(pool: PgPool) {
     let again = send(&app, Method::POST, "/api/v1/vault/rotate", &token, rotation).await;
     assert_eq!(problem(&again), "vault-changed");
 
-    // A key enabled now must be wrapped under the new epoch.
     let stale = enable(&app, &token, b"two", 1).await;
     assert_eq!(problem(&stale), "vault-changed");
     assert_eq!(
@@ -376,7 +364,6 @@ async fn rotation_needs_the_current_epoch_and_every_folder(pool: PgPool) {
     assert_eq!(listed[0]["wrapped_secret"], wrapped(9));
 }
 
-/// This phone's key, called `credential_id` on it.
 fn device(credential_id: &[u8], epoch: i32) -> Value {
     json!({
         "kind": "device",
@@ -398,7 +385,6 @@ async fn a_phone_opens_the_vault_beside_a_key_and_is_shown_only_to_who_asks(pool
         "{capabilities}"
     );
 
-    // Never the first: a phone alone would lose everything with the phone.
     let first = add_unlocker(&app, &token, device(b"phone", 1)).await;
     assert_eq!(first.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(pointer(&first), "/kind");
@@ -420,13 +406,11 @@ async fn a_phone_opens_the_vault_beside_a_key_and_is_shown_only_to_who_asks(pool
     assert!(added.json().get("rp_id").is_none(), "{}", added.json());
     let phone = added.json()["id"].clone();
 
-    // A client that does not ask never reads the kind.
     let older = app.get("/api/v1/vault", &token).await.json();
     assert_eq!(older["unlockers"].as_array().map(Vec::len), Some(1));
     let newer = app.get("/api/v1/vault?devices=true", &token).await.json();
     assert_eq!(newer["unlockers"][1]["kind"], "device");
 
-    // The security key cannot go while the phone needs the vault.
     let removing = delete(
         &app,
         &format!("/api/v1/vault/unlockers/{}", key.as_str().unwrap()),
@@ -435,7 +419,6 @@ async fn a_phone_opens_the_vault_beside_a_key_and_is_shown_only_to_who_asks(pool
     .await;
     assert_eq!(problem(&removing), "last-unlocker");
 
-    // A rotation that leaves the phone out removes it.
     let rotated = send(
         &app,
         Method::POST,
@@ -449,7 +432,6 @@ async fn a_phone_opens_the_vault_beside_a_key_and_is_shown_only_to_who_asks(pool
     assert_eq!(after["unlockers"].as_array().map(Vec::len), Some(1));
     assert_ne!(after["unlockers"][0]["id"], phone);
 
-    // Listed, it stays; and it may go on its own.
     let again = add_unlocker(&app, &token, device(b"phone", 2)).await.json()["id"].clone();
     let kept = send(
         &app,
@@ -545,7 +527,6 @@ async fn a_folder_with_content_is_protecting_until_the_client_has_replaced_it(po
     assert_eq!(finished.status, StatusCode::OK, "{}", finished.json());
     assert_eq!(finished.json()["state"], "protected");
 
-    // A protected folder's record is never dropped while its files need its secret.
     let removing = delete(&app, &id(""), &token).await;
     assert_eq!(problem(&removing), "protected");
     let unprotecting = send(&app, Method::POST, &id("/unprotect"), &token, json!({})).await;
@@ -608,13 +589,10 @@ async fn changing_what_unlocks_needs_a_recent_sign_in(pool: PgPool) {
     );
 }
 
-/// The Argon2id parameters a client sends for a password, with a salt of `fill`.
 fn kdf(fill: u8) -> Value {
     json!({ "salt": b64(&[fill; 16]), "memory_kib": 65536, "iterations": 3, "parallelism": 1 })
 }
 
-/// Protects `node` with a password: the secret wrapped as a client would, for the password
-/// and for the folder's recovery key.
 async fn protect_with_password(app: &TestApp, token: &str, node: &str) -> common::Response {
     send(
         app,
@@ -643,7 +621,6 @@ async fn upload_into(
     uploaded.json()["id"].as_str().expect("id").to_owned()
 }
 
-/// Every blob stored for `user`, current content and versions.
 fn stored_blobs(app: &TestApp, user: &str) -> Vec<Vec<u8>> {
     ["blobs", "versions"]
         .iter()
@@ -694,7 +671,6 @@ async fn a_password_folder_keeps_only_what_the_client_wrapped(pool: PgPool) {
     assert_eq!(listed[0]["recipient"], RECIPIENT);
     assert!(listed[0].get("epoch").is_none());
 
-    // The server stores what the client sends, plain or not, and reads nothing.
     let file = upload_into(&app, &token, &notes, "tj7VHBiK2oF", "age bytes").await;
     let content = app
         .get(&format!("/api/v1/files/{file}/content"), &token)
@@ -770,7 +746,6 @@ async fn a_password_folder_takes_a_new_wrap_and_keeps_its_recovery_key(pool: PgP
     assert_eq!(changed.json()["kdf"], kdf(2));
     assert_eq!(changed.json()["recovery_wrapped_secret"], wrapped(6));
 
-    // With the recovery key, the client replaces it too.
     let recovered = send(
         &app,
         Method::POST,
@@ -782,7 +757,6 @@ async fn a_password_folder_takes_a_new_wrap_and_keeps_its_recovery_key(pool: PgP
     assert_eq!(recovered.json()["recovery_wrapped_secret"], wrapped(9));
     assert_eq!(recovered.json()["recipient"], RECIPIENT);
 
-    // A security-key folder has no password.
     recovery_vault(&app, &token).await;
     let keys = folder(&app, &token, "Keys").await;
     protect(&app, &token, &keys, 1).await;
@@ -861,7 +835,6 @@ async fn nothing_moves_across_the_edge_of_a_protected_folder(pool: PgPool) {
         .await;
     assert_eq!(problem(&batch), "protected", "{}", batch.json());
 
-    // Within the folder, and the folder itself, move as usual.
     let within = move_node(&app, &token, &sealed, &inner).await;
     assert_eq!(within.status, StatusCode::OK, "{}", within.json());
     let elsewhere = folder(&app, &token, "Elsewhere").await;
@@ -947,7 +920,6 @@ async fn password_folders_stay_out_of_search_duplicates_shares_and_transfers(poo
             .await;
         assert_eq!(problem(&refused), "protected", "{}", refused.json());
     }
-    // A shared folder that holds a protected folder does not show it.
     let shared = app
         .json(
             Method::POST,
@@ -1036,7 +1008,6 @@ async fn deleting_in_a_security_key_folder_skips_the_recycle_bin(pool: PgPool) {
         "{}",
         protected.json()
     );
-    // The client uploads ciphertext under sealed names; the server stores it like any file.
     let sealed = upload_into(&app, &token, &keys, "tj7VHBiK2oF", "age bytes").await;
     upload_into(&app, &token, &keys, "eDnpgp214PuY", "more age bytes").await;
 
@@ -1053,7 +1024,6 @@ async fn deleting_in_a_security_key_folder_skips_the_recycle_bin(pool: PgPool) {
     assert_eq!(stored_blobs(&app, &alice).len(), 1);
 }
 
-/// PATCHes the name of node `id`.
 async fn rename(app: &TestApp, token: &str, id: &str, name: &str) -> common::Response {
     app.json(
         Method::PATCH,
@@ -1064,7 +1034,6 @@ async fn rename(app: &TestApp, token: &str, id: &str, name: &str) -> common::Res
     .await
 }
 
-/// Starts a resumable upload of `content` as `name` in `parent` and sends it in one chunk.
 async fn upload_resumable(
     app: &TestApp,
     token: &str,
@@ -1095,8 +1064,6 @@ async fn upload_resumable(
     .await
 }
 
-/// A name inside a protected folder is the client's sealing of it, longer than the name: up to
-/// 1387 characters there, while everywhere else names stay within 255.
 #[sqlx::test(migrations = "../../migrations")]
 async fn only_a_protected_folder_holds_names_as_long_as_sealed_ones(pool: PgPool) {
     use protocol::rules::{MAX_NODE_NAME_CHARS, MAX_SEALED_NODE_NAME_CHARS};
@@ -1131,7 +1098,6 @@ async fn only_a_protected_folder_holds_names_as_long_as_sealed_ones(pool: PgPool
     names.sort_unstable();
     assert_eq!(names, [sealed("b"), sealed("c"), sealed("d")]);
 
-    // One more is more than any sealed name.
     let too_long = "e".repeat(MAX_SEALED_NODE_NAME_CHARS + 1);
     let refusals = [
         make_folder_in(&app, &token, &notes, &too_long).await,
@@ -1150,7 +1116,6 @@ async fn only_a_protected_folder_holds_names_as_long_as_sealed_ones(pool: PgPool
         assert_eq!(problem(&refused), "validation-failed");
     }
 
-    // Outside, at the root or in a plain folder, the plain limit holds.
     let long = "f".repeat(MAX_NODE_NAME_CHARS + 1);
     let root_folder = app
         .json(

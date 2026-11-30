@@ -32,7 +32,6 @@ use crate::{
     theme,
 };
 
-/// The scrollable holding the rows.
 pub(super) const ROWS: &str = "rows";
 pub(super) const CHECK_WIDTH: f32 = 36.0;
 const SORT_ARROW: f32 = 14.0;
@@ -43,17 +42,14 @@ const CHECKBOX: f32 = 16.0;
 const CHECK_MARK: f32 = 14.0;
 const DASH: (f32, f32) = (8.0, 2.0);
 const CHECK_HEIGHT: f32 = 32.0;
-/// The icon sits in a 24px cell and the badge hangs over its lower right corner.
 const ICON_CELL: f32 = 24.0;
 const BADGE_RIGHT: f32 = 4.0;
 const BADGE_BOTTOM: f32 = 3.0;
 const BADGE_DISC: f32 = 14.0;
 const BADGE_SIZE: f32 = 13.0;
 const NOT_SYNCED: &str = "Not synced";
-/// The least room the name gets before the grid drops the icons, then the size column, for it.
 const NAME_ROOM: f32 = 120.0;
 
-/// Which of the optional parts of a row fit the grid's width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Columns {
     pub icons: bool,
@@ -61,8 +57,6 @@ pub struct Columns {
 }
 
 impl Columns {
-    /// What fits a grid `width` wide: the icons go first, then the size column, rather than
-    /// the name shrinking under [`NAME_ROOM`].
     pub fn fitting(width: f32) -> Self {
         let fixed = CHECK_LIST_PADDING.left
             + CHECK_LIST_PADDING.right
@@ -87,7 +81,6 @@ impl Columns {
     }
 }
 
-/// Column titles with the select-all checkbox, aligned with [`rows`].
 pub fn header<'a>(coverage: Coverage, sort: Sort, columns: Columns) -> Element<'a, Message> {
     let cells = row![
         check(coverage, Message::ToggleAll),
@@ -115,7 +108,6 @@ pub fn header<'a>(coverage: Coverage, sort: Sort, columns: Columns) -> Element<'
     header_bar(cells, CHECK_LIST_PADDING)
 }
 
-/// A column title that sorts by `key` when pressed, with an arrow while it is active.
 fn sort_button(
     title: &str,
     key: SortKey,
@@ -144,9 +136,6 @@ fn sort_button(
         .into()
 }
 
-/// The scrolling list of rows, or a hint when the folder is empty. After the listed `nodes`
-/// come the new files of the `folder` that the sync has yet to upload, which are not on the
-/// server to be listed.
 pub fn rows<'a>(
     nodes: &'a [Node],
     folder: Option<NodeId>,
@@ -156,7 +145,6 @@ pub fn rows<'a>(
     columns: Columns,
 ) -> Element<'a, Message> {
     let listed: HashSet<&str> = nodes.iter().map(|node| node.name.as_str()).collect();
-    // A file that just landed is listed before the sync reports it done.
     let mut waiting: Vec<&Item> = sync
         .new_uploads_in(folder)
         .filter(|item| !listed.contains(item.name.as_str()))
@@ -185,7 +173,6 @@ pub fn rows<'a>(
                 )
             })
             .chain(waiting.into_iter().map(|item| pending_row(item, columns)));
-        // The scrollbar floats over the padding right of the menu buttons.
         scrollable(column(rows.flat_map(|row| [row, divider()])))
             .id(ROWS)
             .height(Length::Fill)
@@ -194,8 +181,6 @@ pub fn rows<'a>(
     }
 }
 
-/// The offset to scroll to for row `index` to be in full view, given the current `offset` and the
-/// `height` of the viewport; `None` when it already is.
 pub(super) fn reveal_offset(index: usize, offset: f32, height: f32) -> Option<f32> {
     let top = index as f32 * (ROW_HEIGHT + DIVIDER);
     let bottom = top + ROW_HEIGHT;
@@ -208,8 +193,6 @@ pub(super) fn reveal_offset(index: usize, offset: f32, height: f32) -> Option<f3
     }
 }
 
-/// What a row says under the name, when it differs from what the folder's chip says: where it
-/// syncs when that is not inside the folder's local folder, or that it is left out.
 fn second_line(
     node: &Node,
     badge: Option<Badge>,
@@ -224,7 +207,6 @@ fn second_line(
     (!inside).then(|| format!("Syncs to {}", display_path(location)))
 }
 
-/// One row of the listing; `lock` says whether a protected folder is unlocked.
 fn node_row(
     node: &Node,
     selected: bool,
@@ -296,8 +278,6 @@ fn node_row(
         .into()
 }
 
-/// The icon and name of a folder as a link into it, only as wide as they are so that the rest of
-/// the row still selects. The icon is left out when there is no room for it.
 fn folder_link(
     node: &Node,
     icon: Option<(Icon, Tint, Option<Badge>)>,
@@ -331,8 +311,6 @@ fn folder_link(
     .into()
 }
 
-/// A new file or folder waiting to be uploaded: grayed out and inert, with no menu to act on
-/// what is not on the server yet.
 fn pending_row(item: &Item, columns: Columns) -> Element<'_, Message> {
     let icon = if item.is_folder() {
         Icon::Folder
@@ -380,14 +358,12 @@ fn pending_row(item: &Item, columns: Columns) -> Element<'_, Message> {
         .into()
 }
 
-/// The three dots that open the context menu for the row, like right-clicking it.
 fn menu_button<'a>(id: NodeId) -> Element<'a, Message> {
     row_menu(Message::CloseMenu, move |bounds| {
         Message::ContextMenu(id, Placement::hanging(bounds, Horizontal::Right))
     })
 }
 
-/// The name, with `second` underneath when there is something to add.
 fn name_cell(name: &str, second: Option<String>) -> Element<'_, Message> {
     let name = ellipsized(name, ROW_SIZE, Alignment::Start).width(Length::Fill);
     match second {
@@ -402,7 +378,6 @@ fn name_cell(name: &str, second: Option<String>) -> Element<'_, Message> {
     }
 }
 
-/// `icon` with the sync `badge` hanging over its lower right corner.
 fn badged(icon: Element<'_, Message>, badge: Option<Badge>) -> Element<'_, Message> {
     let width = ICON_CELL + BADGE_RIGHT;
     let height = ICON_CELL + BADGE_BOTTOM;
@@ -429,7 +404,6 @@ fn badged(icon: Element<'_, Message>, badge: Option<Badge>) -> Element<'_, Messa
     stack(layers).width(width).height(height).into()
 }
 
-/// A checkbox for what `coverage` says is checked of what it stands for.
 pub(super) fn check<'a, M: Clone + 'a>(coverage: Coverage, message: M) -> Element<'a, M> {
     let mark: Element<'a, M> = match coverage {
         Coverage::None => space().into(),

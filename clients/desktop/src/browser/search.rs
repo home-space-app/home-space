@@ -23,7 +23,6 @@ use crate::{
     theme,
 };
 
-/// How long typing must pause before the query is sent.
 pub const DEBOUNCE: Duration = Duration::from_millis(250);
 
 const SPACING: f32 = 12.0;
@@ -40,14 +39,11 @@ pub enum Message {
     Clear,
 }
 
-/// What the browser has to do after a search update.
 pub enum Outcome {
     Task(Task<Message>),
-    /// Show the folder with this id (`None` for Home).
     OpenFolder(Option<NodeId>),
 }
 
-/// The search box and the results of the last query that finished.
 #[derive(Debug, Default)]
 pub struct Search {
     query: String,
@@ -58,7 +54,6 @@ pub struct Search {
 }
 
 impl Search {
-    /// Whether results replace the folder listing.
     pub fn is_active(&self) -> bool {
         !self.query.trim().is_empty()
     }
@@ -67,8 +62,6 @@ impl Search {
         &self.query
     }
 
-    /// Takes the text typed so far; returns the sequence number to debounce when there is
-    /// something to search for.
     pub fn change(&mut self, query: String) -> Option<u64> {
         self.query = query;
         self.seq += 1;
@@ -82,7 +75,6 @@ impl Search {
         self.change(String::new());
     }
 
-    /// Whether `seq` still belongs to the latest typed query.
     pub fn accepts(&self, seq: u64) -> bool {
         seq == self.seq
     }
@@ -143,8 +135,6 @@ impl Search {
         }
     }
 
-    /// How many results there are over the box with their rows, or a hint when there is
-    /// nothing to list.
     pub fn view(&self) -> Element<'_, BrowserMessage> {
         if let Some(error) = &self.error {
             alert_error(Icon::Error, error.as_str(), None)
@@ -238,8 +228,6 @@ fn hit_row<'a>(index: usize, hit: &'a SearchHit, query: &str) -> Element<'a, Bro
         .into()
 }
 
-/// `name` on one line with the part matching `query` in bold, cut short when it does not fit.
-/// Three texts in a row, as rich text keeps a span's weight up to the end of the word.
 fn highlighted(name: &str, query: String) -> Element<'_, BrowserMessage> {
     responsive(move |bounds| {
         let shown = fit(name, ROW_SIZE, bounds.width);
@@ -263,7 +251,6 @@ fn highlighted(name: &str, query: String) -> Element<'_, BrowserMessage> {
     .into()
 }
 
-/// Where `query` first appears in `name`, whatever the case of either.
 fn find_ignoring_case(name: &str, query: &str) -> Option<Range<usize>> {
     let query: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
     if query.is_empty() {

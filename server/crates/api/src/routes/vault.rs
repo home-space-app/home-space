@@ -1,6 +1,3 @@
-//! The vault that unlocks the caller's protected folders, and the folders themselves (feature
-//! `protected_folders`).
-
 use axum::{
     Json, Router,
     http::{HeaderMap, StatusCode},
@@ -32,8 +29,6 @@ pub fn routes() -> Router<AppState> {
         .route("/protected/{id}/password", post(change_password))
 }
 
-/// The caller's vault: its epoch and unlockers, all useless without the keys. Phones only to
-/// clients that ask for them.
 async fn vault(
     tenant: Tenant,
     user: AuthUser,
@@ -42,7 +37,6 @@ async fn vault(
     Ok(Json(tenant.vault.vault(user.id, query.devices).await?))
 }
 
-/// Enables a folder key made on one of the tenant's pages, or sets the recovery key.
 async fn add_unlocker(
     tenant: Tenant,
     user: AuthUser,
@@ -69,7 +63,6 @@ async fn remove_unlocker(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Replaces the vault key, such as after losing a security key.
 async fn rotate(
     tenant: Tenant,
     user: AuthUser,
@@ -99,7 +92,6 @@ async fn protect(
     Ok((StatusCode::CREATED, Json(folder)))
 }
 
-/// Stores a password folder's secret wrapped for a new password by a client that opened it.
 async fn change_password(
     tenant: Tenant,
     user: AuthUser,
@@ -114,7 +106,6 @@ async fn change_password(
     ))
 }
 
-/// The client has replaced the folder's content with its encrypted form.
 async fn finish(
     tenant: Tenant,
     user: AuthUser,
@@ -123,8 +114,6 @@ async fn finish(
     Ok(Json(tenant.vault.finish(user.id, id).await?))
 }
 
-/// Starts replacing the folder's content with its decrypted form, which the client does
-/// before it removes the protection.
 async fn unprotect(
     tenant: Tenant,
     user: AuthUser,
@@ -135,7 +124,6 @@ async fn unprotect(
     ))
 }
 
-/// Forgets the protection of a folder whose content is plain again.
 async fn remove(
     tenant: Tenant,
     user: AuthUser,

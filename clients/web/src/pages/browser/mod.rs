@@ -40,7 +40,6 @@ use crate::{
 };
 
 const LOCKED_MEANWHILE: &str = "The folder locked meanwhile; unlock it again.";
-/// How long a decrypted download's `blob:` URL lives once the browser has it.
 const DOWNLOAD_URL_MS: u32 = 60_000;
 
 #[component]
@@ -66,23 +65,19 @@ fn Explorer(auth: Auth) -> impl IntoView {
     let reconfirm = Reconfirm::get();
     let inside_protected = Signal::derive(move || protection.read().is_some());
     let lockable = Signal::derive(move || inside_protected.get() && !locked.get());
-    // A folder being unprotected takes nothing new: what it would seal could be left sealed.
     let frozen = Signal::derive(move || {
         protection
             .read()
             .as_ref()
             .is_some_and(|folder| folder.state == ProtectionState::Unprotecting)
     });
-    // Lock all, when a folder other than the open one is unlocked.
     let others_unlocked =
         Signal::derive(move || vault.unlocked_count() > usize::from(lockable.get()));
     let protecting = RwSignal::new(None::<Node>);
-    // Where the folder being protected is, as the recycle bin writes it: `/Photos/2024`.
     let protecting_path = StoredValue::new(String::new());
     let binned = RwSignal::new(None::<(String, Vec<TrashItem>)>);
     let unprotecting = RwSignal::new(None::<Node>);
     let password_dialog = RwSignal::new(None::<(ProtectedFolder, String, PasswordAction)>);
-    // Inside a protected folder a name is sealed for its parent before it is sent.
     let seal = move |parent: NodeId, kind: NodeKind, name: &str| -> Result<String, String> {
         match protection.get_untracked() {
             None => Ok(name.to_owned()),
@@ -235,7 +230,6 @@ fn Explorer(auth: Auth) -> impl IntoView {
         let protected = lost_and_found.get();
         protected.is_none_or(|id| !selected_nodes.read().iter().any(|node| node.id == id))
     });
-    // Lost & Found only receives restored files, so nothing is created or uploaded into it.
     let can_add = Signal::derive(move || {
         let current = folder.get();
         (current.is_none() || current != lost_and_found.get()) && !locked.get() && !frozen.get()
@@ -284,7 +278,6 @@ fn Explorer(auth: Auth) -> impl IntoView {
             });
         }
         listing.refetch();
-        // Its files binned before are plain and outside it now: offer to delete them for good.
         let path = protecting_path.get_value();
         spawn_local(async move {
             if let Ok(items) = vault_files::binned_from(&path).await
@@ -297,7 +290,6 @@ fn Explorer(auth: Auth) -> impl IntoView {
     });
     let ask_password = move |node: Node, action: PasswordAction| match vault.protection_now(node.id)
     {
-        // Only the apps can use a security key.
         Some(folder) if folder.lock == FolderLock::SecurityKey => {
             vault_files::open_in_desktop(folder.node_id);
         }
@@ -332,7 +324,6 @@ fn Explorer(auth: Auth) -> impl IntoView {
             vault.lock(inside.node_id);
         }
     });
-    // Goes on with protecting or unprotecting `id`, whichever it stopped in.
     let finish = Callback::new(move |id: NodeId| {
         let direction = match vault.protection_now(id).map(|folder| folder.state) {
             Some(ProtectionState::Protecting) => Direction::Protect,
@@ -341,7 +332,6 @@ fn Explorer(auth: Auth) -> impl IntoView {
         };
         vault.convert(id, direction, move || listing.refetch());
     });
-    // The protected folder the open folder is in, by its node in the path.
     let protected_crumb = move || {
         let inside = protection.get_untracked()?;
         crumbs
@@ -382,7 +372,6 @@ fn Explorer(auth: Auth) -> impl IntoView {
         selected.set(HashSet::from([node.id]));
         details.set(Some(node.id));
     });
-    // The send dialog takes files dropped on it; the page takes them otherwise.
     let can_drop = Signal::derive(move || can_add.get() && send_from.read().is_none());
     let upload = Callback::new(move |files: Vec<File>| {
         if !can_drop.get_untracked() {
@@ -604,7 +593,6 @@ fn Explorer(auth: Auth) -> impl IntoView {
                 })
         }}
         {move || {
-            // After the Protect dialog, which shows the recovery key first.
             binned
                 .get()
                 .filter(|_| protecting.read().is_none())
@@ -631,7 +619,6 @@ fn Explorer(auth: Auth) -> impl IntoView {
     }
 }
 
-/// Hands `plain`, a decrypted file, to the browser as a download named `name`.
 fn save_plain(plain: &[u8], name: &str) -> Result<(), String> {
     use wasm_bindgen::JsCast;
     let failed = || "The file could not be saved.".to_owned();

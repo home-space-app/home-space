@@ -17,7 +17,6 @@ async fn user(db: &Db, name: &str) -> UserId {
     db.create_user(TENANT, name, "hash").await.expect("user").id
 }
 
-/// Gives `user` an authenticator app whose secret is `plain`, sealed with `with`.
 async fn app(db: &Db, user: UserId, with: &SecretBox, plain: &[u8]) {
     let sealed = with.seal(TENANT, user, plain).expect("seal");
     db.start_totp(TENANT, user, &sealed).await.expect("totp");
@@ -69,7 +68,6 @@ async fn the_first_check_is_recorded_only_for_the_key_that_opens_everything(pool
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_recorded_check_refuses_another_key_or_none(pool: PgPool) {
     let db = Db::from_pool(pool);
-    // Nothing is sealed yet, so any key would open everything: the first one is recorded.
     assert_eq!(
         check(&db, TENANT, Some(&key(OLD))).await.expect("check"),
         KeyCheck::Recorded
@@ -132,7 +130,6 @@ async fn rotation_seals_everything_with_the_new_key_and_signs_everyone_out(pool:
         .expect("count");
     assert_eq!(sessions, 0);
 
-    // Run again after a crash: the database already has the new key.
     assert_eq!(
         rotate(&db, TENANT, std::slice::from_ref(&old), &new)
             .await
@@ -146,7 +143,6 @@ async fn rotation_opens_with_the_old_previous_key_too(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
     let bob = user(&db, "bob").await;
-    // Bob's app was sealed before an earlier rotation and never sealed again.
     app(&db, alice, &key(OLD), b"alice's app").await;
     app(&db, bob, &key(OTHER), b"bob's app").await;
     let new = key(NEW);

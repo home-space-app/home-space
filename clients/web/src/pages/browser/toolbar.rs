@@ -21,15 +21,10 @@ pub fn Toolbar(
     can_add: Signal<bool>,
     on_new_folder: Callback<()>,
     on_upload: Callback<Vec<File>>,
-    /// The open folder is in a protected folder, where sharing, sending and moving out are not
-    /// possible.
     inside_protected: Signal<bool>,
-    /// The open folder is in a folder being unprotected, where nothing is moved.
     frozen: Signal<bool>,
-    /// Locks the protected folder the open folder is in; shown while it is unlocked.
     lockable: Signal<bool>,
     on_lock: Callback<()>,
-    /// Another protected folder than the open one is unlocked: Lock all is shown.
     others_unlocked: Signal<bool>,
     on_lock_all: Callback<()>,
 ) -> impl IntoView {

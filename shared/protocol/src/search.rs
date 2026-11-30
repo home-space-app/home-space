@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::Node;
 
-/// Query of `GET /search`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchQuery {
     pub q: String,
@@ -10,7 +9,6 @@ pub struct SearchQuery {
     pub limit: Option<u32>,
 }
 
-/// One search result: the matching node and the names of its ancestors, root first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchHit {
     pub node: Node,

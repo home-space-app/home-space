@@ -1,17 +1,11 @@
-//! The address the browser comes back to after single sign-on.
-
 use url::Url;
 
-/// What the identity provider answered, from the query of the address it sent the browser to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SsoReply {
-    /// The login code to exchange for a session.
     Code(String),
-    /// Why the provider did not sign the user in, e.g. `access_denied`.
     Error(String),
 }
 
-/// The `code` or `error` in `url`'s query; a non-empty code wins. `None` when it has neither.
 pub fn sso_reply(url: &Url) -> Option<SsoReply> {
     let (mut code, mut error) = (None, None);
     for (key, value) in url.query_pairs() {

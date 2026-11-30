@@ -1,6 +1,3 @@
-//! Transfers waiting for the user: how many there are, the toast for one that just arrived
-//! for this browser, and downloading them.
-
 use std::collections::{HashMap, HashSet};
 
 use leptos::{prelude::*, task::spawn_local};
@@ -22,26 +19,17 @@ use crate::{
     session::{self, Auth},
 };
 
-/// What every page knows about the transfers sent to the user.
 #[derive(Clone, Copy)]
 pub struct Incoming {
-    /// The transfers still waiting for the user, on any of their devices.
     pub waiting: RwSignal<Vec<TransferSummary>>,
-    /// How far each download this tab is writing has got, between 0 and 1, by transfer id.
     pub downloading: RwSignal<HashMap<Uuid, f64>>,
-    /// Downloads handed to the browser, which does not say whether they finished.
     pub handed_over: RwSignal<HashSet<Uuid>>,
-    /// The transfer whose link is being read, to open it.
     pub opening: RwSignal<Option<Uuid>>,
-    /// A received link shown to the user before it opens, with its transfer.
     link: RwSignal<Option<(Uuid, LinkPreview)>>,
-    /// The transfer that just arrived for this browser, until the user answers.
     toast: RwSignal<Option<TransferSummary>>,
-    /// Why the last download failed.
     error: RwSignal<Option<String>>,
 }
 
-/// Shares one [`Incoming`] with every component below the caller.
 pub fn provide_incoming() -> Incoming {
     let incoming = Incoming {
         waiting: RwSignal::new(Vec::new()),
@@ -57,9 +45,6 @@ pub fn provide_incoming() -> Incoming {
 }
 
 impl Incoming {
-    /// Downloads a transfer to this computer. Where the browser lets the page write the
-    /// file, the download is confirmed once it is complete and the server deletes its copy;
-    /// elsewhere the browser downloads it and the transfer stays until the user deletes it.
     pub fn download(self, auth: Auth, transfer: TransferSummary) {
         if self.downloading.read_untracked().contains_key(&transfer.id) {
             return;
@@ -72,7 +57,6 @@ impl Incoming {
         });
     }
 
-    /// Reads the link a received transfer holds, then asks the user whether to open it.
     pub fn open(self, auth: Auth, transfer: &TransferSummary) {
         if self.opening.read_untracked().is_some() {
             return;
@@ -95,7 +79,6 @@ impl Incoming {
         });
     }
 
-    /// The user said yes: the link opens, and the transfer counts as received.
     fn open_confirmed(self, auth: Auth) {
         let Some((id, link)) = self.link.get_untracked() else {
             return;
@@ -116,7 +99,6 @@ impl Incoming {
     }
 
     async fn run(self, auth: Auth, transfer: &TransferSummary) -> Result<(), String> {
-        // The picker comes first: it only opens right after the click.
         let target = match save_file::pick(&download_name(transfer)).await {
             Pick::Picked(target) => Some(target),
             Pick::Cancelled => return Ok(()),
@@ -138,7 +120,6 @@ impl Incoming {
             });
             return Ok(());
         };
-        // A zip is a little larger than its files, so the fraction is capped.
         let total = (transfer.total_bytes as f64).max(1.0);
         let report = move |done: f64| {
             let fraction = (done / total).min(1.0);
@@ -165,13 +146,10 @@ impl Incoming {
     }
 }
 
-/// A fraction as whole percent, rounded down.
 pub fn percent(fraction: f64) -> u32 {
     (fraction.clamp(0.0, 1.0) * 100.0).floor() as u32
 }
 
-/// Opens a link: a web page in a new tab, cut off from this one; any other link through the
-/// browser, which hands it to the app registered for its scheme without leaving this page.
 fn hand_to_browser(link: &LinkPreview) -> Result<(), String> {
     let window = web_sys::window().ok_or_else(|| "There is no browser window.".to_owned())?;
     let opened = if link.web {
@@ -184,8 +162,6 @@ fn hand_to_browser(link: &LinkPreview) -> Result<(), String> {
     opened.map_err(|_| format!("The browser didn’t open the {} link.", link.scheme))
 }
 
-/// Where a transfer downloads from: its one file, or a zip of everything. `None` when it
-/// holds no file.
 async fn download_url(transfer: &TransferSummary) -> Result<Option<String>, ApiError> {
     let client = session::client();
     if is_single_file(transfer) {
@@ -214,15 +190,12 @@ async fn download_url(transfer: &TransferSummary) -> Result<Option<String>, ApiE
     }
 }
 
-/// Keeps [`Incoming`] current while the user is signed in, and shows a transfer that
-/// arrives for this browser in the corner of the window.
 #[component]
 pub fn IncomingToast(auth: Auth) -> impl IntoView {
     let incoming = expect_context::<Incoming>();
     let location = use_location();
     let saving = RwSignal::new(None::<TransferSummary>);
     let this_device = session::device_id();
-    // The list of incoming transfers already shows what arrives.
     let on_list = move || location.pathname.get() == route::TRANSFERS_PATH;
 
     let listed = load::load(
@@ -300,7 +273,6 @@ pub fn IncomingToast(auth: Auth) -> impl IntoView {
                                 <Icon name="drive_folder_upload" />
                                 "Save"
                             </button>
-                            // A link is for opening; the list still offers Download.
                             <Show when=move || !openable>
                                 <button
                                     class="button button--primary"
@@ -375,9 +347,6 @@ pub fn IncomingToast(auth: Auth) -> impl IntoView {
     }
 }
 
-/// Shows a received link before it opens, so that the user can refuse one that looks wrong:
-/// where it goes, with the host as the browser will see it (a look-alike name shows as
-/// `xn--…`), and the whole link.
 #[component]
 fn OpenLinkDialog(
     link: LinkPreview,

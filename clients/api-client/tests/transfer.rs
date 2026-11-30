@@ -252,7 +252,6 @@ async fn changes_after_a_pruned_cursor_are_gone() {
 const TRANSFER_ID: &str = "0193a4a0-0000-7000-8000-0000000000aa";
 const ITEM_ID: &str = "0193a4a0-0000-7000-8000-0000000000bb";
 
-/// `GET /transfers/{id}` for a transfer of one file of `size` bytes.
 async fn one_file_transfer(server: &MockServer, size: u64) {
     Mock::given(method("GET"))
         .and(path(format!("/api/v1/transfers/{TRANSFER_ID}")))

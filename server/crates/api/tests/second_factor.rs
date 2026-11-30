@@ -1,5 +1,3 @@
-//! Two-factor sign-in with an authenticator app and recovery codes.
-
 mod common;
 
 use axum::http::{Method, StatusCode};
@@ -13,8 +11,6 @@ use common::{PASSWORD, TestApp, setup, setup_two_tenants, setup_with};
 
 const STEP_SECONDS: i64 = 30;
 
-/// The current time step, waiting for the next one when this one is about to end, so that a
-/// test using the steps around it does not straddle two.
 async fn fresh_step() -> i64 {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     if now.rem_euclid(STEP_SECONDS) > STEP_SECONDS - 8 {
@@ -24,7 +20,6 @@ async fn fresh_step() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp() / STEP_SECONDS
 }
 
-/// The code an authenticator app shows for `secret` (base32) at `step`.
 fn code(secret: &str, step: i64) -> String {
     let key = BASE32_NOPAD.decode(secret.as_bytes()).expect("base32");
     let mut mac = Hmac::<Sha1>::new_from_slice(&key).expect("key");
@@ -40,8 +35,6 @@ fn code(secret: &str, step: i64) -> String {
     format!("{:06}", value % 1_000_000)
 }
 
-/// Adds an authenticator app for the user of `token`, confirmed with the code of the step
-/// before `step`: returns its secret and the recovery codes.
 async fn add_app(app: &TestApp, token: &str, step: i64) -> (String, Vec<String>) {
     let started = app
         .json(Method::POST, "/api/v1/me/totp", Some(token), json!({}))
@@ -81,7 +74,6 @@ async fn sign_in(app: &TestApp, username: &str, two_step: bool) -> common::Respo
     .await
 }
 
-/// Signs in with the password and asks for the second step: returns the login token.
 async fn first_step(app: &TestApp, username: &str) -> String {
     let response = sign_in(app, username, true).await;
     assert_eq!(response.status, StatusCode::FORBIDDEN);
@@ -135,7 +127,6 @@ async fn with_an_app_signing_in_takes_a_code_or_a_recovery_code(pool: PgPool) {
         json!({ "totp": true, "webauthn": 0, "recovery_codes_left": 10 })
     );
 
-    // An app that cannot ask for the code is told why, and given nothing to go on with.
     let old_app = sign_in(&app, "alice", false).await;
     assert_eq!(old_app.status, StatusCode::FORBIDDEN);
     assert_eq!(problem(&old_app), "second-factor-required");
@@ -171,7 +162,6 @@ async fn with_an_app_signing_in_takes_a_code_or_a_recovery_code(pool: PgPool) {
     let again = verify(&app, &login_token, json!({ "recovery_code": recovery[0] })).await;
     assert_eq!(problem(&again), "invalid-code");
 
-    // The sessions say what proved the user.
     let methods: Vec<Vec<String>> =
         sqlx::query_scalar("SELECT auth_methods FROM sessions ORDER BY created_at")
             .fetch_all(&pool)
@@ -224,7 +214,6 @@ async fn adding_an_app_needs_a_recent_sign_in_and_the_servers_key(pool: PgPool) 
     let step = fresh_step().await;
     let (secret, _) = add_app(&app, &token, step).await;
 
-    // With an app, a code from it confirms too; for new recovery codes only it does.
     sqlx::query("UPDATE sessions SET authenticated_at = now() - interval '11 minutes'")
         .execute(&pool)
         .await
@@ -271,7 +260,6 @@ async fn adding_an_app_needs_a_recent_sign_in_and_the_servers_key(pool: PgPool) 
     assert_eq!(codes.json()["codes"].as_array().expect("codes").len(), 10);
 }
 
-/// Confirms it is the user of `token` with a code from their authenticator app.
 async fn confirm_with_code(app: &TestApp, token: &str, code: &str) {
     let confirmed = app
         .json(
@@ -310,9 +298,6 @@ async fn remove_app(app: &TestApp, token: &str) -> common::Response {
     .await
 }
 
-/// Security: a stolen session and password cannot take the second factor away. Removing it
-/// needs a recent proof with a second factor, which a password confirmation is not, and then
-/// ends the other sessions, so none signed in with it outlives it.
 #[sqlx::test(migrations = "../../migrations")]
 async fn removing_the_app_needs_a_second_factor_and_ends_the_other_sessions(pool: PgPool) {
     let app = setup(pool).await;
@@ -326,7 +311,6 @@ async fn removing_the_app_needs_a_second_factor_and_ends_the_other_sessions(pool
         .expect("token")
         .to_owned();
 
-    // This session signed in with the password alone, before the app was added.
     let refused = remove_app(&app, &token).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
     assert_eq!(problem(&refused), "reauthentication-required");
@@ -357,9 +341,6 @@ async fn removing_the_app_needs_a_second_factor_and_ends_the_other_sessions(pool
     );
 }
 
-/// A session that signed in with its second factor may change sign-in factors for a while
-/// without confirming again, and so may one that confirmed with it; the account password
-/// changes only with one of them too.
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_sign_in_with_the_second_factor_counts_for_changing_the_password(pool: PgPool) {
     let app = setup(pool.clone()).await;

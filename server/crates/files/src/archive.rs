@@ -1,5 +1,3 @@
-//! What goes into a zip of shared files and folders.
-
 use std::{collections::HashSet, path::PathBuf};
 
 use time::OffsetDateTime;
@@ -8,24 +6,18 @@ use db::{NodeId, NodeKind, SharedRoot};
 
 use crate::{FilesError, NodeService};
 
-/// The most entries one zip of a share may hold.
 pub const MAX_ARCHIVE_ENTRIES: usize = 10_000;
 
-/// One entry of a zip: a folder, or a file and where its bytes are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArchiveEntry {
-    /// Where the entry sits in the zip, `/`-separated.
     pub path: String,
     pub kind: NodeKind,
     pub size: i64,
     pub modified_at: Option<OffsetDateTime>,
-    /// The bytes of a file; `None` for a folder.
     pub source: Option<PathBuf>,
 }
 
 impl NodeService {
-    /// Everything a reader can reach through `share`, or inside its folder `folder`, as the
-    /// entries of a zip. Shared items with the same name get a number, as `name (2)`.
     pub async fn share_archive(
         &self,
         share: SharedRoot,
@@ -80,8 +72,6 @@ impl NodeService {
     }
 }
 
-/// `name`, or `name (2)`, `name (3)`… when it is already one of `taken`. A file keeps its
-/// extension last, as `report (2).pdf`.
 fn unique_name(name: &str, taken: &HashSet<String>) -> String {
     if !taken.contains(name) {
         return name.to_owned();

@@ -35,7 +35,6 @@ async fn sessions_of(db: &Db, user: UserId) -> i64 {
         .expect("count")
 }
 
-/// `sealed` with every value replaced by `with`.
 fn resealed(sealed: &SealedSecrets, with: &[u8]) -> SealedSecrets {
     SealedSecrets {
         totp: sealed
@@ -109,7 +108,6 @@ async fn rotation_reseals_the_tenants_secrets_and_signs_its_users_out(pool: PgPo
     assert_eq!(sessions_of(&db, alice).await, 0);
     assert_eq!(sessions_of(&db, bob).await, 0);
 
-    // The other tenant keeps its key, its secrets and its sessions.
     let others = db.sealed_secrets(other_tenant).await.expect("db");
     assert_eq!(others.totp[0].sealed, b"old");
     assert_eq!(db.secrets_key_check(other_tenant).await.expect("db"), None);

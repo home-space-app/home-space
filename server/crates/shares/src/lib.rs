@@ -1,6 +1,3 @@
-//! Read-only shares: the owner's links and shares with named users, what visitors of a link
-//! see, and what users read and copy of the shares made for them.
-
 mod error;
 mod owner;
 mod received;

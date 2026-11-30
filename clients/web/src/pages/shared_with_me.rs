@@ -1,7 +1,3 @@
-//! "Shared with me", `/shared`: what other users shared with the user, read-only. Folders
-//! open at `/shared/<share>?path=…` and files in their viewer, over the folder, with `&view=…`; files and
-//! folders download, or are saved as copies into the user's own files.
-
 use leptos::{prelude::*, task::spawn_local};
 use leptos_router::{
     components::A,
@@ -42,14 +38,12 @@ const SHARE_GONE: &str = "This share is no longer available.";
 const FILE_GONE: &str = "This file is no longer in the share.";
 const LOADING: &str = "Loading…";
 
-/// Items picked to be saved into the user's files, and the share they come from.
 #[derive(Clone)]
 struct Saving {
     share: Uuid,
     items: Vec<SharedNode>,
 }
 
-/// What the page shows and how it reaches the server.
 #[derive(Clone, Copy)]
 struct Shared {
     auth: Auth,
@@ -58,7 +52,6 @@ struct Shared {
 }
 
 impl Shared {
-    /// Downloads a file, or a folder as one zip, through a short-lived ticket.
     fn download(self, share: Uuid, item: SharedNode) {
         spawn_local(async move {
             let client = session::client();
@@ -117,7 +110,6 @@ pub fn SharedWithMePage(auth: Auth) -> impl IntoView {
             .get(route::SHARED_VIEW_PARAM)
             .and_then(|id| route::parse_id(&id))
     });
-    // A file from the top of a share opens over the list of everything shared.
     let over_top = Memo::new(move |_| view.read().is_some() && path.read().is_empty());
     let listed = Memo::new(move |_| !over_top.get());
     let shares = RwSignal::new(Vec::<ReceivedShare>::new());
@@ -199,7 +191,6 @@ pub fn SharedWithMePage(auth: Auth) -> impl IntoView {
     }
 }
 
-/// Every item shared with the user, with who shared it.
 #[component]
 fn TopLevel(
     page: Shared,
@@ -284,15 +275,12 @@ fn TopRow(page: Shared, row: SharedItem) -> impl IntoView {
     }
 }
 
-/// A folder inside a share: where it is, who shared it, and what it holds.
 #[component]
 fn Folder(
     page: Shared,
     share: ReceivedShare,
     path: Memo<Vec<NodeId>>,
     view: Memo<Option<NodeId>>,
-    /// Whether the folder's listing shows under the viewer; the list of everything shared
-    /// shows there instead while a file from the top of the share is open.
     listed: Memo<bool>,
 ) -> impl IntoView {
     let share_id = share.id;
@@ -338,8 +326,6 @@ fn Folder(
         })
     });
 
-    // Files at the top of a share were opened from the list of everything shared, and go
-    // back to it.
     let close = Memo::new(move |_| {
         if path.read().is_empty() {
             route::SHARED_PATH.to_owned()
@@ -385,7 +371,6 @@ fn Folder(
     }
 }
 
-/// What a folder of a share holds, below the way back.
 #[component]
 fn FolderListing(
     page: Shared,
@@ -468,7 +453,6 @@ fn FolderRow(page: Shared, share: Uuid, trail: Vec<NodeId>, item: SharedNode) ->
     }
 }
 
-/// The name of an item: a folder opens, a file opens in its viewer or else downloads.
 #[component]
 fn ItemName(
     page: Shared,
@@ -548,7 +532,6 @@ fn ViewOnly() -> impl IntoView {
     }
 }
 
-/// "Shared with me" and the folders opened below it, each a way back.
 #[component]
 fn Crumbs(share: Option<Uuid>, trail: Vec<SharedNode>) -> impl IntoView {
     let last = trail.len();
@@ -584,9 +567,6 @@ fn Crumbs(share: Option<Uuid>, trail: Vec<SharedNode>) -> impl IntoView {
     }
 }
 
-/// Opens the folders of `path` one by one from the shared items `top`; an id that is not a
-/// folder of the one before it ends the walk there. Answers the opened folders and what the
-/// last one holds.
 async fn open_path(
     share: Uuid,
     top: Vec<SharedNode>,

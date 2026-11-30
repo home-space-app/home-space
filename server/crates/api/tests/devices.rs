@@ -1,6 +1,3 @@
-//! Clients name the device they sign in from; the user sees their devices and can sign one
-//! out, which also cancels the uploads it left unfinished, or remove it from the list.
-
 mod common;
 
 use axum::{

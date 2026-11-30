@@ -7,8 +7,6 @@ use serde::de::DeserializeOwned;
 
 use crate::ApiError;
 
-/// A query string that was read and passed its [`Validate`] rules, answering failures the
-/// way [`ApiJson`](super::ApiJson) does.
 #[derive(Debug)]
 pub struct ApiQuery<T>(pub T);
 

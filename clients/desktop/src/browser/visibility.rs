@@ -1,5 +1,3 @@
-//! Choosing who can see one of the user's devices and send files to it.
-
 use iced::{
     Alignment, Element, Length, Task,
     alignment::Horizontal,
@@ -41,12 +39,9 @@ const SAVING: &str = "Saving…";
 pub enum Message {
     Choose(DeviceVisibility),
     UsersLoaded(Result<Vec<UserRef>, ApiError>),
-    /// Opens the people picker hanging from the button that adds users; the browser shows it.
     Pick(Placement),
-    /// The field the people picker hangs from has moved; the browser moves the picker with it.
     Moved(Placement),
     Query(String),
-    /// Adds a user to those who can see the device, or takes them away.
     Toggle(UserRef),
     Save,
     Saved(Result<(), ApiError>),
@@ -54,25 +49,21 @@ pub enum Message {
 }
 
 impl Message {
-    /// Whether the message comes from the people picker, which stays open for more.
     pub fn keeps_picker_open(&self) -> bool {
         matches!(self, Self::Query(_) | Self::Toggle(_) | Self::Moved(_))
     }
 }
 
-/// What the devices page should do after an update.
 pub enum Outcome {
     Task(Task<Message>),
     Closed,
     Saved,
 }
 
-/// The dialog choosing who can see `device`.
 pub struct State {
     device: Device,
     choice: DeviceVisibility,
     picked: Vec<UserRef>,
-    /// The other users of the server, once listed.
     users: Vec<UserRef>,
     query: String,
     saving: bool,
@@ -141,12 +132,10 @@ impl State {
         Outcome::Task(Task::none())
     }
 
-    /// Visible to specific users with nobody picked would be the same as only you.
     fn can_save(&self) -> bool {
         !self.saving && (self.choice != DeviceVisibility::Users || !self.picked.is_empty())
     }
 
-    /// The dialog panel, without the backdrop.
     pub fn view(&self) -> Element<'_, Message> {
         let choices = VISIBILITIES
             .into_iter()
@@ -219,7 +208,6 @@ impl State {
         .into()
     }
 
-    /// The users picked so far, each removable, and the button that picks more.
     fn chips(&self) -> Element<'_, Message> {
         let add = button(
             row![
@@ -233,7 +221,6 @@ impl State {
         )
         .padding(CHIP_PADDING)
         .style(theme::tool)
-        // Never sent: the anchor takes the press, and only needs the button to look enabled.
         .on_press(Message::Cancel);
         let add = Anchor::new(add)
             .on_press(|bounds| Message::Pick(Placement::hanging(bounds, Horizontal::Left)))
@@ -246,7 +233,6 @@ impl State {
             .into()
     }
 
-    /// The people picker: a search box over the users, each with a checkbox.
     pub fn picker(&self) -> Element<'_, Message> {
         Picker {
             users: &self.users,
@@ -260,7 +246,6 @@ impl State {
     }
 }
 
-/// A picked user, with the button that takes them away.
 fn chip(user: &UserRef) -> Element<'_, Message> {
     let remove = button(Icon::Close.view(REMOVE_ICON, Tint::Muted))
         .padding(0)
@@ -292,7 +277,6 @@ fn avatar<'a>(name: &str) -> Element<'a, Message> {
         .into()
 }
 
-/// The icon standing for a visibility in the list of devices.
 pub fn visibility_icon(visibility: DeviceVisibility) -> Icon {
     match visibility {
         DeviceVisibility::Owner => Icon::Lock,

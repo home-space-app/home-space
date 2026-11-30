@@ -1,6 +1,3 @@
-//! What the server does for a browser: the refresh token in a cookie no script can read,
-//! requests from other sites refused, and the security headers on every response.
-
 mod common;
 
 use axum::{
@@ -25,7 +22,6 @@ const LOGIN: &str = "/api/v1/auth/login";
 const REFRESH: &str = "/api/v1/auth/refresh";
 const LOGOUT: &str = "/api/v1/auth/logout";
 
-/// A request as a page at `origin` would send it, with `cookie` when the browser has one.
 async fn browser_post(
     app: &TestApp,
     uri: &str,
@@ -61,7 +57,6 @@ fn set_cookie(response: &Response) -> String {
         .to_owned()
 }
 
-/// The token a `Set-Cookie` header stores.
 fn cookie_token(response: &Response) -> String {
     let header = set_cookie(response);
     let (pair, _) = header.split_once(';').expect("attributes");
@@ -70,7 +65,6 @@ fn cookie_token(response: &Response) -> String {
     token.to_owned()
 }
 
-/// Signs alice in from a page of the server itself.
 async fn sign_in(app: &TestApp) -> Response {
     app.auth
         .create_user("alice", PASSWORD)
@@ -181,7 +175,6 @@ async fn two_tabs_refreshing_at_once_both_stay_signed_in(pool: PgPool) {
     let other = refresh().await;
 
     assert_eq!((one.status, other.status), (StatusCode::OK, StatusCode::OK));
-    // The tab that came second leaves the cookie alone: it holds the first tab's new token.
     assert!(other.headers.get("set-cookie").is_none());
     let me = app.get("/api/v1/me", &access_token(&other)).await;
     assert_eq!(me.status, StatusCode::OK);
@@ -212,7 +205,6 @@ async fn another_site_cannot_use_the_cookie(pool: PgPool) {
             assert!(response.headers.get("set-cookie").is_none());
         }
     }
-    // None of that used the token up or ended the session.
     let refreshed = browser_post(&app, REFRESH, Some(ORIGIN), Some(&token), json!({})).await;
     assert_eq!(refreshed.status, StatusCode::OK);
 }
@@ -262,7 +254,6 @@ async fn a_cookie_that_no_longer_works_is_cleared(pool: PgPool) {
     assert_eq!(none.status, StatusCode::UNAUTHORIZED);
 }
 
-/// A browser that still has a token from before the cookie existed hands it over once.
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_token_from_the_body_moves_into_the_cookie(pool: PgPool) {
     let app = setup(pool).await;
@@ -322,7 +313,6 @@ async fn every_api_response_carries_the_security_headers(pool: PgPool) {
 #[sqlx::test(migrations = "../../migrations")]
 async fn the_web_client_may_run_only_its_own_scripts(pool: PgPool) {
     const INDEX: &str = "<html><head><script type=\"module\">start()</script></head></html>";
-    // base64 of the SHA-256 of `start()`.
     const START_HASH: &str = "'sha256-DIm7WJS6ZKDYe5qFLPy+h4JFI9Bol5QmYC57mt3Fb00='";
     let app = setup(pool).await;
     let dir = tempfile::tempdir().expect("tempdir");

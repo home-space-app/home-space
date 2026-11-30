@@ -3,43 +3,31 @@ use db::DbError;
 use files::FilesError;
 use protocol::{AsProblem, FieldError, Problem, ProblemType};
 
-/// Why an account or device operation was refused.
 #[derive(Debug, thiserror::Error)]
 pub enum AccountError {
-    /// No such account or device in the tenant.
     #[error("not found")]
     NotFound,
-    /// The caller's own account no longer exists in the tenant.
     #[error("authentication required")]
     Unauthorized,
-    /// The caller is not an administrator.
     #[error("not allowed")]
     Forbidden,
-    /// An administrator tried to disable, delete or demote themselves; the field is the JSON
-    /// Pointer of what they asked for (`""` for the request as a whole).
     #[error("administrators cannot disable, delete or demote themselves")]
     NotYourself { field: &'static str },
-    /// An account marked for deletion cannot be enabled until the deletion is cancelled.
     #[error("the account is marked for deletion; cancel the deletion to enable it")]
     MarkedForDeletion,
-    /// A device can be shown only to other users of the tenant.
     #[error("unknown user, or the device's owner")]
     InvalidViewer,
-    /// A field of the request is not acceptable; `field` is its JSON Pointer.
     #[error("{message}")]
     Invalid {
         field: &'static str,
         message: &'static str,
     },
-    /// The key is the last that unlocks the user's protected folders.
     #[error(
         "This is the last key that unlocks your protected folders. Add another key or a recovery key first."
     )]
     LastUnlocker,
-    /// The vault was created or rotated meanwhile.
     #[error("The vault changed meanwhile. Read it again and try once more.")]
     VaultChanged,
-    /// Not possible with a protected folder; says why.
     #[error("{0}")]
     Protected(&'static str),
     #[error(transparent)]
@@ -50,9 +38,7 @@ pub enum AccountError {
     Db(DbError),
 }
 
-/// A missing row is a missing account or device; anything else is the server's fault.
 impl AccountError {
-    /// `Invalid`: the request's `field` (a JSON Pointer) is not acceptable, for `message`.
     pub(crate) fn invalid(field: &'static str, message: &'static str) -> Self {
         Self::Invalid { field, message }
     }

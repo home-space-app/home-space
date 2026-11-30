@@ -1,5 +1,3 @@
-//! The passwords of share links, and the proof a visitor gets for giving one.
-
 use std::net::IpAddr;
 
 use time::Duration;
@@ -15,12 +13,9 @@ use crate::{
     token::{Keys, ShareGrant, decode_share_access, encode_share_access},
 };
 
-/// How long a share link stays unlocked after its password was given.
 const SHARE_ACCESS_TTL: Duration = Duration::hours(12);
-/// Wrong passwords of a share link are counted under this prefix and the link's id.
 const SHARE_ATTEMPTS_PREFIX: &str = "share:";
 
-/// Hashes link passwords and checks them, with one tenant's keys.
 #[derive(Clone, Debug)]
 pub struct SharePasswords {
     pub(crate) tenant: TenantId,
@@ -30,15 +25,10 @@ pub struct SharePasswords {
 }
 
 impl SharePasswords {
-    /// Hashes the password of a share link, checked like an account password.
     pub async fn hash(&self, password: &str) -> Result<String, AuthError> {
         self.hasher.hash_new(password).await
     }
 
-    /// Unlocks `share` with `password`, returning proof of it for the following requests.
-    ///
-    /// Wrong passwords are throttled like wrong sign-ins, counted per link and per source
-    /// `address`, so the password of one link cannot be guessed by brute force.
     pub async fn unlock(
         &self,
         share: &ShareLink,
@@ -74,7 +64,6 @@ impl SharePasswords {
         })
     }
 
-    /// Whether `access` unlocks `share` with its current password.
     pub fn verifies(&self, share: &ShareLink, access: &str) -> bool {
         decode_share_access(&self.keys, access).is_ok_and(|grant| {
             grant.share_id == share.id && grant.password_version == share.password_version

@@ -1,5 +1,3 @@
-//! A signed-in user changing their own password.
-
 mod common;
 
 use axum::http::{Method, StatusCode};
@@ -68,7 +66,6 @@ async fn a_wrong_current_password_changes_nothing(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(response.json()["type"], "/api/v1/problems/wrong-password");
     assert_eq!(response.json()["detail"], "The current password is wrong.");
-    // Clients from before RFC 9457 still find the message where they look for it.
     assert_eq!(response.json()["message"], "The current password is wrong.");
     assert_eq!(app.get(ME, &token).await.status, StatusCode::OK);
     assert_eq!(login(&app, "alice", PASSWORD).await.status, StatusCode::OK);
@@ -98,7 +95,6 @@ async fn guessing_the_current_password_is_throttled(pool: PgPool) {
         );
     }
     assert_eq!(statuses.last(), Some(&StatusCode::TOO_MANY_REQUESTS));
-    // Sign-in is not blocked with it: a stolen session must not lock its owner out.
     assert_eq!(login(&app, "alice", PASSWORD).await.status, StatusCode::OK);
 }
 

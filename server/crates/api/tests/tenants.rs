@@ -1,6 +1,3 @@
-//! A server in host mode keeps its tenants apart: each host signs in only its own users, and
-//! nothing one tenant issued works on another's host.
-
 mod common;
 
 use axum::{
@@ -13,7 +10,6 @@ use uuid::Uuid;
 
 use common::{HOST_UNAVAILABLE, PASSWORD, TestApp, setup_two_tenants};
 
-/// Signs `username` in with the app's password, returning the token pair.
 async fn sign_in(app: &TestApp, username: &str) -> Value {
     let response = app
         .json(
@@ -64,7 +60,6 @@ async fn a_host_no_tenant_answers_on_is_misdirected(pool: PgPool) {
         )
         .await;
     assert_eq!(closed.status, StatusCode::SERVICE_UNAVAILABLE);
-    // Neither names the tenants the server does answer for.
     for body in [&unknown.body, &closed.body] {
         let text = String::from_utf8_lossy(body);
         assert!(
@@ -128,7 +123,6 @@ async fn the_same_username_is_a_different_user_on_each_host(pool: PgPool) {
 async fn an_access_token_works_only_on_its_tenants_host(pool: PgPool) {
     let (a, b) = setup_two_tenants(pool).await;
     let token = a.user_token("alice").await;
-    // An alice of the other tenant exists too, so only the token's tenant can tell them apart.
     b.user_token("alice").await;
 
     assert_eq!(a.get("/api/v1/me", &token).await.status, StatusCode::OK);
@@ -146,7 +140,6 @@ async fn a_refresh_token_sent_to_another_host_is_refused_and_the_session_lives_o
     let refresh_token = pair["refresh_token"].as_str().expect("refresh token");
 
     assert_eq!(refresh(&b, refresh_token).await, StatusCode::UNAUTHORIZED);
-    // Had the other host counted it as a reused token, the whole session would have ended.
     assert_eq!(refresh(&a, refresh_token).await, StatusCode::OK);
 }
 
@@ -194,7 +187,6 @@ async fn a_ticket_works_only_on_its_tenants_host(pool: PgPool) {
 
     let elsewhere = b.send(Method::GET, &uri, None, Body::empty(), None).await;
     assert_eq!(elsewhere.status, StatusCode::UNAUTHORIZED);
-    // Refused before it was counted as used, so it still works where it was issued.
     let at_home = a.send(Method::GET, &uri, None, Body::empty(), None).await;
     assert_eq!(
         (at_home.status, at_home.body.as_slice()),
@@ -377,14 +369,12 @@ async fn an_administrator_manages_only_the_accounts_of_their_own_tenant(pool: Pg
         .send(Method::DELETE, &path, Some(&admin), Body::empty(), None)
         .await;
     assert_eq!(delete.status, StatusCode::NOT_FOUND);
-    // Alice was left alone: she still signs in.
     sign_in(&a, "alice").await;
 
     let status = b.get("/api/v1/admin/status", &admin).await.json();
     assert!(only_bob(&status["users"]), "{status}");
 }
 
-/// Whether a list of accounts holds tenant B's administrator alone.
 fn only_bob(accounts: &Value) -> bool {
     let names: Vec<&str> = accounts
         .as_array()

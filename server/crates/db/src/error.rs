@@ -1,16 +1,11 @@
-/// Errors returned by the database layer.
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
-    /// The row does not exist or is not owned by the caller.
     #[error("not found")]
     NotFound,
-    /// A uniqueness constraint was violated (e.g. duplicate name in a folder).
     #[error("conflict")]
     Conflict,
-    /// What the change was made against is no longer current, such as a vault epoch.
     #[error("stale")]
     Stale,
-    /// A value violated a check constraint (e.g. invalid node name).
     #[error("invalid value")]
     Invalid,
     #[error("migration failed: {0}")]

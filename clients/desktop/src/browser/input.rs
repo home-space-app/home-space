@@ -12,7 +12,6 @@ const KEY_UPLOAD: &str = "u";
 const KEY_BACK: &str = "[";
 const KEY_SEARCH: &str = "k";
 
-/// A keyboard command of the browser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shortcut {
     SelectAll,
@@ -28,15 +27,10 @@ pub enum Shortcut {
     Search,
     SelectPrevious,
     SelectNext,
-    /// Shift+Up: grows or shrinks the selection one row upwards.
     ExtendPrevious,
-    /// Shift+Down: grows or shrinks the selection one row downwards.
     ExtendNext,
-    /// Space: opens the single selected folder or file; in the image viewer, shows the next one.
     Open,
-    /// Right arrow: in the image viewer, shows the next image.
     Next,
-    /// Left arrow: in the image viewer, shows the previous image.
     Previous,
 }
 

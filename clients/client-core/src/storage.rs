@@ -1,5 +1,3 @@
-//! Labels and proportions for storage usage and the administration status.
-
 use time::{Duration, OffsetDateTime};
 
 use protocol::{DiskSpace, ServerStatus, Storage, StorageUsage, UserStorage};
@@ -10,12 +8,10 @@ const SECONDS_PER_MINUTE: i64 = 60;
 const SECONDS_PER_HOUR: i64 = 3600;
 const SECONDS_PER_DAY: i64 = 24 * SECONDS_PER_HOUR;
 
-/// Formats a byte count, e.g. `1.5 MB`.
 pub fn bytes(value: u64) -> String {
     human_size(i64::try_from(value).unwrap_or(i64::MAX))
 }
 
-/// `part` as a share of `whole`, between 0 and 1.
 pub fn fraction(part: u64, whole: u64) -> f64 {
     if whole == 0 {
         0.0
@@ -24,7 +20,6 @@ pub fn fraction(part: u64, whole: u64) -> f64 {
     }
 }
 
-/// The sidebar line, e.g. `12.4 GB used · 1.8 TB free`.
 pub fn usage_summary(storage: &Storage) -> String {
     let used = format!("{} used", bytes(storage.usage.total()));
     match storage.disk {
@@ -33,18 +28,14 @@ pub fn usage_summary(storage: &Storage) -> String {
     }
 }
 
-/// How the disk of the storage root is split, in bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DiskBreakdown {
-    /// What Home Space stores for all users.
     pub home_space: u64,
-    /// Everything else on the filesystem, including what the system keeps back.
     pub other: u64,
     pub free: u64,
     pub total: u64,
 }
 
-/// Splits `disk` between Home Space's `usage` and everything else.
 pub fn disk_breakdown(disk: DiskSpace, usage: StorageUsage) -> DiskBreakdown {
     let free = disk.available.min(disk.total);
     let used = disk.total - free;
@@ -57,7 +48,6 @@ pub fn disk_breakdown(disk: DiskSpace, usage: StorageUsage) -> DiskBreakdown {
     }
 }
 
-/// How long the server has run, e.g. `up 6 days`.
 pub fn uptime(started_at: OffsetDateTime, now: OffsetDateTime) -> String {
     let seconds = (now - started_at).whole_seconds().max(0);
     if seconds < SECONDS_PER_MINUTE {
@@ -67,7 +57,6 @@ pub fn uptime(started_at: OffsetDateTime, now: OffsetDateTime) -> String {
     }
 }
 
-/// A duration in its largest whole unit, e.g. `30 days`, `15 minutes`.
 pub fn duration(value: Duration) -> String {
     let seconds = value.whole_seconds().max(0);
     let (count, unit) = if seconds >= SECONDS_PER_DAY {
@@ -86,7 +75,6 @@ pub fn duration(value: Duration) -> String {
     }
 }
 
-/// The Home Space part of the disk card, e.g. `current files 1.0 GB · previous versions …`.
 pub fn usage_breakdown(usage: StorageUsage) -> String {
     format!(
         "current files {} · previous versions {} · recycle bins {}",
@@ -96,7 +84,6 @@ pub fn usage_breakdown(usage: StorageUsage) -> String {
     )
 }
 
-/// The heading line of the per-user card, e.g. `91.2 GB in total for 4 users`.
 pub fn users_total(status: &ServerStatus) -> String {
     let count = status.users.len();
     let users = if count == 1 { "user" } else { "users" };
@@ -106,7 +93,6 @@ pub fn users_total(status: &ServerStatus) -> String {
     )
 }
 
-/// A column of the storage-by-user table that the rows can be sorted by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UserColumn {
     Name,
@@ -116,7 +102,6 @@ pub enum UserColumn {
     Trash,
 }
 
-/// How the storage-by-user table is ordered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UserSort {
     pub column: UserColumn,
@@ -124,7 +109,6 @@ pub struct UserSort {
 }
 
 impl Default for UserSort {
-    /// By name, A to Z, as the server sends them.
     fn default() -> Self {
         Self {
             column: UserColumn::Name,
@@ -134,8 +118,6 @@ impl Default for UserSort {
 }
 
 impl UserSort {
-    /// The order after clicking `column`: the same column flips direction, a new one starts
-    /// with names A to Z and sizes largest first.
     pub fn toggle(self, column: UserColumn) -> Self {
         if self.column == column {
             Self {
@@ -150,7 +132,6 @@ impl UserSort {
         }
     }
 
-    /// Orders `users`; ties fall back to the username, A to Z.
     pub fn apply(self, users: &mut [UserStorage]) {
         users.sort_by(|a, b| {
             let size = |user: &UserStorage| match self.column {

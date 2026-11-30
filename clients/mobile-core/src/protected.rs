@@ -1,13 +1,3 @@
-//! Protected folders on the phone (`docs/todo/protected-folders.md`): which folders are
-//! protected, the keys of the unlocked ones, the sealed names of their listings opened, their
-//! files decrypted for the viewers, and protecting or unprotecting a folder, which replaces its
-//! content with its encrypted or plain form. The cryptography is `vault-core`'s and the shared
-//! rules `client_core::protected`'s.
-//!
-//! The keys stay in this process's memory only, each folder locking again after
-//! [`AUTO_LOCK_AFTER`](client_core::protected::AUTO_LOCK_AFTER) without activity, when the app
-//! locks it, or when it signs out.
-
 use std::collections::{HashMap, HashSet};
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -48,59 +38,42 @@ const DECRYPT_FAILED: &str =
 const PROTECTED_INSIDE: &str = "A protected folder cannot hold or be inside another one.";
 const WORK_DIR: &str = ".protected-work";
 
-/// What opens a protected folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum LockKind {
-    /// A password chosen for the folder, or the folder's recovery key.
     Password,
-    /// One of the user's encryption keys, or their recovery key.
     SecurityKey,
 }
 
-/// Where a protected folder stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ProtectionStage {
-    /// Its content is being replaced with the encrypted form; "Finish protecting" goes on.
     Protecting,
     Protected,
-    /// Its content is being replaced with the plain form; nothing may change in it meanwhile.
     Unprotecting,
 }
 
-/// A protected folder of the user's.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ProtectedInfo {
-    /// The protected folder itself; what is below it is protected with it.
     pub id: String,
     pub lock: LockKind,
     pub stage: ProtectionStage,
-    /// Whether its keys are open on this phone.
     pub unlocked: bool,
 }
 
-/// What is being done with one file while a folder is converted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ConversionStep {
     Downloading,
-    /// Encrypting or decrypting it on this phone.
     Converting,
     Uploading,
 }
 
-/// Hears how a folder's conversion goes. Called from the core's threads.
 #[uniffi::export(with_foreign)]
 pub trait ConversionListener: Send + Sync {
-    /// What is left to do, counted before the first file: `files` files of `bytes` in all.
     fn planned(&self, files: u32, bytes: u64);
-    /// It works on the file `name` (its plain name), the `index`th of the planned ones from 1.
     fn file(&self, name: String, index: u32, step: ConversionStep);
-    /// The bytes downloaded and uploaded so far: each file counts twice, down and then up.
     fn moved(&self, bytes: u64);
-    /// Whether the user asked to stop: the work ends before its next file or chunk.
     fn stopped(&self) -> bool;
 }
 
-/// [`CoreError::Cancelled`] once `listener` asks to stop.
 fn not_stopped(listener: &dyn ConversionListener) -> Result<(), CoreError> {
     if listener.stopped() {
         Err(CoreError::Cancelled)
@@ -109,25 +82,18 @@ fn not_stopped(listener: &dyn ConversionListener) -> Result<(), CoreError> {
     }
 }
 
-/// A file deleted from a folder before it was protected: still plain in the recycle bin.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct BinnedFile {
-    /// Its id in the recycle bin, to delete it for good.
     pub id: String,
-    /// Where it was, such as `/Documents/Taxes/2025.pdf`.
     pub path: String,
 }
 
-/// What a finished conversion leaves.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Converted {
-    /// The folder, now protected, after protecting; `None` after unprotecting.
     pub folder: Option<ProtectedInfo>,
-    /// After protecting: the folder's files in the recycle bin, still plain there.
     pub binned: Vec<BinnedFile>,
 }
 
-/// A folder's protection made on this phone, not sent to the server yet.
 #[derive(uniffi::Object)]
 pub struct PreparedProtection {
     request: ProtectFolder,
@@ -145,25 +111,20 @@ impl std::fmt::Debug for PreparedProtection {
 
 #[uniffi::export]
 impl PreparedProtection {
-    /// A password folder's recovery key as the user writes it down; shown only once.
     pub fn recovery_key(&self) -> Option<String> {
         self.recovery_key.as_ref().map(|key| key.to_string())
     }
 }
 
-/// Why a folder password is not good enough, for the user; `None` when it is.
 #[uniffi::export]
 pub fn folder_password_problem(password: String, repeat: String) -> Option<String> {
     client_core::accounts::password_problem(&password, &repeat).map(str::to_owned)
 }
 
-/// The protected folders this client knows of and the keys of the unlocked ones.
 #[derive(Debug)]
 pub(crate) struct Protection {
-    /// `None` until the server's list is loaded.
     folders: Option<Vec<ProtectedFolder>>,
     unlocked: UnlockedFolders,
-    /// Where each folder seen is: in the protected folder it maps to, or outside every one.
     places: HashMap<NodeId, Option<NodeId>>,
     started: Instant,
 }
@@ -191,8 +152,6 @@ impl Protection {
             .find(|folder| folder.node_id == id)
     }
 
-    /// The protected folder `folder` is in or is, `Some(None)` when it is in none; `None`
-    /// when that is not known yet.
     fn place(&self, folder: NodeId) -> Option<Option<NodeId>> {
         let folders = self.folders.as_deref()?;
         if folders.iter().any(|known| known.node_id == folder) {
@@ -228,7 +187,6 @@ impl Protection {
             .collect()
     }
 
-    /// Takes in the server's list, locking the folders no longer in it.
     fn loaded(&mut self, folders: Vec<ProtectedFolder>) {
         let gone: Vec<NodeId> = self
             .unlocked
@@ -238,12 +196,10 @@ impl Protection {
         for id in gone {
             self.unlocked.lock(id);
         }
-        // Folders may have moved, or been protected elsewhere, since they were seen.
         self.places.clear();
         self.folders = Some(folders);
     }
 
-    /// Takes in a protection the server answered with.
     fn remember(&mut self, folder: ProtectedFolder) {
         let folders = self.folders.get_or_insert_with(Vec::new);
         match folders
@@ -266,8 +222,6 @@ impl Protection {
         self.places.clear();
     }
 
-    /// What work inside the protected folder `root` needs, counting as activity in it;
-    /// `None` when it is locked.
     fn inside(&mut self, root: NodeId) -> Option<Inside> {
         let state = self.folder(root)?.state;
         let now = self.now();
@@ -283,7 +237,6 @@ impl Protection {
     }
 }
 
-/// The keys of an unlocked protected folder, for work inside it, kept until the work ends.
 #[derive(Clone)]
 pub(crate) struct Inside {
     root: NodeId,
@@ -296,7 +249,6 @@ impl Inside {
         self.keys.recipient()
     }
 
-    /// `node` with its name opened, and a file's type from it; as it is when it does not open.
     pub(crate) fn open_node(&self, mut node: Node) -> Node {
         if let Some(name) = open_name(&self.keys, &node) {
             if node.kind == NodeKind::File {
@@ -320,7 +272,6 @@ impl Inside {
         seal_name(&self.keys, parent, kind, name).map_err(refused)
     }
 
-    /// A whole file's content, decrypted.
     pub(crate) fn decrypt(&self, sealed: &[u8]) -> Result<Vec<u8>, CoreError> {
         let mut plain = Vec::with_capacity(sealed.len());
         content::decrypt(self.keys.identity(), sealed)
@@ -329,7 +280,6 @@ impl Inside {
         Ok(plain)
     }
 
-    /// A whole file's content, encrypted to the folder.
     pub(crate) fn encrypt(&self, plain: &[u8]) -> Result<Vec<u8>, CoreError> {
         content::encrypt_bytes(&self.recipient(), plain)
             .map_err(|err| failed(CODE, err.to_string()))
@@ -342,7 +292,6 @@ fn state(protection: &Shared) -> std::sync::MutexGuard<'_, Protection> {
     protection.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Loads the server's protected folders once; none on a server without them.
 async fn load(inner: &api_client::Client, protection: &Shared) -> Result<(), CoreError> {
     if state(protection).folders.is_some() {
         return Ok(());
@@ -360,7 +309,6 @@ async fn reload(inner: &api_client::Client, protection: &Shared) -> Result<(), C
     Ok(())
 }
 
-/// Whether the user has any protected folder, so that a node may be inside one.
 pub(crate) async fn any(
     inner: &api_client::Client,
     protection: &Shared,
@@ -372,7 +320,6 @@ pub(crate) async fn any(
         .is_some_and(|folders| !folders.is_empty()))
 }
 
-/// The protected folder that `folder` is in or is; `None` for one outside every one.
 pub(crate) async fn enclosing(
     inner: &api_client::Client,
     protection: &Shared,
@@ -396,8 +343,6 @@ pub(crate) async fn enclosing(
     Ok(root.and_then(|root| state(protection).folder(root).cloned()))
 }
 
-/// What work on `node` needs when it is inside a protected folder: `Ok(None)` outside one,
-/// [`LOCKED`] when that folder is locked.
 pub(crate) async fn inside_of(
     inner: &api_client::Client,
     protection: &Shared,
@@ -415,8 +360,6 @@ pub(crate) async fn inside_of(
     }
 }
 
-/// The children of `parent` (Home when `None`) with their names opened when it is inside an
-/// unlocked protected folder; as they are otherwise. Learns where its folders are.
 pub(crate) async fn opened(
     inner: &api_client::Client,
     protection: &Shared,
@@ -442,8 +385,6 @@ pub(crate) async fn opened(
     })
 }
 
-/// The name to send for a new `kind` called `name` in `parent`: sealed inside a protected
-/// folder, refused when that is locked.
 pub(crate) async fn name_for(
     inner: &api_client::Client,
     protection: &Shared,
@@ -465,12 +406,9 @@ pub(crate) async fn name_for(
     }
 }
 
-/// A node the server answered with, and the plain name the user gave it, which the server only
-/// has sealed inside a protected folder.
 pub(crate) struct Named(pub(crate) Node, pub(crate) String);
 
 impl Named {
-    /// The node with the user's name, and a file's type from it when the name was sealed.
     pub(crate) fn into_node(self) -> Node {
         let Self(mut node, name) = self;
         if node.name != name {
@@ -483,15 +421,12 @@ impl Named {
     }
 }
 
-/// Locks every folder and forgets what was learned: the user signed out.
 pub(crate) fn sign_out(protection: &Shared) {
     *state(protection) = Protection::default();
 }
 
 #[uniffi::export]
 impl CoreClient {
-    /// The user's protected folders, as the server lists them now; none on a server without
-    /// them. Folders no longer protected lock.
     pub async fn protected_folders(&self) -> Result<Vec<ProtectedInfo>, CoreError> {
         let inner = self.inner.clone();
         let protection = self.protection.clone();
@@ -502,7 +437,6 @@ impl CoreClient {
         .await
     }
 
-    /// The protected folder that folder `id` is in or is; `None` when it is in none.
     pub async fn protection_of(&self, id: String) -> Result<Option<ProtectedInfo>, CoreError> {
         let id = parse_id(&id)?;
         let inner = self.inner.clone();
@@ -514,7 +448,6 @@ impl CoreClient {
         .await
     }
 
-    /// Unlocks the password folder `id` with its password. Deriving the key takes a second.
     pub async fn unlock_with_password(
         &self,
         id: String,
@@ -524,7 +457,6 @@ impl CoreClient {
             .await
     }
 
-    /// Unlocks the password folder `id` with its recovery key, as typed.
     pub async fn unlock_with_folder_recovery_key(
         &self,
         id: String,
@@ -534,8 +466,6 @@ impl CoreClient {
             .await
     }
 
-    /// Unlocks the security-key folder `id`: `opener` opens the user's encryption keys, with
-    /// `keys` asked for a key's secret.
     pub async fn unlock_with_keys(
         &self,
         id: String,
@@ -567,9 +497,6 @@ impl CoreClient {
         .await
     }
 
-    /// Unlocks every security-key folder with one opening of the user's encryption keys, such
-    /// as to unprotect them all: `opener` opens the keys, with `keys` asked for a key's secret
-    /// once. How many folders it unlocked.
     pub async fn unlock_all_with_keys(
         &self,
         opener: VaultOpener,
@@ -616,7 +543,6 @@ impl CoreClient {
         .await
     }
 
-    /// Locks folder `id`, wiping its keys and its decrypted copies; whether it was unlocked.
     pub fn lock_folder(&self, id: String) -> Result<bool, CoreError> {
         let id = parse_id(&id)?;
         let locked = state(&self.protection).unlocked.lock(id);
@@ -624,15 +550,12 @@ impl CoreClient {
         Ok(locked)
     }
 
-    /// Locks every folder, wiping the decrypted copies; how many were unlocked.
     pub fn lock_all_folders(&self) -> u32 {
         let locked = state(&self.protection).unlocked.lock_all();
         self.forget_opened(None);
         u32::try_from(locked.len()).unwrap_or(u32::MAX)
     }
 
-    /// Locks the folders unused for longer than the auto-lock allows, wiping their decrypted
-    /// copies; the ones it locked.
     pub fn lock_idle_folders(&self) -> Vec<String> {
         let locked = {
             let mut state = state(&self.protection);
@@ -648,11 +571,6 @@ impl CoreClient {
             .collect()
     }
 
-    /// Gives the password folder `id` the password `new_password`, proven with its current
-    /// password or, `recovering`, with its recovery key as typed. Then the folder is unlocked.
-    /// Returns the new recovery key when the old one was used, which it replaces, to show once.
-    /// Takes two seconds. It may need the user to confirm it is them first
-    /// ([`CoreError::ReauthenticationRequired`]); then call it again.
     pub async fn change_folder_password(
         &self,
         id: String,
@@ -688,8 +606,6 @@ impl CoreClient {
         .await
     }
 
-    /// Whether deleting `ids` deletes something for good, past the recycle bin: what is inside
-    /// a protected folder, one itself, or a folder that holds one.
     pub async fn deletes_for_good(&self, ids: Vec<String>) -> Result<bool, CoreError> {
         let ids = ids
             .iter()
@@ -735,8 +651,6 @@ impl CoreClient {
         .await
     }
 
-    /// Makes what protects folder `id` with `password`: a new folder secret wrapped by it,
-    /// and a recovery key. Takes a second. Nothing is sent yet.
     pub async fn prepare_password_protection(
         &self,
         id: String,
@@ -761,8 +675,6 @@ impl CoreClient {
         .await
     }
 
-    /// Makes what protects folder `id` with the user's encryption keys, which `opener` opens
-    /// with `keys` asked for a key's secret. Nothing is sent yet.
     pub async fn prepare_key_protection(
         &self,
         id: String,
@@ -798,11 +710,6 @@ impl CoreClient {
         .await
     }
 
-    /// Sends a protection [`prepare_password_protection`](Self::prepare_password_protection) or
-    /// [`prepare_key_protection`](Self::prepare_key_protection) made, and keeps the folder
-    /// unlocked. An empty folder is protected at once; one with content is `Protecting` until
-    /// [`finish_protecting`](Self::finish_protecting) converted it. It may need the user to
-    /// confirm it is them first ([`CoreError::ReauthenticationRequired`]); then send it again.
     pub async fn send_protection(
         &self,
         prepared: Arc<PreparedProtection>,
@@ -819,9 +726,6 @@ impl CoreClient {
         .await
     }
 
-    /// Replaces the content of the unlocked folder `id`, being protected, with its encrypted
-    /// form, then marks it protected and locks it. Can stop at any point and run again: what is
-    /// done stays.
     pub async fn finish_protecting(
         &self,
         id: String,
@@ -830,8 +734,6 @@ impl CoreClient {
         self.convert(id, Direction::Protect, listener).await
     }
 
-    /// Starts unprotecting folder `id`: from now on nothing may change in it. It may need the
-    /// user to confirm it is them first ([`CoreError::ReauthenticationRequired`]).
     pub async fn start_unprotecting(&self, id: String) -> Result<ProtectedInfo, CoreError> {
         let id = parse_id(&id)?;
         let inner = self.inner.clone();
@@ -845,9 +747,6 @@ impl CoreClient {
         .await
     }
 
-    /// Replaces the content of the unlocked folder `id`, being unprotected, with its plain
-    /// form, then removes its protection, which may need the user to confirm it is them
-    /// ([`CoreError::ReauthenticationRequired`]): then call it again, which only does that.
     pub async fn finish_unprotecting(
         &self,
         id: String,
@@ -915,12 +814,9 @@ impl CoreClient {
             match direction {
                 Direction::Protect => {
                     let folder = inner.finish_protection(id).await?;
-                    // Only an offer: the folder is protected whether or not the bin lists.
                     let binned = binned_from(&inner, id).await.unwrap_or_default();
                     let mut state = state(&protection);
                     state.remember(folder.clone());
-                    // A newly protected folder ends locked, as on the desktop: its keys were
-                    // only kept open for the encrypting.
                     state.unlocked.lock(id);
                     Ok(Converted {
                         folder: Some(state.info(&folder)),
@@ -941,7 +837,6 @@ impl CoreClient {
     }
 }
 
-/// The protected folder `id` as the server lists it, loaded if it was not.
 async fn listed(
     inner: &api_client::Client,
     protection: &Shared,
@@ -958,7 +853,6 @@ async fn listed(
         .ok_or_else(|| failed(CODE, NOT_PROTECTED.to_owned()))
 }
 
-/// Refuses to protect a folder inside a protected one, or one that holds one.
 async fn check_protectable(
     inner: &api_client::Client,
     protection: &Shared,
@@ -991,22 +885,16 @@ fn refused(error: ProtectedError) -> CoreError {
     failed(CODE, error.to_string())
 }
 
-/// Which way a folder's content is converted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Direction {
     Protect,
     Unprotect,
 }
 
-/// Replaces what a folder holds with its encrypted form, or its plain one. Each file is copied
-/// and then its source deleted, so the work can stop at any point and run again: a name that
-/// opens is done, and a file whose copy is there already only needs its source deleted. Inside
-/// a protected folder the server deletes the sources for good.
 struct Conversion<'a> {
     inner: &'a api_client::Client,
     inside: &'a Inside,
     direction: Direction,
-    /// Where files pass through, deleted once done.
     work: &'a Path,
     listener: &'a dyn ConversionListener,
 }
@@ -1044,8 +932,6 @@ impl Conversion<'_> {
         Ok(())
     }
 
-    /// The name `child` of `folder` gets: sealed when protecting a plain name, opened when
-    /// unprotecting a sealed one; `None` when it has it already.
     fn converted_name(&self, folder: NodeId, child: &Node) -> Result<Option<String>, CoreError> {
         Ok(
             match (self.direction, open_name(&self.inside.keys, child)) {
@@ -1058,7 +944,6 @@ impl Conversion<'_> {
         )
     }
 
-    /// Counts the files left to copy and their bytes: those whose copy is not there yet.
     async fn plan(&self) -> Result<(usize, u64), CoreError> {
         let (mut files, mut bytes) = (0, 0);
         let mut pending = vec![self.inside.root];
@@ -1082,7 +967,6 @@ impl Conversion<'_> {
         Ok((files, bytes))
     }
 
-    /// Downloads `node`, converts it here and uploads the result into `folder` as `name`.
     async fn copy(
         &self,
         node: &Node,
@@ -1153,7 +1037,6 @@ impl Conversion<'_> {
     }
 }
 
-/// Encrypts or decrypts the file at `source` into `target`; returns the size written.
 async fn convert_file(
     inside: Inside,
     direction: Direction,
@@ -1185,7 +1068,6 @@ async fn convert_file(
     .await
 }
 
-/// The names in a listing, by kind: the server allows a file and a folder of the same name.
 fn taken(children: &[Node]) -> HashSet<(NodeKind, String)> {
     children
         .iter()
@@ -1193,7 +1075,6 @@ fn taken(children: &[Node]) -> HashSet<(NodeKind, String)> {
         .collect()
 }
 
-/// The files in the recycle bin that were inside folder `id` when they were deleted.
 async fn binned_from(
     inner: &api_client::Client,
     id: NodeId,
@@ -1234,7 +1115,6 @@ mod tests {
         ROOT.parse().unwrap()
     }
 
-    /// A server that has protected folders, with folder `ROOT` protected by `PASSWORD`.
     pub(super) async fn protected_server() -> (MockServer, NewPasswordFolder) {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -1255,7 +1135,6 @@ mod tests {
         (server, new)
     }
 
-    /// `ROOT` as the server lists it, protected as `new` says.
     fn listed_folder(new: &NewPasswordFolder) -> ProtectedFolder {
         ProtectedFolder {
             node_id: root(),
@@ -1271,7 +1150,6 @@ mod tests {
         }
     }
 
-    /// A child of `ROOT` called `name`, sealed with `keys`.
     pub(super) fn sealed(
         keys: &FolderKeys,
         id: &str,

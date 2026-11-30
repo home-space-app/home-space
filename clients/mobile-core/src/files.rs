@@ -1,6 +1,3 @@
-//! Opening and saving files, with progress. A file that is opened stays on the phone as an offline
-//! copy, which the sync then looks after: see [`crate::offline`].
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -18,25 +15,17 @@ use crate::offline::Offline;
 use crate::{CoreClient, CoreError, Entry, off_ui_thread, parse_id};
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
-/// How often a download starts over because the file was replaced while it ran.
 const ATTEMPTS: usize = 2;
 
-/// Told how far a download has come.
-///
-/// Called on a background thread, so hand the numbers to the UI thread. It must not throw.
 #[uniffi::export(with_foreign)]
 pub trait DownloadListener: Send + Sync {
-    /// `done` of `total` bytes of the file `id` have arrived.
     fn progress(&self, id: String, done: i64, total: i64);
 }
 
-/// The downloads in progress, where files go, and the sync that keeps them.
 #[derive(Default)]
 pub(crate) struct LocalFiles {
-    /// `None` for a client that never signs in, which keeps no files.
     root: Option<PathBuf>,
     user: Mutex<Option<String>>,
-    /// Where edits go whose file is gone from the server.
     rescue: Mutex<Option<NodeId>>,
     active: Mutex<HashMap<NodeId, watch::Sender<bool>>>,
     offline: tokio::sync::Mutex<Option<Arc<Offline>>>,
@@ -56,8 +45,6 @@ impl LocalFiles {
         *self.rescue.lock().expect("files rescue lock") = Some(rescue);
     }
 
-    /// The folder `name` beside the users' files, for passing work; `None` for a client that
-    /// keeps no files.
     pub(crate) fn work_dir(&self, name: &str) -> Option<PathBuf> {
         self.root.as_ref().map(|root| root.join(name))
     }
@@ -70,7 +57,6 @@ impl LocalFiles {
         *self.listener.lock().expect("offline listener lock") = Some(listener);
     }
 
-    /// The sync of the signed-in user, started if it wasn't.
     pub(crate) async fn offline(
         &self,
         client: &api_client::Client,
@@ -94,14 +80,12 @@ impl LocalFiles {
         Ok(started)
     }
 
-    /// Fills in the local state of `entries`.
     pub(crate) async fn mark_copies(&self, client: &api_client::Client, entries: &mut [Entry]) {
         if let Ok(offline) = self.offline(client).await {
             offline.mark(entries, true);
         }
     }
 
-    /// Stops keeping `id` for its own sake, if it was, along with its copy.
     pub(crate) async fn remove(&self, client: &api_client::Client, id: NodeId) {
         if let Ok(offline) = self.offline(client).await {
             offline.remove(id).await;
@@ -114,8 +98,6 @@ impl LocalFiles {
         }
     }
 
-    /// Ends the sync and removes every user's copies. Returns the uploads under way on the server,
-    /// to cancel while the session lasts.
     pub(crate) async fn wipe(&self) -> Vec<uuid::Uuid> {
         let running = self.offline.lock().await.take();
         let uploads = match running {
@@ -129,19 +111,13 @@ impl LocalFiles {
     }
 }
 
-/// What opening a file does with the copy that is there.
 pub(crate) enum MarkedFile {
-    /// There is none, or it is an unedited older version: download.
     Fetch,
-    /// It matches the server.
     Current,
-    /// It holds what the server does, though nothing recorded that yet.
     SameContent(String),
-    /// It differs and may hold edits, so it opens as it is and the sync sorts it out.
     Edited,
 }
 
-/// One running download of a file; a second is refused until this is dropped.
 struct Active {
     files: Arc<LocalFiles>,
     id: NodeId,
@@ -183,8 +159,6 @@ impl Drop for Active {
 
 #[uniffi::export]
 impl CoreClient {
-    /// A local copy of the file to show in a viewer: the one already here if it is current, else
-    /// downloaded first. While the server can't be reached, any copy will do.
     pub async fn open_copy(
         &self,
         id: String,
@@ -208,7 +182,6 @@ impl CoreClient {
             };
             require_file(&node)?;
             let target = offline.place_for(&node)?;
-            // The engine leaves such a name alone, so it stays a plain copy of what the server has.
             let synced = !sync_core::is_ignored(&sync_core::local_name(&node.name));
             match crate::offline::decide(&offline, &node, &target) {
                 MarkedFile::Current => {}
@@ -223,7 +196,6 @@ impl CoreClient {
                         fetch(&client, node.clone(), &part, &active, listener.as_ref()).await?;
                     node = fetched;
                     set_modified(&part, &node).map_err(storage)?;
-                    // Edits made during the download stay; the sync sorts them out.
                     let after = fs::metadata(&target).await.ok();
                     if same_file(before.as_ref(), after.as_ref()) {
                         if let Some(parent) = target.parent() {
@@ -246,8 +218,6 @@ impl CoreClient {
         .await
     }
 
-    /// Saves the file at `dest_path`, which ends up complete or not at all. It doesn't count as a
-    /// copy: this file gets no badge from it.
     pub async fn save_copy(
         &self,
         id: String,
@@ -280,7 +250,6 @@ impl CoreClient {
         .await
     }
 
-    /// Stops a running download of `id`, whose call then fails as `Cancelled`.
     pub fn cancel_download(&self, id: String) -> Result<(), CoreError> {
         let id = parse_id(&id)?;
         if let Some(cancel) = self.files.active.lock().expect("downloads lock").get(&id) {
@@ -290,8 +259,6 @@ impl CoreClient {
     }
 }
 
-/// Downloads to `part`, starting over once if the file was replaced meanwhile, and returns the
-/// node the content belongs to with the hash of what arrived. No partial file is left behind on failure.
 async fn fetch(
     client: &api_client::Client,
     mut node: Node,
@@ -326,10 +293,6 @@ async fn fetch(
     })
 }
 
-/// Writes the content of `node` to `part`, returning the hash of what arrived.
-///
-/// Cancelling stops only the transfer of the body. Requests before it run to their end, since one
-/// of them may be refreshing the session and a rotated token must not be lost.
 async fn stream(
     client: &api_client::Client,
     node: &Node,
@@ -386,7 +349,6 @@ fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// The copy gets the time of the content on the server, as with a file the sync downloads.
 fn set_modified(part: &Path, node: &Node) -> std::io::Result<()> {
     std::fs::File::options()
         .write(true)

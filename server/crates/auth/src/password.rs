@@ -4,7 +4,6 @@ use crate::AuthError;
 
 pub use protocol::rules::MAX_PASSWORD_LEN;
 
-/// Checks a password someone wants to set against [`protocol::rules::password_problem`].
 pub fn check_new(password: &str) -> Result<(), AuthError> {
     match protocol::rules::password_problem(password) {
         Some(problem) => Err(AuthError::InvalidInput(problem)),
@@ -12,7 +11,6 @@ pub fn check_new(password: &str) -> Result<(), AuthError> {
     }
 }
 
-/// Hashes a password with argon2id and a random salt, returning the PHC string.
 pub fn hash(password: &str) -> Result<String, AuthError> {
     Argon2::default()
         .hash_password(password.as_bytes())
@@ -20,7 +18,6 @@ pub fn hash(password: &str) -> Result<String, AuthError> {
         .map_err(|err| AuthError::Hashing(err.to_string()))
 }
 
-/// Checks a password against a PHC hash string; malformed hashes never verify.
 pub fn verify(password: &str, phc_hash: &str) -> bool {
     PasswordHash::new(phc_hash)
         .map(|parsed| {

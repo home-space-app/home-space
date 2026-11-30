@@ -1,21 +1,11 @@
-//! Saving a file whole or not at all. A crash while saving leaves the old file, never part of the
-//! new one.
-
 use std::{
     fs::File,
     io::{self, Write},
     path::{Path, PathBuf},
 };
 
-/// What the sibling that a file is written to first ends in.
 const TEMP_SUFFIX: &str = ".tmp";
 
-/// Writes `contents` to a sibling of `path`, flushes it to disk and renames it over `path`.
-///
-/// # Errors
-///
-/// When the sibling cannot be written or renamed. `path` is then left as it was, and the
-/// sibling is removed.
 pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
     let temp = temp_path(path);
     let saved = File::create(&temp)
@@ -30,8 +20,6 @@ pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
     saved
 }
 
-/// `path` with [`TEMP_SUFFIX`] after its file name, in the same folder so the rename does not
-/// cross file systems.
 fn temp_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(TEMP_SUFFIX);

@@ -8,13 +8,11 @@ use crate::{components::ErrorAlert, events, icon::Icon, load, locale::short_date
 
 const FOLDER_LABEL: &str = "Folder";
 
-/// A node with its previous versions and the devices that may have written them.
 #[derive(Clone)]
 struct Loaded {
     node: Node,
     versions: Vec<FileVersion>,
     devices: Vec<Device>,
-    /// The device that auto-uploaded the file.
     source_device: Option<String>,
 }
 
@@ -26,7 +24,6 @@ async fn fetch(id: NodeId) -> Result<Loaded, ApiError> {
         NodeKind::Folder => Vec::new(),
     };
     let devices = client.devices().await?;
-    // Only a label, and an older server has none to give.
     let properties = client.node_properties(id).await.unwrap_or_default();
     Ok(Loaded {
         node,
@@ -36,7 +33,6 @@ async fn fetch(id: NodeId) -> Result<Loaded, ApiError> {
     })
 }
 
-/// A panel beside the listing with the details of one node and the previous versions of a file.
 #[component]
 pub fn DetailsPanel(
     id: NodeId,
@@ -195,7 +191,6 @@ pub fn DetailsPanel(
 #[component]
 fn VersionRow(
     version: FileVersion,
-    /// The device that wrote the version, if known.
     device: Option<String>,
     confirming: RwSignal<Option<i32>>,
     on_download: Callback<i32>,

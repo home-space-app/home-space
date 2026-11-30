@@ -9,8 +9,6 @@ macro_rules! token_columns {
 }
 
 impl Db {
-    /// Finds a refresh token of a user of `tenant` by its hash. A token of another tenant is
-    /// not found, so replaying it on this tenant's domain cannot end its session.
     pub async fn find_refresh_token(
         &self,
         tenant: TenantId,
@@ -29,10 +27,6 @@ impl Db {
         Ok(token)
     }
 
-    /// Atomically revokes a token that is still active.
-    ///
-    /// Returns `false` when it was already revoked, so concurrent refreshes
-    /// with the same token cannot both succeed.
     pub async fn revoke_refresh_token(&self, id: Uuid) -> Result<bool, DbError> {
         let updated = sqlx::query(
             "UPDATE refresh_tokens SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL",

@@ -1,17 +1,3 @@
-//! One pass over the sources: list, plan and upload, one file at a time.
-//!
-//! A source that can tell what changed, such as a phone's photo library, isn't listed every time. It
-//! gets a token once a pass has dealt with everything, and later passes ask only for what changed
-//! since. The token stays put while anything is unfinished, so a file that failed or was held back
-//! comes back in the next answer, with no separate queue of work. A listing every so often catches
-//! anything the platform failed to report.
-//!
-//! A file that fails waits longer after each failure. When the server can't be reached at all,
-//! the failures are not the files' fault: after a few in a row the pass stops, and the next one
-//! waits with a growing delay, as in the desktop client's sync. Stopping (the network or the
-//! settings no longer allow it, the OS wants the app to finish) takes effect between chunks. It
-//! keeps the upload on the server to continue from.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -27,20 +13,14 @@ use super::store::{SavedUpload, SourceRow, Store};
 use super::{CurrentUpload, LocalItem, LocalSources, PassSummary, SourceKind};
 use crate::CoreError;
 
-/// Largest chunk sent, whatever the server allows: a chunk is held in memory, and it is what is
-/// sent again after a dropped connection.
 const MAX_CHUNK_BYTES: u64 = 8 * 1024 * 1024;
 const RETRY: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_secs(10 * 60);
-/// Unreachable-server failures in a row that make a pass stop as an outage.
 const OUTAGE_FAILURES: u32 = 3;
 const MAX_OUTAGE_BACKOFF: Duration = Duration::from_secs(5 * 60);
-/// How long a source that reports its changes goes between listings, in nanoseconds.
 const FULL_SCAN_NANOS: i64 = 7 * 24 * 60 * 60 * 1_000_000_000;
-/// Why a source is paused when its server folder is gone.
 pub(super) const TARGET_GONE: &str = "The folder on the server no longer exists. Choose another.";
 
-/// When a file or the whole pass may be tried again.
 #[derive(Default)]
 pub(super) struct Backoff {
     files: HashMap<(String, String), (u32, Instant)>,
@@ -82,20 +62,15 @@ impl Backoff {
         self.outage = Some((failures, now + delay(failures, RETRY, MAX_OUTAGE_BACKOFF)));
     }
 
-    /// Everything may be tried at once: the user asked for it.
     pub(super) fn clear(&mut self) {
         *self = Self::default();
     }
 }
 
-/// How a file's upload ended, other than with success.
 #[derive(Debug)]
 enum Failure {
-    /// Told to stop; the file is simply still pending.
     Stopped,
-    /// Changed while it was going up, or can't be read for now. It stays pending.
     Local(String),
-    /// A folder on the way to the file's place is gone.
     FolderGone,
     Api(ApiError),
 }
@@ -112,27 +87,21 @@ impl From<rusqlite::Error> for Failure {
     }
 }
 
-/// What a source's token becomes once everything in its plan is done.
 enum NextToken {
-    /// Asked what changed, and got this for next time.
     Changes(String),
-    /// Listed it. `None` if this source can't tell what changed.
     Listing(Option<String>),
 }
 
-/// The work on a source, and where that leaves it.
 struct Prepared {
     plan: Plan,
     next: NextToken,
 }
 
-/// What a source holds now, or what changed in it.
 struct Found {
     items: Vec<LocalItem>,
     next: NextToken,
 }
 
-/// Asks what changed if the token allows it, and lists the source otherwise.
 fn look_at(
     local: &dyn LocalSources,
     kind: SourceKind,
@@ -147,8 +116,6 @@ fn look_at(
             next: NextToken::Changes(changes.token),
         });
     }
-    // First, so that a change made during the listing shows up next time. Without a token the
-    // source is only listed again, so a failure here costs nothing.
     let token = local.change_token(kind, handle.to_owned()).ok().flatten();
     Ok(Found {
         items: local.list(kind, handle.to_owned())?,
@@ -156,16 +123,13 @@ fn look_at(
     })
 }
 
-/// Everything a pass works with.
 pub(super) struct Pass<'a> {
     pub client: &'a Client,
     pub store: &'a Store,
     pub local: Arc<dyn LocalSources>,
     pub stop: Arc<AtomicBool>,
     pub backoff: &'a Mutex<Backoff>,
-    /// Why the last file of each source failed.
     pub errors: &'a Mutex<HashMap<String, String>>,
-    /// Told after each thing worth showing; takes the files still to go per source.
     pub report: &'a (dyn Fn(&str, u64) + Send + Sync),
     pub current: &'a Mutex<Option<CurrentUpload>>,
     pub changed: &'a (dyn Fn() + Send + Sync),
@@ -224,8 +188,6 @@ impl Pass<'_> {
                 summary.stopped = true;
                 break;
             }
-            // A deleted target stays paused until the user picks another. Others try again:
-            // a permission can come back.
             if source.problem.as_deref() == Some(TARGET_GONE) {
                 continue;
             }
@@ -339,8 +301,6 @@ impl Pass<'_> {
             .file_failed(source, key, Instant::now());
     }
 
-    /// Lists a source and plans its work. `None` when it can't be worked on now, which it records
-    /// as a problem or, for an unreachable server, in the summary.
     async fn prepare(
         &self,
         source: &SourceRow,
@@ -393,7 +353,6 @@ impl Pass<'_> {
                 found.next,
             ),
             Err(err) => {
-                // Such as a permission the user took back. Nothing is lost by waiting.
                 self.store
                     .set_problem(&source.id, Some(&err.to_string()))
                     .map_err(storage_error)?;
@@ -417,7 +376,6 @@ impl Pass<'_> {
             nanos(SystemTime::now()),
         );
         if source.leave_out_existing {
-            // All at once: a pass that ends early must not find some of them unrecorded next time.
             self.store
                 .leave_out(&source.id, &plan.left_out)
                 .map_err(storage_error)?;
@@ -426,11 +384,9 @@ impl Pass<'_> {
         Ok(Some(Prepared { plan, next }))
     }
 
-    /// Everything the source held up to `next` is dealt with.
     fn keep_token(&self, source: &str, next: NextToken) -> rusqlite::Result<()> {
         match next {
             NextToken::Changes(token) => {
-                // Only a listing that went through counts as one.
                 let full_scan_at = self
                     .store
                     .change_token(source)?
@@ -445,7 +401,6 @@ impl Pass<'_> {
         }
     }
 
-    /// Cancels the saved uploads of files that no longer need sending, or that changed.
     async fn discard_stale(&self, source: &SourceRow, plan: &Plan) -> Result<(), CoreError> {
         let wanted: HashSet<&str> = plan
             .steps
@@ -469,7 +424,6 @@ impl Pass<'_> {
         Ok(())
     }
 
-    /// Carries out one step; `true` if something was sent.
     async fn step(&self, source: &SourceRow, step: Step) -> Result<bool, Failure> {
         let (item, name, dir, version_of) = match step {
             Step::First(item) => {
@@ -485,7 +439,6 @@ impl Pass<'_> {
         };
         let node = match self.send(source, &item, &name, &dir, version_of).await {
             Err(Failure::Api(err)) if is_not_found(&err) => {
-                // A folder below the target went away, or the upload did. Once more from the top.
                 self.store.forget_folders(&source.id)?;
                 self.send(source, &item, &name, &dir, version_of).await?
             }
@@ -548,7 +501,6 @@ impl Pass<'_> {
         self.push(source, item, session).await
     }
 
-    /// The saved upload of this file, if it still matches and the server still has it.
     async fn resumable(&self, wanted: &SavedUpload) -> Result<Option<UploadSession>, Failure> {
         let saved = self
             .store
@@ -575,7 +527,6 @@ impl Pass<'_> {
         Ok(None)
     }
 
-    /// Sends the rest of the file, keeping the upload on the server unless retrying can't help.
     async fn push(
         &self,
         source: &SourceRow,
@@ -623,7 +574,6 @@ impl Pass<'_> {
             }
             Err(err) if err.is_transient() || err == ApiError::Unauthorized => Err(err.into()),
             Err(err) => {
-                // The server will not take the rest; the next try starts over.
                 let _ = self.client.cancel_upload(session.id).await;
                 self.store.forget_upload(&source.id, &item.key)?;
                 Err(err.into())
@@ -636,8 +586,6 @@ impl Pass<'_> {
         (self.changed)();
     }
 
-    /// Reads `len` bytes of the file. Fails on being told to stop, or if the file is no longer the
-    /// one being sent, which is checked before the last chunk stores it on the server.
     async fn read(
         &self,
         source: &SourceRow,
@@ -657,7 +605,6 @@ impl Pass<'_> {
         let (size, mtime, last) = (item.size, item.mtime, offset + len as u64 >= item.size);
         let read = tokio::task::spawn_blocking(move || {
             let read = local.read(kind, handle.clone(), key.clone(), offset, len as u64);
-            // After reading: a change just before the read is seen too.
             if last {
                 let now = local.stat(kind, handle, key)?;
                 let same =
@@ -683,7 +630,6 @@ impl Pass<'_> {
         }
     }
 
-    /// The server folder at `dir` below the source's target, made if missing.
     async fn folder(&self, source: &SourceRow, dir: &str) -> Result<Option<NodeId>, Failure> {
         let target = match &source.target {
             Some(target) => Some(target.parse::<NodeId>().map_err(|_| Failure::FolderGone)?),
@@ -727,7 +673,6 @@ impl Pass<'_> {
     }
 }
 
-/// What went wrong while reading a file for its upload, which the upload only sees as an error.
 #[derive(Default)]
 struct Reading {
     stopped: AtomicBool,

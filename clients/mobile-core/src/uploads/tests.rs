@@ -1,6 +1,3 @@
-//! The queue against a fake of the server's upload API. How the server itself treats a name clash
-//! is tested in `server/crates/api/tests/uploads.rs`.
-
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -12,7 +9,6 @@ use crate::tests::{node, signed_in};
 
 const UPLOAD_ID: &str = "00000000-0000-0000-0000-0000000000bb";
 
-/// Originals by source name; one not listed can't be read. Records what was released.
 #[derive(Default)]
 struct Originals {
     files: Mutex<Vec<(String, Vec<u8>)>>,
@@ -37,13 +33,11 @@ impl PickedFiles for Originals {
     }
 }
 
-/// Runs something once each time the queue reports a change, until it says it is done.
 #[derive(Default)]
 struct OnChange(Mutex<Option<Box<dyn FnMut() -> bool + Send>>>);
 
 impl AutoUploadListener for OnChange {
     fn changed(&self) {
-        // Not held while it runs, since what it does on the queue reports changes too.
         let Some(mut run) = self.0.lock().unwrap().take() else {
             return;
         };
@@ -105,7 +99,6 @@ impl Setup {
             .and(body_partial_json(
                 serde_json::json!({ "name": "a.txt", "size": size }),
             ))
-            // The user chose this file, so a name clash makes a new version.
             .and(|request: &wiremock::Request| {
                 let body: serde_json::Value = request.body_json().expect("json body");
                 body.get("keep_both").is_none() && body.get("auto_upload").is_none()
@@ -116,7 +109,6 @@ impl Setup {
             .await;
     }
 
-    /// The files left in the queue's folder, leaving out its database.
     fn copies(&self) -> Vec<String> {
         let mut found = Vec::new();
         for folder in std::fs::read_dir(self.dir.path()).unwrap() {
@@ -186,7 +178,6 @@ async fn a_picked_file_is_copied_goes_up_in_chunks_and_leaves_the_queue() {
     assert_eq!(summary, QueueSummary::default());
     assert!(queue.items().unwrap().is_empty());
     assert!(setup.copies().is_empty(), "{:?}", setup.copies());
-    // Access to the original goes as soon as there is a copy.
     assert_eq!(*setup.originals.released.lock().unwrap(), ["picked"]);
 }
 
@@ -265,7 +256,6 @@ async fn pausing_lasts_until_the_user_continues() {
     assert_eq!(only(&queue).state, QueuedUploadState::Paused);
     assert_eq!(only(&queue).done, 4);
 
-    // Opening the app again sends nothing. A chunk now would fail, with no reply set up for it.
     queue.run().await.unwrap();
     let reopened = setup.open();
     let summary = reopened.run().await.unwrap();
@@ -372,7 +362,6 @@ async fn the_queue_continues_where_it_stopped_after_the_app_ends() {
     let summary = queue.run().await.unwrap();
     assert!(summary.stopped, "{summary:?}");
     assert_eq!(summary.remaining, 1);
-    // What the phone knows shows at once in the next run of the app.
     drop(queue);
     let reopened = setup.open();
     let waiting = only(&reopened);
@@ -446,7 +435,6 @@ async fn a_refused_file_waits_for_the_user_and_the_next_one_goes() {
     assert_eq!(item.problem.as_deref(), Some("No"));
     assert!(item.can_retry);
 
-    // It also survives the app ending, without being sent by itself.
     drop(queue);
     let reopened = setup.open();
     assert_eq!(reopened.run().await.unwrap().failed, 1);
@@ -557,7 +545,6 @@ async fn a_file_the_app_was_still_preparing_when_it_ended_must_be_picked_again()
         .add(None, "Home".into(), "Photo".into(), None, None)
         .unwrap();
     assert_eq!(only(&queue).state, QueuedUploadState::Preparing);
-    // Nothing can go while the app makes the copy.
     assert_eq!(queue.run().await.unwrap().remaining, 1);
     drop(queue);
 
@@ -707,7 +694,6 @@ async fn wiping_ends_uploads_on_the_server_and_deletes_the_queue() {
         ["picked", "other"]
     );
     drop(waiting);
-    // Whatever still holds the queue can't start it again.
     assert_eq!(queue.run().await.unwrap().remaining, 0);
 }
 
@@ -719,7 +705,6 @@ async fn wiping_during_an_upload_stops_it_at_the_next_chunk() {
         .expect(1)
         .mount(&setup.server)
         .await;
-    // The rest never goes.
     chunk_at("4", chunk_stored(6))
         .expect(0)
         .mount(&setup.server)
@@ -736,7 +721,6 @@ async fn wiping_during_an_upload_stops_it_at_the_next_chunk() {
     let mut wiped = Some(wiped);
     let wiping = queue.clone();
     *setup.changes.0.lock().unwrap() = Some(Box::new(move || {
-        // As signing out does: from outside the run, and without waiting for it.
         let progressed = wiping
             .items()
             .unwrap()

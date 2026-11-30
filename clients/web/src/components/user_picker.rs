@@ -1,6 +1,3 @@
-//! The panel that picks people on the server: a search field over everyone, each with a
-//! checkbox.
-
 use leptos::prelude::*;
 
 use client_core::{people::matching, shared_link::initial};
@@ -12,8 +9,6 @@ const SEARCH_PEOPLE: &str = "Search people";
 const NOBODY_MATCHES: &str = "Nobody else matches.";
 const SERVER_ONLY: &str = "Only accounts on this server are listed.";
 
-/// Lists `users` with the `picked` ones checked; `toggle` runs for the one clicked. Meant to
-/// sit in a [`Menu`](super::Menu).
 #[component]
 pub fn UserPicker(
     #[prop(into)] users: Signal<Vec<UserRef>>,

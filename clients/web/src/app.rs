@@ -31,7 +31,6 @@ pub fn App() -> impl IntoView {
     reconfirm::provide();
     let vault = protected::provide(auth);
     let hub = events::provide_hub();
-    // A folder protected, changed or unprotected in another client.
     events::use_events(move |event| {
         if matches!(
             event,
@@ -67,7 +66,6 @@ pub fn App() -> impl IntoView {
                     <ParentRoute path=path!("") view=move || view! { <Shell auth /> }>
                         <Route path=path!("/") view=move || view! { <Browser auth /> } />
                         <Route path=path!("/folder/:id") view=move || view! { <Browser auth /> } />
-                        // Where the viewer used to be; it now opens over any page.
                         <Route path=path!("/files/:id/view") view=LegacyViewer />
                         <Route path=path!("/search") view=move || view! { <SearchPage auth /> } />
                         <Route path=path!("/trash") view=move || view! { <TrashPage auth /> } />
@@ -95,7 +93,6 @@ pub fn App() -> impl IntoView {
                             path=path!("/settings/duplicates")
                             view=move || view! { <DuplicatesPage auth /> }
                         />
-                        // Where the devices page used to be.
                         <Route
                             path=path!("/devices")
                             view=move || view! { <DevicesPage auth /> }

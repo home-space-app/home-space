@@ -1,7 +1,3 @@
-//! The one-time codes a client trades for a session after signing in in a browser, through the
-//! identity provider or the server's own web page. Each is bound to the client's PKCE challenge
-//! (RFC 7636), so only the client that started the sign-in can use it.
-
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use time::{Duration, OffsetDateTime};
 
@@ -12,7 +8,6 @@ use crate::{AuthError, oidc::verifier_matches, token::hash_refresh_token};
 const LOGIN_CODE_TTL: Duration = Duration::seconds(60);
 const RANDOM_TOKEN_BYTES: usize = 32;
 
-/// The login codes of one tenant.
 #[derive(Clone, Debug)]
 pub(crate) struct LoginCodes {
     db: Db,
@@ -24,8 +19,6 @@ impl LoginCodes {
         Self { db, tenant }
     }
 
-    /// A new code for `user_id`, who signed in as `authentication` says, usable once within a
-    /// minute with the verifier of `challenge`.
     pub(crate) async fn issue(
         &self,
         user_id: UserId,
@@ -49,8 +42,6 @@ impl LoginCodes {
         Ok(code)
     }
 
-    /// The user `code` was issued to and how they signed in, when `code_verifier` answers its
-    /// challenge. The code is used up either way.
     pub(crate) async fn redeem(
         &self,
         code: &str,
@@ -69,7 +60,6 @@ impl LoginCodes {
     }
 }
 
-/// 256 random bits, base64url: for codes, `state` and flow ids, which are stored only hashed.
 pub(crate) fn random_token() -> String {
     let mut bytes = [0u8; RANDOM_TOKEN_BYTES];
     rand::fill(&mut bytes);

@@ -1,7 +1,3 @@
-//! Changes to the host: users, directories and files. Whatever needs root runs directly when
-//! this process is root and through `sudo` otherwise, so the installer can run as a regular
-//! user and asks for a password only when it has to.
-
 use std::{
     fs::DirBuilder,
     io::{ErrorKind, Write as _},
@@ -19,7 +15,6 @@ pub fn is_root() -> bool {
     geteuid().is_root()
 }
 
-/// The user this process runs as.
 pub fn current_user() -> Result<Owner> {
     let name = output(Command::new("id").arg("-un"))?;
     Ok(Owner {
@@ -29,7 +24,6 @@ pub fn current_user() -> Result<Owner> {
     })
 }
 
-/// The host user `name`, `None` when there is none.
 pub fn find_user(name: &str) -> Result<Option<Owner>> {
     let uid = Command::new("id").args(["-u", "--", name]).output();
     match uid {
@@ -56,7 +50,6 @@ fn parse_id(stdout: &[u8]) -> Result<u32> {
         .context("reading the user id")
 }
 
-/// Creates the system user `name` with a group of its own, no home and no login shell.
 pub fn create_system_user(name: &str) -> Result<Owner> {
     privileged(&[
         "useradd",
@@ -71,9 +64,6 @@ pub fn create_system_user(name: &str) -> Result<Owner> {
     find_user(name)?.with_context(|| format!("user {name} is missing after useradd"))
 }
 
-/// Creates the directory `path` owned by `owner` with `mode`, and any missing parents (with
-/// the default owner and mode). `path` must not exist yet: the installer never takes over a
-/// directory that is there already.
 pub fn create_dir(path: &Path, owner: &Owner, mode: u32) -> Result<()> {
     let display = path.display().to_string();
     match std::fs::symlink_metadata(path) {
@@ -94,7 +84,6 @@ pub fn create_dir(path: &Path, owner: &Owner, mode: u32) -> Result<()> {
     if let Some(parent) = path.parent().filter(|parent| !parent.exists()) {
         privileged(&["mkdir", "-p", "--", &parent.display().to_string()])?;
     }
-    // Without -p, mkdir fails when the directory appeared in the meantime.
     privileged(&["mkdir", "-m", &format!("{mode:o}"), "--", &display])?;
     privileged(&[
         "chown",
@@ -112,13 +101,10 @@ fn create_own_dir(path: &Path, mode: u32) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    // `create` fails when the directory exists; the mode is set again past the umask.
     DirBuilder::new().mode(mode).create(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
 }
 
-/// Fails unless `path` is a directory that only `owner` may enter (mode 700), which is what
-/// keeps the world-readable secret files inside it private.
 pub fn ensure_private_dir(path: &Path, owner: &Owner) -> Result<()> {
     let meta =
         std::fs::symlink_metadata(path).with_context(|| format!("checking {}", path.display()))?;
@@ -131,8 +117,6 @@ pub fn ensure_private_dir(path: &Path, owner: &Owner) -> Result<()> {
     Ok(())
 }
 
-/// Writes `contents` to `path` (in a directory of this user) with `mode`, replacing any file
-/// there.
 pub fn write_own_file(path: &Path, contents: &str, mode: u32) -> Result<()> {
     let display = path.display();
     match std::fs::remove_file(path) {
@@ -140,7 +124,6 @@ pub fn write_own_file(path: &Path, contents: &str, mode: u32) -> Result<()> {
         Err(err) if err.kind() == ErrorKind::NotFound => {}
         Err(err) => return Err(err).with_context(|| format!("replacing {display}")),
     }
-    // Created owner-only, so a secret is never readable by others, then given its mode.
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -153,7 +136,6 @@ pub fn write_own_file(path: &Path, contents: &str, mode: u32) -> Result<()> {
         .with_context(|| format!("setting the mode of {display}"))
 }
 
-/// Runs `args`, through `sudo` unless this process is root.
 pub fn privileged(args: &[&str]) -> Result<()> {
     let (program, rest) = args.split_first().context("no command")?;
     let mut command = if is_root() {
@@ -177,7 +159,6 @@ pub fn privileged(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// The trimmed standard output of a command that must succeed.
 pub fn output(command: &mut Command) -> Result<String> {
     let out = command
         .output()
@@ -191,7 +172,6 @@ pub fn output(command: &mut Command) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-/// A port on the loopback interface that nothing listens on right now.
 pub fn free_port() -> Result<u16> {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").context("finding a free port")?;
     Ok(listener.local_addr().context("finding a free port")?.port())

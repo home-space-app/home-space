@@ -14,8 +14,6 @@ const DISABLED_MESSAGE: &str = "This account is disabled. Ask an administrator t
 const FAILED_MESSAGE: &str = "Signing in failed. Please try again.";
 const EXPIRED_MESSAGE: &str = "This sign-in has expired or was already used. Please sign in again.";
 
-/// Where the server sends the browser after single sign-on: trades the one-time `code` in the
-/// query for a session, or explains why there is none.
 #[component]
 pub fn OidcCallback(auth: Auth) -> impl IntoView {
     let error = RwSignal::new(None::<String>);
@@ -29,7 +27,6 @@ pub fn OidcCallback(auth: Auth) -> impl IntoView {
             });
         }
         (_, Some(reason)) => {
-            // The sign-in is over, so the saved verifier is no longer needed.
             let _ = take_oidc_verifier();
             error.set(Some(
                 match reason.as_str() {

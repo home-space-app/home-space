@@ -1,5 +1,3 @@
-//! The recycle bin: deleting into it, restoring from it, and emptying it.
-
 use uuid::Uuid;
 
 use db::{NodeId, OnConflict, TrashedNode, UserId};
@@ -7,7 +5,6 @@ use events::DomainEvent;
 
 use crate::{Actor, FilesError, MoveBatch, TrashOutcome, content::ContentStore, emitted, tree};
 
-/// A user's recycle bin.
 #[derive(Clone, Debug)]
 pub struct TrashService {
     pub(crate) content: ContentStore,
@@ -18,26 +15,20 @@ impl TrashService {
         Self { content }
     }
 
-    /// The same service, recording `device` as the maker of the changes made through it.
     pub(crate) fn acting(&self, device: Option<Uuid>) -> Self {
         Self {
             content: self.content.acting(device),
         }
     }
 
-    /// Deletes a node by moving its files to the recycle bin; their content stays stored.
     pub async fn delete(&self, actor: Actor, id: NodeId) -> Result<TrashOutcome, FilesError> {
         self.acting(actor.device).delete_as(actor.user, id).await
     }
 
-    /// Lists the files in the recycle bin, most recently deleted first.
     pub async fn trash(&self, owner: UserId) -> Result<Vec<TrashedNode>, FilesError> {
         Ok(self.content.db.list_trash(owner).await?)
     }
 
-    /// Moves binned files to Lost & Found under their own names; `on_conflict` decides what
-    /// happens to files whose name is taken there. Clients never see the bin folder, so files
-    /// still in it report no parent.
     pub async fn restore(
         &self,
         actor: Actor,
@@ -49,12 +40,10 @@ impl TrashService {
             .await
     }
 
-    /// Permanently deletes every binned file and its stored content.
     pub async fn empty_trash(&self, actor: Actor) -> Result<(), FilesError> {
         self.acting(actor.device).empty_trash_as(actor.user).await
     }
 
-    /// Permanently deletes one binned file and its stored content.
     pub async fn purge_trashed(&self, actor: Actor, id: NodeId) -> Result<(), FilesError> {
         self.acting(actor.device)
             .purge_trashed_as(actor.user, id)

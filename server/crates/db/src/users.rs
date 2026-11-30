@@ -14,8 +14,6 @@ macro_rules! user_columns {
 }
 
 impl Db {
-    /// Inserts a new user of `tenant` with their recycle bin and Lost & Found folders;
-    /// `Conflict` if the username is taken in that tenant.
     pub async fn create_user(
         &self,
         tenant: TenantId,
@@ -28,8 +26,6 @@ impl Db {
         Ok(user)
     }
 
-    /// Inserts a password-less user of `tenant` linked to an identity provider account.
-    /// `Conflict` if the username or the identity already exists in that tenant.
     pub async fn create_user_with_identity(
         &self,
         tenant: TenantId,
@@ -58,7 +54,6 @@ impl Db {
         })
     }
 
-    /// Finds the user of `tenant` linked to an identity provider account.
     pub async fn find_user_by_identity(
         &self,
         tenant: TenantId,
@@ -80,7 +75,6 @@ impl Db {
         Ok(user)
     }
 
-    /// Finds a user of `tenant` by username.
     pub async fn find_user_by_username(
         &self,
         tenant: TenantId,
@@ -98,7 +92,6 @@ impl Db {
         Ok(user)
     }
 
-    /// Finds a user by id.
     pub async fn find_user(&self, id: UserId) -> Result<Option<User>, DbError> {
         let user = sqlx::query_as::<_, User>(concat!(
             "SELECT ",
@@ -111,7 +104,6 @@ impl Db {
         Ok(user)
     }
 
-    /// Lists the users of `tenant` ordered by username.
     pub async fn list_users(&self, tenant: TenantId) -> Result<Vec<User>, DbError> {
         let users = sqlx::query_as::<_, User>(concat!(
             "SELECT ",
@@ -124,7 +116,6 @@ impl Db {
         Ok(users)
     }
 
-    /// Grants or revokes administrator rights; `NotFound` if there is no such user.
     pub async fn set_admin(&self, id: UserId, is_admin: bool) -> Result<(), DbError> {
         let updated = sqlx::query("UPDATE users SET is_admin = $2 WHERE id = $1")
             .bind(id)
@@ -137,9 +128,6 @@ impl Db {
         Ok(())
     }
 
-    /// Replaces a user's password hash and ends all their sessions, at once. A user linked to an
-    /// identity provider becomes a local one: the links go, with the one-time sign-in codes
-    /// the provider got them.
     pub async fn set_password_hash(
         &self,
         id: UserId,
@@ -175,9 +163,6 @@ impl Db {
 }
 
 impl Db {
-    /// Replaces a user's password hash and ends every session except `keep`, the one that
-    /// asked for the change, and the sessions `keep` started for its extensions. The current
-    /// password was given for it, so `keep`'s user has just confirmed it is them.
     pub async fn change_password_hash(
         &self,
         id: UserId,
@@ -207,7 +192,6 @@ impl Db {
     }
 }
 
-/// Inserts a user with their recycle bin and Lost & Found folders inside `tx`.
 async fn insert_user(
     tx: &mut Transaction<'_, Postgres>,
     tenant: TenantId,

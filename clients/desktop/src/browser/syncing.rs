@@ -51,7 +51,6 @@ const SHOW_ALL: &str = "Show all";
 const RETRY_NOW: &str = "Retry now";
 const VERIFY: &str = "Verify";
 const VERIFYING: &str = "Verifying…";
-/// The home folder, as the paths shown start with it.
 const HOME_SHORT: &str = "~";
 const DONT_SYNC: &str = "Don't sync";
 const KEEP_LOCAL: &str = "Keep local files";
@@ -61,77 +60,54 @@ const PAUSE: &str = "Pause";
 const RESUME: &str = "Resume";
 const PAUSED_NOTE: &str = "Syncing is paused: nothing moves until you resume it.";
 const NOT_SYNCING: &str = "Nothing syncs on this computer";
-/// Why the buttons that change what syncs are off.
 const LOCKED_NOTE: &str = "Sync settings can be changed once the server check is done.";
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    /// A report of the sync engine.
     Engine(sync::Update),
-    /// Asks for the local folder a remote folder (`None` for Home) syncs with.
     Pick(Option<NodeId>),
     Picked(Option<NodeId>, Option<PathBuf>),
     Measured(Confirm),
-    /// Whether to go ahead with the picked folder.
     Confirm(bool),
-    /// Asks what becomes of the local copy of a folder that is to stop syncing.
     Exclude(NodeId),
-    /// The answer: set the folder to not sync, doing so with its local copy, or `None` to
-    /// leave it syncing.
     Excluded(Option<LocalFiles>),
     Unmap(Option<NodeId>),
     OpenLocal(PathBuf),
-    /// Tries the failed paths again now: these ones, or all of them with `None`.
     Retry(Option<Vec<PathBuf>>),
-    /// Reads a synced folder (`None` for Home) from scratch on both sides.
     Verify(Option<NodeId>),
-    /// Pauses the sync, or resumes it with `false`.
     Pause(bool),
 }
 
-/// What the browser has to do after a sync update.
 pub enum Outcome {
     Task(Task<Message>),
-    /// Something to tell the user.
     Error(String),
 }
 
-/// What the browser knows of the sync engine.
 #[derive(Debug, Default)]
 pub struct Syncing {
     commands: Option<Commands>,
     status: Arc<Status>,
-    /// Closed while the user paused the sync.
     gate: Gate,
-    /// A picked folder waiting for the user to confirm it.
     pub confirm: Option<Confirm>,
-    /// A folder to stop syncing, waiting for the user to say what becomes of its local copy.
     pub leaving: Option<Leaving>,
-    /// Why the last mapping was refused.
     pub notice: Option<String>,
 }
 
-/// A local folder picked for a remote one, shown before syncing starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Confirm {
     pub remote: Option<NodeId>,
-    /// The remote folder's name.
     pub name: String,
     pub local: PathBuf,
     pub contents: Contents,
 }
 
-/// A folder synced through a folder above it, which the user is setting to not sync.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Leaving {
     pub remote: NodeId,
-    /// The folder's name.
     pub name: String,
-    /// Where its local copy is, when it has one.
     pub local: Option<PathBuf>,
 }
 
-/// What a local folder already holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Contents {
     pub files: u64,
@@ -143,18 +119,14 @@ impl Syncing {
         &self.status
     }
 
-    /// What holds the sync back while it is paused, which the engine is given.
     pub fn gate(&self) -> Gate {
         self.gate.clone()
     }
 
-    /// Whether the user paused the sync.
     pub fn is_paused(&self) -> bool {
         self.gate.is_closed()
     }
 
-    /// How the tray icon tells how the sync is doing: a line stable enough not to change with
-    /// every chunk moved, and a dot for a pause or a problem.
     pub fn tray_look(&self) -> tray::Look {
         let status = &*self.status;
         let Some(overall) = status.overall() else {
@@ -203,13 +175,10 @@ impl Syncing {
         }
     }
 
-    /// Whether what syncs where cannot be changed now: while the engine reads what changed on
-    /// the server, a new setting would wait for it to finish.
     pub fn locked(&self) -> bool {
         is_locked(&self.status)
     }
 
-    /// Applies `message`; `listed` names a folder (not Home) the listing knows.
     pub fn update(
         &mut self,
         message: Message,
@@ -294,7 +263,6 @@ impl Syncing {
             Message::Verify(remote) => self.send(Command::Verify(remote)),
             Message::Pause(pause) => {
                 self.gate.set_closed(pause);
-                // A pass waits for the gate to open, and then for a reason to run.
                 if !pause {
                     self.send(Command::Wake(0));
                 }
@@ -303,7 +271,6 @@ impl Syncing {
         Outcome::Task(Task::none())
     }
 
-    /// Starts syncing what was confirmed.
     fn confirmed(&mut self) {
         if let Some(confirm) = self.confirm.take() {
             self.notice = None;
@@ -320,9 +287,6 @@ impl Syncing {
         }
     }
 
-    /// The entry opening the local copy of `selected` in the file manager, which the context menu
-    /// shows under Open: only a single folder that syncs has one. Opening changes nothing, so it
-    /// stays on while [`Syncing::locked`].
     pub fn open_entry(&self, selected: &[&Node]) -> Option<Entry> {
         let [node] = selected else {
             return None;
@@ -333,7 +297,6 @@ impl Syncing {
         let id = Some(node.id);
         let local = match self.status.mapping(id) {
             Some(mapping) => mapping.local.clone()?,
-            // A folder synced through a parent has a local copy too.
             None => self.status.location(id)?.to_path_buf(),
         };
         Some(Entry {
@@ -343,8 +306,6 @@ impl Syncing {
         })
     }
 
-    /// The sync entries of the context menu for `selected`, below the actions: only a single
-    /// folder has any. Those that change what syncs are off while [`Syncing::locked`].
     pub fn entries(&self, selected: &[&Node]) -> Vec<Entry> {
         let [node] = selected else {
             return Vec::new();
@@ -381,7 +342,6 @@ impl Syncing {
                     label: "Sync to local folder…",
                     message: unless_locked(&self.status, Message::Pick(id)),
                 }];
-                // Only a folder synced through a parent can be left out of it.
                 if self.status.badge(id).is_some() {
                     entries.push(Entry {
                         icon: Icon::SyncDisabled,
@@ -395,7 +355,6 @@ impl Syncing {
     }
 }
 
-/// The icon and tint of `badge`.
 pub fn badge_icon(badge: Badge) -> (Icon, Tint) {
     match badge {
         Badge::Synced => (Icon::Synced, Tint::Success),
@@ -405,13 +364,11 @@ pub fn badge_icon(badge: Badge) -> (Icon, Tint) {
     }
 }
 
-/// What the sidebar says about the sync.
 struct Overview {
     icon: Icon,
     tint: Tint,
     title: &'static str,
     detail: Option<String>,
-    /// How much of the work ahead is done, while there is some.
     progress: Option<f32>,
 }
 
@@ -463,7 +420,6 @@ fn overview(status: &Status, paused: bool) -> Overview {
     }
 }
 
-/// "3 items · 18.4 MB left".
 fn work_left(status: &Status) -> String {
     let items = plural(status.pending);
     match status.summary().bytes_left {
@@ -475,7 +431,6 @@ fn work_left(status: &Status) -> String {
     }
 }
 
-/// How much of the bytes in the queue have moved.
 fn progress(status: &Status) -> Option<f32> {
     let (done, size) = status
         .queue
@@ -487,7 +442,6 @@ fn progress(status: &Status) -> Option<f32> {
     (size > 0).then(|| done as f32 / size as f32)
 }
 
-/// The sidebar's box summing up the sync, which opens its settings.
 pub fn status_card(
     status: &Status,
     paused: bool,
@@ -530,7 +484,6 @@ pub fn status_card(
         .into()
 }
 
-/// Asks before syncing a remote folder with the picked local folder, which can still be changed.
 pub fn confirm<'a>(confirm: &'a Confirm, status: &Status) -> Element<'a, BrowserMessage> {
     let name = confirm.name.as_str();
     let local = container(
@@ -592,8 +545,6 @@ pub fn confirm<'a>(confirm: &'a Confirm, status: &Status) -> Element<'a, Browser
     )
 }
 
-/// Asks what becomes of the local copy of a folder that is to stop syncing: it can stay as it
-/// is, or go to the trash.
 pub fn leave<'a>(leaving: &'a Leaving, status: &Status) -> Element<'a, BrowserMessage> {
     let name = leaving.name.as_str();
     let copy = match &leaving.local {
@@ -631,17 +582,14 @@ pub fn leave<'a>(leaving: &'a Leaving, status: &Status) -> Element<'a, BrowserMe
     )
 }
 
-/// Whether what syncs where cannot be changed with `status`: see [`Syncing::locked`].
 fn is_locked(status: &Status) -> bool {
     status.activity == Activity::Checking
 }
 
-/// `message` as a sync message, or `None` (a disabled control) while [`is_locked`].
 fn unless_locked(status: &Status, message: Message) -> Option<BrowserMessage> {
     (!is_locked(status)).then_some(BrowserMessage::Sync(message))
 }
 
-/// Counts the files under `path` and their size.
 pub async fn measure(path: PathBuf) -> Contents {
     tokio::task::spawn_blocking(move || {
         let mut contents = Contents::default();
@@ -668,8 +616,6 @@ pub async fn measure(path: PathBuf) -> Contents {
     .unwrap_or_default()
 }
 
-/// What the sync settings' top line offers: pausing or resuming the sync, when anything syncs,
-/// and reading Home again from scratch, when it syncs.
 pub fn settings_action(status: &Status, paused: bool) -> Element<'_, BrowserMessage> {
     let mut actions = row![].spacing(ACTION_GAP).align_y(Alignment::Center);
     if status.overall().is_some() {
@@ -698,8 +644,6 @@ pub fn settings_action(status: &Status, paused: bool) -> Element<'_, BrowserMess
     actions.into()
 }
 
-/// The sync settings: what went wrong, and what syncs where. In a window too narrow for a row's
-/// buttons next to its text, as with `stacked`, they go under it.
 pub fn settings<'a>(
     status: &'a Status,
     paused: bool,
@@ -762,7 +706,6 @@ fn card<'a>(
         .into()
 }
 
-/// A row of a card: an icon and text, then what can be done about it.
 fn card_row<'a>(
     icon: Element<'a, BrowserMessage>,
     text: Element<'a, BrowserMessage>,
@@ -781,7 +724,6 @@ fn card_row<'a>(
     }
 }
 
-/// Where Home syncs on this computer.
 fn local_folder_card(status: &Status, stacked: bool) -> Element<'_, BrowserMessage> {
     let open = |message: Message| BrowserMessage::Sync(message);
     let actions = match status.mapping(None).map(|mapping| &mapping.local) {
@@ -842,7 +784,6 @@ fn local_folder_card(status: &Status, stacked: bool) -> Element<'_, BrowserMessa
     )
 }
 
-/// The folders that sync somewhere else than through Home, or not at all.
 fn own_settings_card(status: &Status, stacked: bool) -> Element<'_, BrowserMessage> {
     let mut mappings: Vec<(String, &Mapping)> = status
         .mappings
@@ -915,7 +856,6 @@ fn own_setting_row<'a>(
     card_row(icon, text, actions, stacked)
 }
 
-/// How many paths could not be synced, with the way to the queue that lists them.
 fn problems_card(status: &Status) -> Element<'_, BrowserMessage> {
     let actions = row![
         ghost(
@@ -942,7 +882,6 @@ fn verify_label(verifying: bool) -> &'static str {
     if verifying { VERIFYING } else { VERIFY }
 }
 
-/// "Cannot reach the server since …: why. Trying again at …".
 fn outage_text(outage: &Outage) -> String {
     format!(
         "Cannot reach the server since {}: {}. Trying again at {}.",
@@ -968,7 +907,6 @@ fn plural(count: usize) -> String {
     }
 }
 
-/// `path` for display, with the home folder shortened to `~`.
 pub fn display_path(path: &Path) -> String {
     match std::env::home_dir()
         .as_deref()
@@ -980,17 +918,14 @@ pub fn display_path(path: &Path) -> String {
     }
 }
 
-/// Opens `path` in the system's file manager.
 pub fn reveal(path: &Path) -> Result<(), String> {
     open_external(path.as_os_str(), &path.display().to_string())
 }
 
-/// Opens `url` in the default web browser.
 pub fn open_url(url: &str) -> Result<(), String> {
     open_external(OsStr::new(url), url)
 }
 
-/// Hands `target` to the system to open; `name` is what an error calls it.
 fn open_external(target: &OsStr, name: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     const OPENER: &str = "open";
@@ -1005,10 +940,7 @@ fn open_external(target: &OsStr, name: &str) -> Result<(), String> {
         .map_err(|err| format!("could not open {name}: {err}"))
 }
 
-/// Asks for the local folder to sync with.
 pub async fn pick_folder(dialog: rfd::AsyncFileDialog) -> Option<PathBuf> {
-    // A single pick reads the panel's URL, which on macOS can be the parent of a folder that
-    // was just created in the panel; the list of selected folders is reliable.
     dialog
         .pick_folders()
         .await?
@@ -1096,7 +1028,6 @@ mod tests {
 
         let open = syncing.open_entry(&[&node]).expect("opens");
 
-        // Opening changes nothing, so it stays on while the server is checked.
         assert!(matches!(
             &open.message,
             Some(BrowserMessage::Sync(Message::OpenLocal(path))) if path == Path::new("/sync/f1")

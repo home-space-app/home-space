@@ -6,8 +6,6 @@ use serde::de::DeserializeOwned;
 
 use crate::ApiError;
 
-/// Path parameters; one that cannot be read, such as an id that is not a UUID, answers
-/// `bad-request` as a problem rather than as axum's plain text.
 #[derive(Debug)]
 pub struct ApiPath<T>(pub T);
 

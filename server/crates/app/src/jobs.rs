@@ -1,6 +1,3 @@
-//! Background jobs of a running server. Each runs once at start and then on its interval, and
-//! logs its failures instead of stopping.
-
 use std::{fmt::Display, time::Duration};
 
 use time::OffsetDateTime;
@@ -17,8 +14,6 @@ const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(3600);
 const DAY: Duration = Duration::from_secs(24 * 3600);
 
-/// Starts every background job of the server; the clean-ups of the database's own records
-/// work on `db` directly.
 pub fn spawn(db: &Db, state: &AppState, config: &Config) {
     tokio::spawn(catch_up_search(state.search.clone()));
     tokio::spawn(prune(
@@ -34,7 +29,6 @@ pub fn spawn(db: &Db, state: &AppState, config: &Config) {
     tokio::spawn(delete_users(state.files.clone()));
 }
 
-/// Indexes what changed while the server was not running.
 async fn catch_up_search(search: SearchIndex) {
     match search.catch_up().await {
         Ok(report) => tracing::info!(
@@ -46,7 +40,6 @@ async fn catch_up_search(search: SearchIndex) {
     }
 }
 
-/// Runs [`prune_once`] daily.
 async fn prune(db: Db, retention: Option<time::Duration>, device_retention: time::Duration) {
     let mut daily = interval(DAY);
     loop {
@@ -55,9 +48,6 @@ async fn prune(db: Db, retention: Option<time::Duration>, device_retention: time
     }
 }
 
-/// Compacts the change journal, drops its entries older than `retention` when there is one,
-/// removes expired sign-in state and old failed sign-ins, and forgets devices signed out for
-/// longer than `device_retention`.
 async fn prune_once(db: &Db, retention: Option<time::Duration>, device_retention: time::Duration) {
     let now = OffsetDateTime::now_utc();
     report(
@@ -104,7 +94,6 @@ async fn prune_once(db: &Db, retention: Option<time::Duration>, device_retention
     );
 }
 
-/// Ends resumable uploads idle for longer than `expiry`, hourly.
 async fn expire_uploads(files: FileServices, expiry: Duration) {
     let mut hourly = interval(HOUR);
     loop {
@@ -119,7 +108,6 @@ async fn expire_uploads(files: FileServices, expiry: Duration) {
     }
 }
 
-/// Removes transfers to devices whose time ran out, hourly; the file service tells both sides.
 async fn expire_transfers(files: FileServices) {
     let mut hourly = interval(HOUR);
     loop {
@@ -135,9 +123,6 @@ async fn expire_transfers(files: FileServices) {
     }
 }
 
-/// Deletes users whose deletion an administrator scheduled and did not take back, with all
-/// their files; every minute, so a deletion happens close to the time the administration
-/// shows for it.
 async fn delete_users(files: FileServices) {
     let mut every_minute = interval(MINUTE);
     every_minute.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -154,8 +139,6 @@ async fn delete_users(files: FileServices) {
     }
 }
 
-/// Logs how many items a clean-up step removed (nothing when it removed none) with the first
-/// message, or why it failed with the second.
 fn report<N, E>((done, failed): (&str, &str), outcome: Result<N, E>)
 where
     N: TryInto<u64>,

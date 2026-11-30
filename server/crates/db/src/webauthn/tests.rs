@@ -332,7 +332,6 @@ async fn a_use_is_recorded_only_while_the_counter_goes_up(pool: PgPool) {
         }
     };
 
-    // An authenticator that keeps no counter answers 0 every time.
     assert!(touch(None, 0).await);
     assert!(touch(None, 0).await);
     assert!(touch(Some(r#"{"counter":5}"#), 5).await);

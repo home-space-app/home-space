@@ -1,11 +1,8 @@
-//! Which protected folder holds a node.
-
 use uuid::Uuid;
 
 use crate::{Db, DbError, NodeId, Tx, UserId};
 
 impl Db {
-    /// Whether any of the user's `nodes` is a protected folder or inside one.
     pub async fn any_protected(&self, user: UserId, nodes: &[NodeId]) -> Result<bool, DbError> {
         let ids: Vec<Uuid> = nodes.iter().map(|node| node.0).collect();
         let found = sqlx::query_scalar(
@@ -22,8 +19,6 @@ impl Db {
 }
 
 impl Tx {
-    /// The protected folder that is `node` or holds it; `None` for the root and outside every
-    /// protected folder.
     pub async fn protected_folder_of(
         &mut self,
         node: Option<NodeId>,

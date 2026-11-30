@@ -1,8 +1,3 @@
-//! Files that come and go through this phone in a protected folder: picked files encrypted here
-//! before they are uploaded into one, and decrypted copies of its files for a player that
-//! needs a path, such as video. The copies are wiped when their folder locks, when the user
-//! signs out, and at the first use in a new run of the app.
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Once};
@@ -21,36 +16,24 @@ use crate::uploads::PickedFiles;
 use crate::vault::{blocking, failed};
 use crate::{CoreClient, CoreError, off_ui_thread, parse_id};
 
-/// Where the decrypted copies are, beside the users' files.
 const OPENED_DIR: &str = ".protected-opened";
 const NOT_INSIDE: &str = "This folder is not inside a protected folder.";
 const FROZEN: &str =
     "This folder is being unprotected: nothing can change in it until that is done.";
 const NO_COPIES: &str = "This app keeps no files, so it cannot open this one here.";
-/// The suffix of a copy being made; a copy without it is whole.
 const PART: &str = ".part";
 
 static SWEPT: Once = Once::new();
 
-/// A file the user picked to upload into a protected folder.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PickedUpload {
-    /// Its name, as it will show inside the folder.
     pub name: String,
-    /// What [`PickedFiles::copy_file`] copies it from.
     pub source: String,
-    /// Its size, or 0 when it is not known: only for the progress.
     pub size: u64,
 }
 
 #[uniffi::export]
 impl CoreClient {
-    /// Encrypts the picked `files` on this phone and uploads them into `parent_id`, inside an
-    /// unlocked protected folder, one at a time; one with the name of a file there becomes its
-    /// new version. `picked` copies each into the app's storage first, where its plain copy is
-    /// deleted once encrypted. `listener` hears the progress, each file counting once copied
-    /// and once uploaded, and stops it before the next file or chunk
-    /// ([`CoreError::Cancelled`]); what was sent stays. Returns how many files went.
     pub async fn upload_protected(
         &self,
         parent_id: String,
@@ -90,10 +73,6 @@ impl CoreClient {
         .await
     }
 
-    /// A decrypted copy of the file `id`, for a player that reads a path; `None` when the file
-    /// is in no protected folder, so that it streams from the server instead. Refused while
-    /// its folder is locked. `listener` hears the download, as one file of the encrypted size,
-    /// and stops it ([`CoreError::Cancelled`]). The copy stays until the folder locks.
     pub async fn decrypted_copy(
         &self,
         id: String,
@@ -135,7 +114,6 @@ impl CoreClient {
 }
 
 impl CoreClient {
-    /// Deletes the decrypted copies of the folder `root`, or of every folder.
     pub(crate) fn forget_opened(&self, root: Option<NodeId>) {
         let Some(opened) = self.files.work_dir(OPENED_DIR) else {
             return;
@@ -147,8 +125,6 @@ impl CoreClient {
     }
 }
 
-/// The keys for adding to `parent`, which is inside an unlocked protected folder that is not
-/// being unprotected.
 async fn adding_inside(
     inner: &api_client::Client,
     protection: &Shared,
@@ -159,8 +135,6 @@ async fn adding_inside(
         .ok_or_else(|| failed(CODE, NOT_INSIDE.to_owned()))
 }
 
-/// The keys for adding to `parent`, or Home when `None`: `Ok(None)` outside every protected
-/// folder, refused inside one that is locked or being unprotected.
 pub(crate) async fn adding_to(
     inner: &api_client::Client,
     protection: &Shared,
@@ -169,7 +143,6 @@ pub(crate) async fn adding_to(
     let Some(parent) = parent else {
         return Ok(None);
     };
-    // Saves looking up the folder's place when there is no protected folder at all.
     if !super::any(inner, protection).await? {
         return Ok(None);
     }
@@ -185,7 +158,6 @@ pub(crate) async fn adding_to(
         .ok_or_else(|| failed(CODE, LOCKED.to_owned()))
 }
 
-/// Picked files on their way into a protected folder.
 struct Upload<'a> {
     inner: &'a api_client::Client,
     inside: &'a Inside,
@@ -193,7 +165,6 @@ struct Upload<'a> {
     work: &'a Path,
     picked: Arc<dyn PickedFiles>,
     listener: &'a dyn ConversionListener,
-    /// The bytes copied and uploaded so far.
     moved: AtomicU64,
 }
 
@@ -203,9 +174,7 @@ impl Upload<'_> {
         self.listener.moved(total);
     }
 
-    /// Copies `file`, the `index`th, here, encrypts it and uploads the encrypted form.
     async fn send(&self, file: &PickedUpload, index: u32) -> Result<(), CoreError> {
-        // Sealed first: a name too long to seal is refused before any copying.
         let name = self.inside.seal(self.parent, NodeKind::File, &file.name)?;
         tokio::fs::create_dir_all(self.work)
             .await
@@ -252,7 +221,6 @@ impl Upload<'_> {
     }
 }
 
-/// Copies the picked file `source` to `dest` through the app, which may block.
 async fn copy_picked(
     picked: Arc<dyn PickedFiles>,
     source: &str,
@@ -262,8 +230,6 @@ async fn copy_picked(
     blocking(move || picked.copy_file(source, dest)).await
 }
 
-/// Downloads `node` of the folder `inside` is for and decrypts it into `path`, whole or not
-/// at all.
 async fn decrypt_into(
     inner: &api_client::Client,
     inside: &Inside,
@@ -322,7 +288,6 @@ mod tests {
     const UPLOAD_ID: &str = "00000000-0000-0000-0000-0000000000ee";
     const SCAN: &[u8] = b"a scanned page";
 
-    /// A picked file with `SCAN` in it, remembering what was released.
     #[derive(Default)]
     struct Picked(Mutex<Vec<String>>);
 
@@ -386,7 +351,6 @@ mod tests {
         }]
     }
 
-    /// The upload requests the server received, of `verb`.
     async fn sent(server: &MockServer, verb: wiremock::http::Method) -> Vec<Request> {
         server
             .received_requests()

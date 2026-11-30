@@ -13,7 +13,6 @@ macro_rules! id_type {
 
         #[cfg(feature = "server")]
         impl $name {
-            /// Generates a new time-ordered id.
             pub fn new() -> Self {
                 Self(Uuid::now_v7())
             }
@@ -48,14 +47,8 @@ macro_rules! id_type {
     };
 }
 
-id_type!(
-    /// Identifier of a user.
-    UserId
-);
-id_type!(
-    /// Identifier of a file or folder.
-    NodeId
-);
+id_type!(UserId);
+id_type!(NodeId);
 
 #[cfg(test)]
 mod tests {

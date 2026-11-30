@@ -1,6 +1,5 @@
 use leptos::prelude::*;
 
-/// An error banner, shown while `message` is set.
 #[component]
 pub fn ErrorAlert(#[prop(into)] message: Signal<Option<String>>) -> impl IntoView {
     move || {

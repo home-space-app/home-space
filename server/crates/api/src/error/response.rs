@@ -1,5 +1,3 @@
-//! Writing an [`ApiError`] as an `application/problem+json` response.
-
 use axum::{
     body::Body,
     extract::Request,
@@ -33,13 +31,11 @@ impl IntoResponse for ApiError {
         {
             response.headers_mut().insert(CONTENT_RANGE, value);
         }
-        // Kept so `with_instance` can add the request path once the response is on its way out.
         response.extensions_mut().insert(problem);
         response
     }
 }
 
-/// `problem` as a response with its status, media type and `Retry-After`.
 fn problem_response(problem: &Problem) -> Response {
     let status = problem
         .status
@@ -55,8 +51,6 @@ fn problem_response(problem: &Problem) -> Response {
     response
 }
 
-/// Middleware that fills in the `instance` of every problem with the path of the request that
-/// failed. Handlers and extractors do not see the path, so it is added here, on the way out.
 pub async fn with_instance(request: Request, next: Next) -> Response {
     let path = request.uri().path().to_owned();
     let mut response = next.run(request).await;

@@ -34,7 +34,6 @@ async fn key(db: &Db, user: UserId, credential_id: &[u8]) -> Uuid {
     id
 }
 
-/// A folder key whose credential has the id `credential_id`.
 fn security_key(credential_id: &'static [u8], epoch: i32) -> NewUnlocker<'static> {
     NewUnlocker {
         id: Uuid::now_v7(),
@@ -97,14 +96,12 @@ fn with_password(kdf: &StoredKdf) -> NewProtection<'_> {
     })
 }
 
-/// A folder locked with a password.
 async fn password_folder(db: &Db, owner: UserId, node: NodeId) {
     db.protect_folder(owner, node, with_password(&kdf(1)))
         .await
         .expect("password folder");
 }
 
-/// Gives `user` a vault at epoch 1.
 async fn vault(db: &Db, user: UserId) {
     db.add_vault_unlocker(user, recovery(1))
         .await
@@ -131,7 +128,6 @@ async fn the_first_unlocker_makes_the_vault_and_the_rest_need_its_epoch(pool: Pg
     db.add_vault_unlocker(alice, recovery(1))
         .await
         .expect("recovery");
-    // A new recovery key replaces the old one.
     let replacing = recovery(1);
     db.add_vault_unlocker(alice, replacing)
         .await
@@ -160,7 +156,6 @@ async fn folder_keys_are_apart_from_sign_in_credentials(pool: PgPool) {
     db.add_vault_unlocker(alice, security_key(b"one", 1))
         .await
         .expect("alice");
-    // Credential ids are unique per user only: the server cannot tell whose key made one.
     db.add_vault_unlocker(bob, security_key(b"one", 1))
         .await
         .expect("bob");
@@ -231,7 +226,6 @@ async fn rotation_rewraps_everything_or_nothing(pool: PgPool) {
         prf_salt: None,
         wrapped: vec![9; 73],
     };
-    // A folder left out, or an unlocker that is neither kept nor removed, is refused.
     assert!(matches!(
         db.rotate_vault(alice, 1, &[rewrapped(kept.id)], &[], &[lost.id])
             .await,
@@ -242,7 +236,6 @@ async fn rotation_rewraps_everything_or_nothing(pool: PgPool) {
             .await,
         Err(DbError::Invalid)
     ));
-    // The password folder is not the vault's.
     assert!(matches!(
         db.rotate_vault(
             alice,
@@ -300,7 +293,6 @@ async fn protection_never_overlaps_or_takes_special_folders(pool: PgPool) {
         Err(ProtectError::Refused(refusal)) => refusal,
         other => panic!("expected a refusal, got {other:?}"),
     };
-    // No vault yet.
     assert_eq!(
         refused(db.protect_folder(alice, inner, with_key(1)).await),
         ProtectRefusal::VaultChanged
@@ -337,7 +329,6 @@ async fn protection_never_overlaps_or_takes_special_folders(pool: PgPool) {
         ProtectRefusal::NotFound
     );
 
-    // A folder with content waits for its conversion.
     let other = folder(&db, alice, None, "Other").await;
     folder(&db, alice, Some(other), "Child").await;
     let stored = db
@@ -380,7 +371,6 @@ async fn a_conversion_finishes_or_is_cancelled_but_a_protected_folder_stays(pool
         .await,
         Err(DbError::Stale)
     ));
-    // A protected folder is never just forgotten: its secret would be gone with it.
     assert!(matches!(
         db.remove_protection(
             alice,
@@ -470,9 +460,6 @@ async fn only_a_password_folder_takes_a_new_password(pool: PgPool) {
     ));
 }
 
-/// Security: protecting a folder waits for a change to the tree that is under way, and then
-/// sees what it stored: it cannot land after the folder went straight to `protected` as an
-/// empty one, where no client would encrypt it.
 #[sqlx::test(migrations = "../../migrations")]
 async fn protecting_waits_for_a_store_in_progress_and_sees_what_it_stored(pool: PgPool) {
     let db = Db::from_pool(pool);
@@ -517,7 +504,6 @@ async fn protecting_waits_for_a_store_in_progress_and_sees_what_it_stored(pool: 
     );
 }
 
-/// A change that holds the protections reads the protection as it is, and keeps it so.
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_store_after_protecting_sees_the_protected_folder(pool: PgPool) {
     let db = Db::from_pool(pool);

@@ -1,8 +1,5 @@
-//! Small text encodings the server and the clients both need.
-
 use std::fmt::Write;
 
-/// `value` with everything but RFC 3986 unreserved characters percent-encoded.
 pub fn percent_encode(value: &str) -> String {
     value
         .bytes()
@@ -16,7 +13,6 @@ pub fn percent_encode(value: &str) -> String {
         .collect()
 }
 
-/// `bytes` as lowercase hex, e.g. a SHA-256 digest as the API sends it.
 pub fn to_hex(bytes: &[u8]) -> String {
     bytes
         .iter()
@@ -26,8 +22,6 @@ pub fn to_hex(bytes: &[u8]) -> String {
         })
 }
 
-/// The host of `authority` (a host with an optional port), without an IPv6 address's brackets:
-/// `example.com` from `example.com:8443`, `::1` from `[::1]:3000`.
 pub fn authority_host(authority: &str) -> &str {
     match authority.strip_prefix('[') {
         Some(bracketed) => bracketed.split(']').next().unwrap_or_default(),
@@ -35,7 +29,6 @@ pub fn authority_host(authority: &str) -> &str {
     }
 }
 
-/// Bytes that travel as unpadded base64url text, such as wrapped keys and sealed names.
 #[derive(Clone, PartialEq, Eq, Hash, Default)]
 pub struct Base64Url(Vec<u8>);
 

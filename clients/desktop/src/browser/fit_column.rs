@@ -1,8 +1,3 @@
-//! A column as wide as its widest child, with every child stretched to that width.
-//!
-//! iced's `column` cannot do this by itself: when it shrinks to fit, its fill-width
-//! children only get the width of the other, non-fill children, so a column made only of
-//! fill-width buttons collapses to nothing.
 use iced::{
     Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector,
     advanced::{
@@ -16,7 +11,6 @@ pub struct FitColumn<'a, Message> {
     children: Vec<Element<'a, Message>>,
 }
 
-/// A [`FitColumn`] of `children`, top to bottom.
 pub fn fit_column<'a, Message>(
     children: impl IntoIterator<Item = Element<'a, Message>>,
 ) -> FitColumn<'a, Message> {
@@ -37,7 +31,6 @@ impl<Message> Widget<Message, Theme, Renderer> for FitColumn<'_, Message> {
         limits: &layout::Limits,
     ) -> layout::Node {
         let max = limits.max();
-        // Shrink limits make fill-width children report the width their content needs.
         let natural = layout::Limits::new(Size::ZERO, max).width(Length::Shrink);
         let width = self
             .children

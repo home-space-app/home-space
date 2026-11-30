@@ -1,10 +1,3 @@
-//! The security-key steps of the protected folder dialog: protecting a folder with a security
-//! key, unlocking one (or opening it with the recovery key of the folder keys when the key is
-//! lost), and the user's folder keys: adding one, removing one, and creating the recovery key.
-//!
-//! Each step that asks the key runs [`SecurityKey`] off the interface's thread, with the PIN the
-//! user typed here; while it waits, the dialog says which key to touch and for what.
-
 use std::sync::Arc;
 
 use iced::{
@@ -60,18 +53,12 @@ const PHONES_GO_TOO: &str = "Your phones go with it: a phone opens your folders 
 const STILL_PROTECTING: &str = "A folder is still being protected. Choose Finish protecting on it \
      first, then remove the key.";
 
-/// What removing an encryption key leaves to open the user's security-key folders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LastKey {
-    /// Only the recovery key opens them afterwards.
     RecoveryLeft,
-    /// Nothing would open them, so the server refuses until they are unprotected.
     NothingLeft,
 }
 
-/// Whether `key` is the last encryption key that opens the security-key folders among
-/// `folders`; `None` when another one still does, or there are none. A phone opens them only
-/// beside a security key or the recovery key, so without a recovery key only security keys count.
 fn last_key(vault: &Vault, key: &FolderKey, folders: &[ProtectedFolder]) -> Option<LastKey> {
     if !folders
         .iter()
@@ -87,7 +74,6 @@ fn last_key(vault: &Vault, key: &FolderKey, folders: &[ProtectedFolder]) -> Opti
     }
 }
 
-/// The vault, once the server listed it: `None` before the user's first folder key.
 pub(super) enum Loaded {
     Waiting,
     Vault(Option<Vault>),
@@ -103,29 +89,23 @@ impl Loaded {
 }
 
 pub(super) enum KeyStep {
-    /// Protecting `node` with the vault.
     Protect {
         node: Node,
         vault: Loaded,
         stage: Stage,
     },
-    /// Unlocking `folder` with an encryption key, or with the vault's recovery key.
     Unlock {
         folder: ProtectedFolder,
         name: String,
         vault: Loaded,
         stage: Stage,
     },
-    /// A new recovery key, made after opening the vault with a key the user has or with the
-    /// recovery key from before.
     NewRecovery {
         vault: Vault,
         pin: String,
         recovering: bool,
         recovery: String,
     },
-    /// The new key's name and PIN; `vault` is `None` for the first key, which starts it. Another
-    /// key opens the vault with a key the user has (`existing` is its PIN) or the recovery key.
     Add {
         vault: Option<Vault>,
         name: String,
@@ -134,11 +114,6 @@ pub(super) enum KeyStep {
         recovering: bool,
         recovery: String,
     },
-    /// Removing `key`; when it is `lost`, the vault key is replaced too, which needs every key
-    /// that stays (`pins`, in the order of [`staying`]) or, with none, the recovery key. As
-    /// the last key of protected folders with no recovery key, it goes only once their
-    /// protection is removed (`unprotect`), which its `pin` opens them for. `folders` are the
-    /// user's protected folders, once the server listed them.
     Remove {
         key: FolderKey,
         vault: Vault,
@@ -151,15 +126,10 @@ pub(super) enum KeyStep {
     },
 }
 
-/// Where a step that opens the vault with one of the user's keys is.
 pub(super) enum Stage {
-    /// What protecting does, before any key is asked for.
     Intro,
-    /// Looking for one of the user's keys among those plugged in, waiting for one when none is.
     Finding,
-    /// The key holding the encryption key at `index` is plugged in; its PIN is asked.
     Pin { index: usize, pin: String },
-    /// Opening the vault with its recovery key instead, when unlocking.
     Recovery { recovery: String },
 }
 
@@ -213,7 +183,6 @@ impl KeyStep {
     }
 }
 
-/// The RP id new folder keys are made for: the host of the server this app is signed in to.
 fn rp_id(client: &Client) -> Result<String, String> {
     url::Url::parse(client.base_url())
         .ok()
@@ -234,7 +203,6 @@ fn message(err: impl std::fmt::Display) -> String {
     err.to_string()
 }
 
-/// The folder keys of `vault` that stay once `removed` is gone.
 fn staying(vault: &Vault, removed: &FolderKey) -> Vec<FolderKey> {
     folder_keys(vault)
         .into_iter()
@@ -242,8 +210,6 @@ fn staying(vault: &Vault, removed: &FolderKey) -> Vec<FolderKey> {
         .collect()
 }
 
-/// The plugged-in key that holds `key`, the one found before its PIN was asked: by what it
-/// holds rather than where it was, so that plugging it in again elsewhere does not matter.
 fn the_key(key: &FolderKey, pin: Zeroizing<String>) -> Result<SecurityKey, String> {
     let keys = std::slice::from_ref(key);
     SecurityKey::holding(keys, pin)
@@ -251,7 +217,6 @@ fn the_key(key: &FolderKey, pin: Zeroizing<String>) -> Result<SecurityKey, Strin
         .map_err(|err| not_yours(err, keys))
 }
 
-/// Looks for the first of `keys` plugged in, asking for one while none is.
 fn look_for_key(keys: Vec<FolderKey>) -> Task<Message> {
     Task::run(
         iced::stream::channel(
@@ -276,7 +241,6 @@ fn look_for_key(keys: Vec<FolderKey>) -> Task<Message> {
     )
 }
 
-/// A line under the fields, made for this view.
 fn said<'a>(line: String) -> Element<'a, Message> {
     text(line)
         .size(parts::SECOND_LINE_SIZE)
@@ -284,7 +248,6 @@ fn said<'a>(line: String) -> Element<'a, Message> {
         .into()
 }
 
-/// The names of `keys` as a choice: “A” or “B”, or “A”, “B” or “C”.
 fn either(keys: &[FolderKey]) -> String {
     let names: Vec<String> = keys.iter().map(|key| format!("“{}”", key.name)).collect();
     match names.split_last() {
@@ -294,7 +257,6 @@ fn either(keys: &[FolderKey]) -> String {
     }
 }
 
-/// Asks for one of `keys`, the user's folder keys, by name.
 fn plug_one_of(keys: &[FolderKey]) -> String {
     match keys {
         [key] => format!("Plug in “{}”, the key you already have.", key.name),
@@ -306,8 +268,6 @@ fn plug_one_of(keys: &[FolderKey]) -> String {
     }
 }
 
-/// What to say when looking for one of `keys` failed: which keys would do when the one
-/// plugged in is none of them.
 fn not_yours(err: KeyError, keys: &[FolderKey]) -> String {
     match err {
         KeyError::NotEnabled => format!("{err} {}", plug_one_of(keys)),
@@ -319,14 +279,12 @@ fn key_error(err: KeyError) -> ProtectedError {
     ProtectedError::SecurityKey(err.to_string())
 }
 
-/// What opens the vault before changing it: the PIN of a key the user has, or the recovery key.
 enum Proof {
     Pin(Zeroizing<String>),
     RecoveryKey(Zeroizing<String>),
 }
 
 impl Proof {
-    /// The proof the user typed; `None` while it is empty.
     fn new(recovering: bool, pin: &str, recovery: &str) -> Option<Self> {
         let (typed, make): (&str, fn(Zeroizing<String>) -> Self) = if recovering {
             (recovery, Self::RecoveryKey)
@@ -336,8 +294,6 @@ impl Proof {
         (!typed.is_empty()).then(|| make(Zeroizing::new(typed.to_owned())))
     }
 
-    /// Finds the key the PIN is for among those plugged in, keeping it in `found`. With
-    /// `tell`, waits for one to be plugged in when none is, asking the user for it.
     fn open<'a>(
         &'a self,
         keys: &'a [FolderKey],
@@ -374,8 +330,6 @@ impl Dialog {
         Self::with(Step::Key(step))
     }
 
-    /// Explains protecting `node` with an encryption key; the key's PIN is asked once the user
-    /// goes on.
     pub fn protect_with_key(client: &Client, node: Node) -> (Self, Task<Message>) {
         let dialog = Self::key(KeyStep::Protect {
             node,
@@ -385,8 +339,6 @@ impl Dialog {
         (dialog, load_vault(client))
     }
 
-    /// Unlocks `folder`, named `name`, with the first of the user's keys found plugged in,
-    /// asking for its PIN.
     pub(super) fn unlock_with_key(
         client: &Client,
         folder: ProtectedFolder,
@@ -401,8 +353,6 @@ impl Dialog {
         (dialog, load_vault(client))
     }
 
-    /// Registers a security key as an encryption key; `vault` is `None` before the first,
-    /// which starts it.
     pub fn add_key(client: &Client, vault: Option<Vault>) -> (Self, Task<Message>) {
         let recovering = vault
             .as_ref()
@@ -419,7 +369,6 @@ impl Dialog {
         (dialog, operation::focus(FIRST_INPUT))
     }
 
-    /// Creates or replaces the recovery key of the encryption keys, opening the vault first.
     pub fn create_recovery(vault: Vault) -> (Self, Task<Message>) {
         let recovering = folder_keys(&vault).is_empty();
         let dialog = Self::key(KeyStep::NewRecovery {
@@ -431,9 +380,6 @@ impl Dialog {
         (dialog, operation::focus(FIRST_INPUT))
     }
 
-    /// Asks to remove the encryption key `id`, a phone's too; `None` when the vault has no
-    /// such key. The user's protected folders are loaded meanwhile: they decide whether it
-    /// warns that this is the last key.
     pub fn remove_key(client: &Client, vault: Vault, id: Uuid) -> Option<(Self, Task<Message>)> {
         let key = folder_keys(&vault)
             .into_iter()
@@ -458,20 +404,16 @@ impl Dialog {
         Some((dialog, load))
     }
 
-    /// Takes in the user's protected folders, which decide whether removing the key warns.
     pub(super) fn folders_loaded(
         &mut self,
         loaded: Result<Vec<ProtectedFolder>, ApiError>,
     ) -> Outcome {
         if let Step::Key(KeyStep::Remove { folders, .. }) = &mut self.step {
-            // Without the list, the server still refuses the last key of protected folders.
             *folders = Some(loaded.unwrap_or_default());
         }
         Outcome::Task(Task::none())
     }
 
-    /// Goes on to remove the protection of every folder before their last key goes: the key's
-    /// PIN is asked next.
     pub(super) fn unprotect_first(&mut self) -> Outcome {
         if let Step::Key(KeyStep::Remove { unprotect, .. }) = &mut self.step {
             *unprotect = true;
@@ -492,15 +434,12 @@ impl Dialog {
             return Outcome::Task(Task::none());
         };
         *vault = Loaded::Vault(found);
-        // Unlocking looks for a key at once; protecting once the user goes on.
         match &self.step {
             Step::Key(KeyStep::Unlock { .. }) => self.look(),
             _ => Outcome::Task(Task::none()),
         }
     }
 
-    /// Whether going on starts looking for a key: protecting goes on from what it does, and a
-    /// look that failed can run again.
     pub(super) fn looks_on_submit(&self) -> bool {
         match &self.step {
             Step::Key(KeyStep::Protect {
@@ -521,7 +460,6 @@ impl Dialog {
         }
     }
 
-    /// Starts looking for one of the user's keys among those plugged in.
     pub(super) fn look(&mut self) -> Outcome {
         let Step::Key(KeyStep::Protect { vault, stage, .. } | KeyStep::Unlock { vault, stage, .. }) =
             &mut self.step
@@ -538,14 +476,12 @@ impl Dialog {
         Outcome::Task(look_for_key(keys))
     }
 
-    /// Takes in which of the user's keys is plugged in: its PIN is asked next.
     pub(super) fn key_found(&mut self, found: Result<usize, Option<String>>) -> Outcome {
         let Step::Key(KeyStep::Protect { stage, .. } | KeyStep::Unlock { stage, .. }) =
             &mut self.step
         else {
             return Outcome::Task(Task::none());
         };
-        // What a look from before found, which the user moved on from.
         if !matches!(stage, Stage::Finding) {
             return Outcome::Task(Task::none());
         }
@@ -563,7 +499,6 @@ impl Dialog {
                 self.error = Some(err);
                 Outcome::Task(Task::none())
             }
-            // Cancelled.
             Err(None) => Outcome::Task(Task::none()),
         }
     }
@@ -591,7 +526,6 @@ impl Dialog {
         }
     }
 
-    /// Whether the key to remove is lost, so that the vault key is replaced too.
     pub(super) fn lost(&mut self, is_lost: bool) -> Outcome {
         if let Step::Key(KeyStep::Remove { lost, .. }) = &mut self.step {
             *lost = is_lost;
@@ -603,7 +537,6 @@ impl Dialog {
         Outcome::Task(Task::none())
     }
 
-    /// Starts what the step asks of the key or the server; `None` when it is not ready.
     pub(super) fn key_submit(&mut self, client: &Client, user: UserId) -> Option<Task<Message>> {
         let Step::Key(step) = &self.step else {
             return None;
@@ -745,8 +678,6 @@ impl Dialog {
                         return None;
                     }
                 };
-                // The key that opens the vault and the new one may be plugged in together, or one
-                // after the other: each waits to be plugged in, and the dialog says which.
                 Some(derive_telling(move |tell| {
                     let add = |vault: Option<(&Vault, &vault_core::VaultKey)>,
                                existing: &[FolderKey],
@@ -800,7 +731,6 @@ impl Dialog {
                     .filter(|folder| folder.lock == FolderLock::SecurityKey)
                     .cloned()
                     .collect();
-                // Phones open nothing without a security key or a recovery key: they go first.
                 let remove: Vec<Uuid> = device_keys(vault)
                     .into_iter()
                     .map(|phone| phone.id)
@@ -834,7 +764,6 @@ impl Dialog {
                     Ok(Derived::UnprotectAll { opened, remove })
                 }))
             }
-            // The last key of protected folders goes only after their protection.
             KeyStep::Remove {
                 key,
                 vault,
@@ -870,7 +799,6 @@ impl Dialog {
                 let client = client.clone();
                 Some(Task::perform(
                     async move {
-                        // Every security-key folder, as the server lists it now.
                         let folders = client.protected_folders().await.map_err(message)?;
                         let rotate = move || {
                             let mut ring = KeyRing::gather(&wanted).map_err(message)?;
@@ -896,7 +824,6 @@ impl Dialog {
         }
     }
 
-    /// Takes in that the server changed the folder keys as asked.
     pub(super) fn vault_sent(&mut self, client: &Client) -> Outcome {
         self.busy = false;
         match self.pending.take() {
@@ -915,7 +842,6 @@ impl Dialog {
                 Outcome::Task(Task::none())
             }
             Some(Pending::AddUnlocker { recovery: None, .. }) => Outcome::Closed,
-            // The vault key is replaced; the recovery key that replaces the old one goes next.
             Some(Pending::Rotate {
                 recovery: Some((request, key)),
                 ..
@@ -932,8 +858,6 @@ impl Dialog {
         }
     }
 
-    /// The lines of a step that opens the vault with one of `keys`: looking for it, then its
-    /// PIN, to `doing`; whether the step can go on.
     fn key_lines<'a>(
         &'a self,
         lines: Column<'a, Message>,
@@ -943,7 +867,6 @@ impl Dialog {
     ) -> (Column<'a, Message>, bool) {
         match stage {
             Stage::Intro | Stage::Recovery { .. } => (lines, true),
-            // Looking again is offered once a look failed.
             Stage::Finding => (
                 lines.push(note(self.told.as_deref().unwrap_or(LOOKING))),
                 self.error.is_some(),
@@ -1285,7 +1208,6 @@ impl Dialog {
     }
 }
 
-/// The PIN field of the key named `name`, the `index`th that stays; the first takes the focus.
 fn key_pin_field<'a>(name: &str, typed: &'a str, index: usize) -> Element<'a, Message> {
     let input = text_input("", typed)
         .secure(true)
@@ -1301,8 +1223,6 @@ fn key_pin_field<'a>(name: &str, typed: &'a str, index: usize) -> Element<'a, Me
     parts::field(format!("PIN of “{name}”"), input, None)
 }
 
-/// The fields that open the vault before a change: the PIN of a key the user has, or the
-/// recovery key, with a switch between them; whether it is a key. `first` puts the focus there.
 fn proof_fields<'a>(
     lines: Column<'a, Message>,
     vault: &Vault,

@@ -1,48 +1,30 @@
-//! How a client fits the server it is signed in to: the same version, a different but
-//! compatible one, or one that cannot fully work. Every client and the server's device list
-//! use [`check`], so they agree.
-
 use serde::{Deserialize, Serialize};
 
 use crate::version::Version;
 
-/// The result of [`check`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Compatibility {
-    /// Client and server run the same version.
     Same,
-    /// The versions differ, but the server has everything the client requires.
     Warning { newer: Newer },
-    /// The client cannot fully work with this server.
     Error { reason: Incompatibility },
 }
 
-/// Which side of a [`Compatibility::Warning`] is newer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Newer {
     Server,
     Client,
-    /// One version is missing or is not a release version, so they cannot be ordered.
     Unknown,
 }
 
-/// Why a client and server are a [`Compatibility::Error`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "features", rename_all = "snake_case")]
 pub enum Incompatibility {
-    /// Their major versions differ.
     MajorVersion,
-    /// The client requires these features and the server does not have them.
     MissingFeatures(Vec<String>),
 }
 
-/// Compares a client with its server.
-///
-/// `server_version` is `None` for a server from before 0.13.0, which reports none; its
-/// `server_features` are then empty. A version that does not parse never makes the result
-/// an error by itself.
 pub fn check<F, R>(
     server_version: Option<&str>,
     server_features: &[F],

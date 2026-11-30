@@ -29,21 +29,14 @@ use super::{
 use crate::{Platform, layout::MAX_NAME_BYTES};
 
 const PART_SUFFIX: &str = ".part";
-/// How much of a file goes into a request body at a time; reading the default 4 KiB at a time
-/// costs a trip to the blocking pool per 4 KiB and slows a fast upload.
 pub const BODY_READ_BYTES: usize = 256 * 1024;
-/// Hex digits of the full name kept in a part file's name when the name itself doesn't fit.
 const PART_HASH_LEN: usize = 16;
 
-/// Where a download into `target` is written until it is complete.
 pub fn part_path(target: &Path) -> PathBuf {
     let mut name = target
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    // A name at the file system's limit leaves no room for the suffix. The hash keeps two long
-    // names that start alike apart, as downloads run at the same time. It is the same on each try,
-    // so what an interrupted download left is overwritten rather than piling up.
     if name.len() + PART_SUFFIX.len() > MAX_NAME_BYTES {
         let hash = hex::encode(Sha256::digest(name.as_bytes()));
         name.truncate(
@@ -56,7 +49,6 @@ pub fn part_path(target: &Path) -> PathBuf {
     target.with_file_name(name)
 }
 
-/// `len` bytes of the file at `path` from `offset`, for one chunk of an upload.
 pub async fn read_range(path: &Path, offset: u64, len: usize) -> io::Result<Vec<u8>> {
     use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
@@ -76,36 +68,23 @@ pub async fn read_range(path: &Path, offset: u64, len: usize) -> io::Result<Vec<
     }
 }
 
-/// What a finished action changed, for the engine to record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     Base(Base),
-    /// Drops the base of a node; with a path, only while it is still recorded there.
     Forget(NodeId, Option<PathBuf>),
     Remote(RemoteNode),
     RemoteGone(NodeId),
-    /// Everything recorded at and under `from` is now under `to`.
-    Rebase {
-        from: PathBuf,
-        to: PathBuf,
-    },
-    /// A remote folder now stands for the local folder at the path.
+    Rebase { from: PathBuf, to: PathBuf },
     Folder(PathBuf, NodeId),
 }
 
-/// Code of a failure on this computer, such as a file that could not be read.
 pub const LOCAL_CODE: &str = "local";
-/// Code of a path that cannot be synced as it is.
 pub const BLOCKED_CODE: &str = "blocked";
 
-/// Why an action did not finish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
-    /// The local file changed after the scan; the next pass looks again.
     Stale,
-    /// Not started, since the server became unreachable during the pass.
     Halted,
-    /// The server could not be reached, which is no fault of the path.
     Unreachable(Fault),
     Error(Fault),
     SignedOut,
@@ -145,10 +124,8 @@ impl From<rusqlite::Error> for Failure {
     }
 }
 
-/// The remote folder for each local folder that has one, `None` standing for Home.
 pub type Folders = HashMap<PathBuf, Option<NodeId>>;
 
-/// Carries out `action`, reporting the bytes of a transfer to `progress`.
 pub async fn execute(
     client: &Client,
     store: &Store,
@@ -239,7 +216,6 @@ pub async fn execute(
             let removed = tokio::task::spawn_blocking(move || remove_if_empty(&target))
                 .await
                 .map_err(|err| Failure::local(err.to_string()))??;
-            // A folder still holding something unsynced is left; the next pass tries again.
             Ok(if removed {
                 vec![Effect::Forget(node, Some(path))]
             } else {
@@ -251,7 +227,6 @@ pub async fn execute(
     }
 }
 
-/// What the transfers running at the same time share.
 #[derive(Clone, Copy)]
 pub struct Shared<'a> {
     pub client: &'a Client,
@@ -261,9 +236,6 @@ pub struct Shared<'a> {
     pub progress: &'a Progress,
 }
 
-/// Carries out `actions` at most `limit` at a time, yielding each with its outcome. Once
-/// `halt` is set, the actions not started yet fail as [`Failure::Halted`]; those running
-/// finish.
 pub fn execute_all<'a>(
     with: Shared<'a>,
     halt: &'a AtomicBool,
@@ -290,7 +262,6 @@ pub fn execute_all<'a>(
         .buffer_unordered(limit)
 }
 
-/// The remote parent and name of the local `path`.
 fn place(folders: &Folders, path: &Path) -> Result<(Option<NodeId>, String), Failure> {
     let parent = path
         .parent()
@@ -317,7 +288,6 @@ async fn upload(
     let sha256 = match local.sha256.clone() {
         Some(sha256) => sha256,
         None => {
-            // Left to the upload by the scan. The file is read again just after, from the cache.
             let target = path.clone();
             let stop = AtomicBool::new(false);
             let sha256 = tokio::task::spawn_blocking(move || hash_file(&target, &stop))
@@ -392,11 +362,9 @@ async fn upload(
                 store.forget_upload(&path)?;
                 stored
             }
-            // Told to stop, not refused: the next pass continues from what the server has.
             Err(_) if queue::halted(progress, &path) => return Err(Failure::Halted),
             Err(err) if is_passing(&err) => return Err(err.into()),
             Err(err) => {
-                // The server will not take the rest; the next pass starts over.
                 let _ = client.cancel_upload(session.id).await;
                 store.forget_upload(&path)?;
                 return Err(err.into());
@@ -421,15 +389,11 @@ async fn upload(
     let base = if stored.sha256 == local.sha256 {
         Base::new(stored.id, path, &local)
     } else {
-        // The server's content changed later and stays current; ours is now a version.
         download(client, progress, &stored, &path, Some(&local)).await?
     };
     Ok(vec![Effect::Remote(stored), Effect::Base(base)])
 }
 
-/// The modification time to send a file with. The server keeps the later content as current, and
-/// a rename or move there counts as later too. So when the server's content is still what this
-/// edit started from, the edit goes as later than that: it is the only change to the content.
 fn upload_time(
     store: &Store,
     node: Option<NodeId>,
@@ -451,8 +415,6 @@ fn upload_time(
     )
 }
 
-/// The session of `saved` to continue, when it still sends `wanted` and the server still has
-/// it. A saved upload of other content or to another place is cancelled.
 async fn resumable(
     client: &Client,
     store: &Store,
@@ -470,15 +432,12 @@ async fn resumable(
         Ok(session) => Ok(Some(session)),
         Err(err) if is_passing(&err) => Err(err.into()),
         Err(_) => {
-            // Expired or cancelled on the server.
             store.forget_upload(&saved.path)?;
             Ok(None)
         }
     }
 }
 
-/// Cancels `saved` on the server and forgets it. It stays saved while the server cannot be
-/// asked, so that a later pass cancels it.
 pub async fn discard(client: &Client, store: &Store, saved: &SavedUpload) -> Result<(), Failure> {
     match client.cancel_upload(saved.id).await {
         Err(err) if is_passing(&err) => Err(err.into()),
@@ -486,13 +445,10 @@ pub async fn discard(client: &Client, store: &Store, saved: &SavedUpload) -> Res
     }
 }
 
-/// Whether `err` may pass, so that an upload is worth keeping for later.
 fn is_passing(err: &ApiError) -> bool {
     err.is_transient() || *err == ApiError::Unauthorized
 }
 
-/// Writes the content of `node` to `path` through a partial file, unless the local file is
-/// no longer `expect`. The file takes the node's modification time.
 async fn download(
     client: &Client,
     progress: &Progress,
@@ -535,7 +491,6 @@ async fn download(
     })
 }
 
-/// Streams the response into `part`, returning the hash of what was written.
 async fn write_part(
     response: reqwest::Response,
     part: &Path,
@@ -564,8 +519,6 @@ async fn write_part(
     Ok(hex::encode(hasher.finalize()))
 }
 
-/// Fails as [`Failure::Stale`] unless the file at `path` still has the size and time of
-/// `expect`, or is still absent when `expect` is `None`.
 async fn unchanged(path: &Path, expect: Option<&LocalEntry>) -> Result<(), Failure> {
     let meta = match fs::symlink_metadata(path).await {
         Ok(meta) => Some(meta),
@@ -584,11 +537,9 @@ async fn unchanged(path: &Path, expect: Option<&LocalEntry>) -> Result<(), Failu
     if same { Ok(()) } else { Err(Failure::Stale) }
 }
 
-/// The body that sends the file at `path`, counting what has gone out in `progress`.
 pub fn file_body(path: &Path, progress: &Progress) -> reqwest::Body {
     match std::fs::File::open(path) {
         Ok(file) => {
-            // A retried request sends the file again from the start.
             queue::set(progress, path, 0);
             let (progress, path) = (Arc::clone(progress), path.to_path_buf());
             let sent = ReaderStream::with_capacity(fs::File::from_std(file), BODY_READ_BYTES)
@@ -605,7 +556,6 @@ pub fn file_body(path: &Path, progress: &Progress) -> reqwest::Body {
     }
 }
 
-/// Removes the folder at `path` when it holds nothing but files the sync ignores.
 fn remove_if_empty(path: &Path) -> Result<bool, Failure> {
     let mut clutter = Vec::new();
     for entry in std::fs::read_dir(path)? {
@@ -736,7 +686,6 @@ mod tests {
         json!({ "id": id, "offset": offset, "size": SIZE, "chunk_size": SIZE })
     }
 
-    /// Answers the chunk at `offset` of upload `id` with the stored file of `sha256`.
     async fn completes(server: &MockServer, id: &str, offset: u64, sha256: &str) {
         Mock::given(method("PATCH"))
             .and(url(protocol::paths::upload(id.parse().expect("id"))))
@@ -755,7 +704,6 @@ mod tests {
             .await;
     }
 
-    /// A big file in `dir` as the scan finds it, with its hash.
     fn big_file(dir: &Path) -> (PathBuf, LocalEntry) {
         let path = dir.join("big.bin");
         std::fs::write(&path, vec![7u8; usize::try_from(SIZE).expect("size")]).expect("file");

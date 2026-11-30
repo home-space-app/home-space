@@ -1,55 +1,37 @@
-//! Second factors of local accounts: the authenticator app (TOTP), recovery codes, and the
-//! sign-ins that wait for one of them. Passkeys and security keys are in `webauthn`.
-
 use sqlx::FromRow;
 use time::OffsetDateTime;
 
 use crate::{Db, DbError, TenantId, UserId};
 
-/// A user's authenticator app as stored.
 #[derive(Clone, Debug, PartialEq, Eq, FromRow)]
 pub struct StoredTotp {
-    /// Sealed with the tenant's secrets key.
     pub secret: Vec<u8>,
-    /// The last time step a code was accepted for.
     pub last_step: i64,
-    /// `None` while the user has not entered a first code from the app.
     pub confirmed_at: Option<OffsetDateTime>,
 }
 
-/// What a user has as second factors.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, FromRow)]
 pub struct SecondFactorState {
-    /// A confirmed authenticator app.
     pub totp: bool,
-    /// Passkeys and security keys.
     pub webauthn: i64,
-    /// Recovery codes not used yet.
     pub recovery_codes_left: i64,
 }
 
 impl SecondFactorState {
-    /// Whether signing in with the password asks for a second factor.
     pub fn any(&self) -> bool {
         self.totp || self.webauthn > 0
     }
 }
 
-/// A sign-in that passed the password and waits for the second factor.
 #[derive(Clone, Debug, PartialEq, Eq, FromRow)]
 pub struct PendingLogin {
     pub user_id: UserId,
-    /// Wrong codes so far.
     pub attempts: i32,
-    /// The security key challenge sent for it (webauthn-rs state, JSON), if one was asked.
     pub webauthn_state: Option<String>,
-    /// The page that asked for that challenge.
     pub webauthn_origin: Option<String>,
 }
 
 impl Db {
-    /// Starts adding an authenticator app with `secret`, replacing one that was never
-    /// confirmed. `Conflict` while a confirmed one exists.
     pub async fn start_totp(
         &self,
         tenant: TenantId,
@@ -73,7 +55,6 @@ impl Db {
         Ok(())
     }
 
-    /// The user's authenticator app, confirmed or not.
     pub async fn totp(&self, user: UserId) -> Result<Option<StoredTotp>, DbError> {
         let totp = sqlx::query_as::<_, StoredTotp>(
             "SELECT secret, last_step, confirmed_at FROM user_totp WHERE user_id = $1",
@@ -84,10 +65,6 @@ impl Db {
         Ok(totp)
     }
 
-    /// Confirms the user's new authenticator app with a code of time step `step`, in one
-    /// transaction with giving them `recovery_codes` (hashes) when it is their first second
-    /// factor; returns whether it was. `NotFound` when there is no unconfirmed app or `step`
-    /// was already used.
     pub async fn confirm_totp(
         &self,
         tenant: TenantId,
@@ -115,9 +92,6 @@ impl Db {
         Ok(first)
     }
 
-    /// Records that a code of time step `step` was accepted, unless that step or a later one
-    /// already was: then `false`, and the code must be refused. Two requests with one code
-    /// cannot both get `true`.
     pub async fn accept_totp_step(&self, user: UserId, step: i64) -> Result<bool, DbError> {
         let accepted = sqlx::query(
             "UPDATE user_totp SET last_step = $2 \
@@ -130,7 +104,6 @@ impl Db {
         Ok(accepted.rows_affected() == 1)
     }
 
-    /// Gives the user `codes` (hashes) in place of the recovery codes they had.
     pub async fn replace_recovery_codes(
         &self,
         tenant: TenantId,
@@ -143,8 +116,6 @@ impl Db {
         Ok(())
     }
 
-    /// Uses up the recovery code with `hash`: `false` if the user has no such code or it was
-    /// used already.
     pub async fn use_recovery_code(&self, user: UserId, hash: &[u8]) -> Result<bool, DbError> {
         let used = sqlx::query(
             "UPDATE user_recovery_codes SET used_at = now() \
@@ -157,7 +128,6 @@ impl Db {
         Ok(used.rows_affected() == 1)
     }
 
-    /// What the user has as second factors.
     pub async fn second_factors(&self, user: UserId) -> Result<SecondFactorState, DbError> {
         let state = sqlx::query_as::<_, SecondFactorState>(
             "SELECT EXISTS (SELECT 1 FROM user_totp \
@@ -172,8 +142,6 @@ impl Db {
         Ok(state)
     }
 
-    /// Removes the user's authenticator app, and with it the recovery codes when it was their
-    /// last second factor, so they sign in with the password alone. Their sessions are kept.
     pub async fn remove_totp(&self, user: UserId) -> Result<(), DbError> {
         let mut tx = self.pool().begin().await?;
         sqlx::query("DELETE FROM user_totp WHERE user_id = $1")
@@ -187,8 +155,6 @@ impl Db {
         Ok(())
     }
 
-    /// An administrator's reset: removes the second factors of `user` of `tenant` and ends
-    /// all their sessions. `NotFound` if the tenant has no such user.
     pub async fn reset_second_factors(
         &self,
         tenant: TenantId,
@@ -214,7 +180,6 @@ impl Db {
         Ok(())
     }
 
-    /// Stores a sign-in of `user` that waits for its second factor.
     pub async fn insert_pending_login(
         &self,
         tenant: TenantId,
@@ -235,7 +200,6 @@ impl Db {
         Ok(())
     }
 
-    /// The unexpired sign-in of `tenant` waiting with `token_hash`.
     pub async fn pending_login(
         &self,
         tenant: TenantId,
@@ -253,8 +217,6 @@ impl Db {
         Ok(pending)
     }
 
-    /// Counts a wrong code for the waiting sign-in, returning the wrong codes so far; `None`
-    /// when it is gone.
     pub async fn count_pending_login_failure(
         &self,
         token_hash: &[u8],
@@ -269,7 +231,6 @@ impl Db {
         Ok(attempts)
     }
 
-    /// Keeps the security key challenge sent for the waiting sign-in, replacing an earlier one.
     pub async fn set_pending_webauthn(
         &self,
         token_hash: &[u8],
@@ -288,8 +249,6 @@ impl Db {
         Ok(())
     }
 
-    /// Removes the waiting sign-in, returning whether it was still there, so it finishes
-    /// only once.
     pub async fn take_pending_login(&self, token_hash: &[u8]) -> Result<bool, DbError> {
         let taken = sqlx::query("DELETE FROM pending_logins WHERE token_hash = $1")
             .bind(token_hash)
@@ -321,7 +280,6 @@ pub(crate) async fn replace_codes(
     Ok(())
 }
 
-/// Whether the user has a passkey or security key.
 pub(crate) async fn has_webauthn(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user: UserId,
@@ -333,7 +291,6 @@ pub(crate) async fn has_webauthn(
     Ok(has)
 }
 
-/// Whether the user has a confirmed authenticator app.
 pub(crate) async fn has_totp(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user: UserId,
@@ -347,7 +304,6 @@ pub(crate) async fn has_totp(
     Ok(has)
 }
 
-/// Removes every second factor of the user, the recovery codes and what waits for them.
 pub(crate) async fn remove_factors(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user: UserId,

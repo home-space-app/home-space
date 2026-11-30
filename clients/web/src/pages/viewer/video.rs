@@ -1,10 +1,3 @@
-//! The video viewer: the browser's own player, streaming the file from the server.
-//!
-//! The player fetches the file in many range requests, so it gets a stream ticket, which
-//! works until it expires (see `TicketRequest::Stream`). When the player fails, the viewer
-//! gets a new ticket and picks up where it was; when that fails too, the browser cannot play
-//! the file.
-
 use leptos::{html, prelude::*, task::spawn_local};
 
 use client_core::shared_link::DOWNLOAD;
@@ -15,9 +8,7 @@ use crate::{icon::Icon, session::Auth};
 const LOADING: &str = "Loading…";
 const UNSUPPORTED: &str = "This browser can't play this video. Download it to open it.";
 const FAILED: &str = "The video could not be loaded.";
-/// `MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED`.
 const SRC_NOT_SUPPORTED: u16 = 4;
-/// A failure this soon after the last retry is the file, not an expired ticket.
 const RETRY_AFTER_MS: f64 = 60_000.0;
 
 #[component]
@@ -25,14 +16,11 @@ pub fn VideoViewer(
     auth: Auth,
     source: Source,
     header: ViewerHeader,
-    /// Offers Download in the header, for a file shared with the user.
-    #[prop(optional)]
-    on_download: Option<Callback<()>>,
+    #[prop(optional)] on_download: Option<Callback<()>>,
 ) -> impl IntoView {
     let url = RwSignal::new(None::<String>);
     let error = RwSignal::new(None::<String>);
     let video = NodeRef::<html::Video>::new();
-    // When the last retry was, and where to resume once the new URL plays.
     let last_retry = StoredValue::new(None::<f64>);
     let resume = StoredValue::new(None::<(f64, bool)>);
 
@@ -76,7 +64,6 @@ pub fn VideoViewer(
             resume.set_value(None);
             player.set_current_time(at);
             if playing {
-                // A browser that refuses to play without a click leaves the player paused.
                 let _ = player.play();
             }
         }

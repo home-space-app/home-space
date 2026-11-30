@@ -1,12 +1,3 @@
-//! Replacing what a folder holds with its encrypted form when it is protected, and with its
-//! plain form when it is unprotected (`docs/todo/protected-folders.md`, "Protecting an existing
-//! folder").
-//!
-//! Each file is copied and then its source deleted, so the work can stop at any point and run
-//! again: a name that opens is done, and a file whose copy is there already only needs its
-//! source deleted. Inside the protected folder the sources are deleted for good. The copies
-//! pass through the private folder ([`super::files`]) and are deleted from it at once.
-
 use std::{
     collections::HashSet,
     path::PathBuf,
@@ -26,54 +17,40 @@ use crate::transfers::{Meter, Uploaded, store_file};
 
 const CHANNEL_SIZE: usize = 16;
 
-/// Which way a folder's content is converted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
-    /// Encrypts the plain files and seals the plain names, then marks the folder protected.
     Protect,
-    /// Decrypts the files and opens the names, then removes the protection.
     Unprotect,
 }
 
-/// How a conversion goes.
 #[derive(Debug, Clone)]
 pub enum Progress {
-    /// What is left to copy, counted before the first file: `files` files of `bytes` in all.
     Planned {
         files: usize,
         bytes: u64,
     },
-    /// It works on the file `name` (its plain name), the `index`th of the planned ones from 1.
     File {
         name: String,
         index: usize,
         step: Step,
     },
-    /// The bytes downloaded and uploaded so far: each file counts twice, down and then up.
     Moved(u64),
     Done(Result<Finished, Stopped>),
 }
 
-/// What is being done with a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     Downloading,
-    /// Encrypting or decrypting it on this computer.
     Converting,
     Uploading,
 }
 
-/// What a finished conversion leaves.
 #[derive(Debug, Clone)]
 pub struct Finished {
-    /// The protection, now `protected`, after protecting; none after unprotecting.
     pub folder: Option<ProtectedFolder>,
-    /// The files of the folder that were in the recycle bin before it was protected, still
-    /// plain there.
     pub binned: Vec<TrashItem>,
 }
 
-/// Why a conversion stopped.
 #[derive(Debug, Clone)]
 pub enum Stopped {
     Api(ApiError),
@@ -107,8 +84,6 @@ impl std::fmt::Display for Stopped {
     }
 }
 
-/// Converts the content of the folder `inside` is about, then finishes or removes its
-/// protection.
 pub fn run(client: Client, inside: Inside, direction: Direction) -> impl Stream<Item = Progress> {
     iced::stream::channel(
         CHANNEL_SIZE,
@@ -120,8 +95,6 @@ pub fn run(client: Client, inside: Inside, direction: Direction) -> impl Stream<
     )
 }
 
-/// Tells the interface how the conversion goes; the bytes moved only as often as a transfer
-/// reports them.
 #[derive(Clone)]
 struct Reporter {
     output: mpsc::Sender<Progress>,
@@ -149,7 +122,6 @@ impl Reporter {
         .await;
     }
 
-    /// Adds `bytes` to what was moved; a count missed for a full channel is made up by the next.
     fn moved(&self, bytes: u64) {
         let due = self
             .meter
@@ -161,7 +133,6 @@ impl Reporter {
         }
     }
 
-    /// Hears how far an upload got, adding what it gained since it last told.
     fn uploads(&self) -> Uploaded {
         let reporter = self.clone();
         let told = AtomicU64::new(0);
@@ -184,7 +155,6 @@ async fn convert(
     match direction {
         Direction::Protect => {
             let folder = client.finish_protection(inside.root).await?;
-            // Only an offer: the folder is protected whether or not the bin can be listed.
             let binned = binned_from(client, inside.root).await.unwrap_or_default();
             Ok(Finished {
                 folder: Some(folder),
@@ -201,8 +171,6 @@ async fn convert(
     }
 }
 
-/// The name `child` of `folder` gets: sealed when protecting a plain name, opened when
-/// unprotecting a sealed one; `None` when it has it already.
 fn converted_name(
     inside: &Inside,
     direction: Direction,
@@ -216,7 +184,6 @@ fn converted_name(
     })
 }
 
-/// Counts the files left to copy and their bytes: those whose converted copy is not there yet.
 async fn plan(
     client: &Client,
     inside: &Inside,
@@ -244,8 +211,6 @@ async fn plan(
     Ok((files, bytes))
 }
 
-/// Gives every name below the folder its converted form and replaces every file with its
-/// converted copy: encrypted when protecting, plain when unprotecting.
 async fn convert_content(
     client: &Client,
     inside: &Inside,
@@ -287,17 +252,14 @@ async fn convert_content(
     Ok(())
 }
 
-/// The converted copy of the file `node`, uploaded into `folder` as `name`.
 struct Copy<'a> {
     node: &'a Node,
     folder: NodeId,
     name: String,
-    /// Which of the planned files it is, from 1.
     index: usize,
 }
 
 impl Copy<'_> {
-    /// Downloads the file, converts it in the private folder and uploads the result.
     async fn run(
         self,
         client: &Client,
@@ -345,7 +307,6 @@ async fn remove(paths: &[PathBuf]) {
     }
 }
 
-/// The names in a listing, by kind: the server allows a file and a folder of the same name.
 fn taken(children: &[Node]) -> HashSet<(NodeKind, String)> {
     children
         .iter()
@@ -353,7 +314,6 @@ fn taken(children: &[Node]) -> HashSet<(NodeKind, String)> {
         .collect()
 }
 
-/// The files in the recycle bin that were inside folder `id` when they were deleted.
 async fn binned_from(client: &Client, id: NodeId) -> Result<Vec<TrashItem>, ApiError> {
     let (ancestors, folder) = tokio::try_join!(client.ancestors(id), client.get(id))?;
     let path: String = ancestors

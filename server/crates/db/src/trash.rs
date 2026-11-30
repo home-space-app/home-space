@@ -4,7 +4,6 @@ use uuid::Uuid;
 
 use crate::{Db, DbError, DeletedNodes, Node, NodeId, Tx, UserId};
 
-/// Name of the folder restored files land in.
 pub const LOST_AND_FOUND: &str = "Lost & Found";
 
 macro_rules! node_columns {
@@ -14,33 +13,26 @@ macro_rules! node_columns {
     };
 }
 
-/// The folders every user has besides their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, FromRow)]
 pub struct SpecialFolders {
-    /// Hidden root folder holding the binned files.
     pub trash_id: NodeId,
-    /// Root folder that restored files land in.
     pub lost_and_found_id: NodeId,
 }
 
-/// A file in the recycle bin.
 #[derive(Clone, Debug, FromRow)]
 pub struct TrashedNode {
     #[sqlx(flatten)]
     pub node: Node,
-    /// Where the file lived when it was deleted, e.g. `/Photos/2024/a.jpg`.
     pub original_path: String,
     pub trashed_at: OffsetDateTime,
 }
 
 impl Db {
-    /// The ids of the user's recycle bin and Lost & Found folders.
     pub async fn special_folders(&self, owner: UserId) -> Result<SpecialFolders, DbError> {
         let mut conn = self.pool().acquire().await?;
         special_folders(&mut conn, owner).await
     }
 
-    /// Lists the files in the recycle bin, most recently deleted first.
     pub async fn list_trash(&self, owner: UserId) -> Result<Vec<TrashedNode>, DbError> {
         let items = sqlx::query_as::<_, TrashedNode>(concat!(
             "SELECT ",
@@ -56,7 +48,6 @@ impl Db {
         Ok(items)
     }
 
-    /// Permanently deletes every binned file; returns the ids whose content is now unused.
     pub async fn empty_trash(&self, owner: UserId) -> Result<DeletedNodes, DbError> {
         let mut tx = self.begin().await?;
         let deleted = delete_binned(&mut tx, owner, None).await?;
@@ -64,7 +55,6 @@ impl Db {
         Ok(deleted)
     }
 
-    /// Permanently deletes one binned file; `NotFound` when it is not in the bin.
     pub async fn purge_trashed(&self, owner: UserId, id: NodeId) -> Result<DeletedNodes, DbError> {
         let mut tx = self.begin().await?;
         let deleted = delete_binned(&mut tx, owner, Some(id)).await?;
@@ -77,15 +67,10 @@ impl Db {
 }
 
 impl Tx {
-    /// The ids of the owner's recycle bin and Lost & Found folders.
     pub async fn special_folders(&mut self) -> Result<SpecialFolders, DbError> {
         special_folders(&mut self.conn, self.owner).await
     }
 
-    /// Moves the files at or below `node` to the recycle bin `trash_id`, each remembering its
-    /// path, and removes the folders they leave. Returns the binned files, and what was deleted
-    /// for good: files inside a protected folder, of either lock, skip the bin, since they are
-    /// stored encrypted (see docs/todo/protected-folders.md).
     pub async fn bin(
         &mut self,
         node: &Node,
@@ -93,7 +78,6 @@ impl Tx {
     ) -> Result<(Vec<Node>, DeletedNodes), DbError> {
         let purged = purge_protected_files(&mut self.conn, self.owner, node.id).await?;
         let binned = bin_subtree(&mut self.conn, self.owner, node, trash_id).await?;
-        // The files have left the folders, so removing them takes nothing else along.
         sqlx::query("DELETE FROM nodes WHERE id = $1 AND owner_id = $2 AND kind = 'folder'")
             .bind(node.id)
             .bind(self.owner)
@@ -102,8 +86,6 @@ impl Tx {
         Ok((binned, purged))
     }
 
-    /// Locks the binned files among `ids`, ordered by when they were binned. Ids of live
-    /// nodes are left out; any other id is `NotFound`.
     pub async fn lock_binned(&mut self, ids: &[NodeId]) -> Result<Vec<TrashedNode>, DbError> {
         let mut unique = ids.iter().map(|id| id.0).collect::<Vec<Uuid>>();
         unique.sort_unstable();
@@ -137,7 +119,6 @@ impl Tx {
         Ok(binned)
     }
 
-    /// Forgets where the files `ids` were binned from, once they left the bin.
     pub async fn forget_trash_entries(&mut self, ids: &[NodeId]) -> Result<(), DbError> {
         sqlx::query(
             "DELETE FROM trash_entries t USING nodes n \
@@ -151,8 +132,6 @@ impl Tx {
     }
 }
 
-/// Moves the files at or below `node` to the recycle bin, remembering their paths. Folders
-/// stay where they are.
 async fn bin_subtree(
     conn: &mut PgConnection,
     owner: UserId,
@@ -215,8 +194,6 @@ async fn special_folders(
     Ok(folders)
 }
 
-/// Deletes for good the files at or below `node` that are inside a protected folder, with their
-/// versions.
 async fn purge_protected_files(
     conn: &mut PgConnection,
     owner: UserId,
@@ -253,7 +230,6 @@ async fn purge_protected_files(
     Ok(DeletedNodes { files, versions })
 }
 
-/// Deletes the binned files of `owner`, or just `only`, with their versions.
 async fn delete_binned(
     conn: &mut PgConnection,
     owner: UserId,
@@ -414,7 +390,6 @@ mod tests {
                 .iter()
                 .all(|n| n.id != node.id)
         );
-        // A binned file cannot be indexed again until it is restored.
         db.upsert_name_entry(alice, node.id, "a txt")
             .await
             .expect("index");

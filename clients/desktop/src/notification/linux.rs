@@ -7,12 +7,8 @@ use crate::APP_TITLE;
 
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
-/// The capability of a server that reads the body as markup.
 const BODY_MARKUP: &str = "body-markup";
-/// The server's default time on screen.
 const DEFAULT_TIMEOUT: i32 = -1;
-/// The time on screen of a brief notice, in milliseconds. GNOME keeps its own, but drops a
-/// transient notice from its list.
 const BRIEF_TIMEOUT: i32 = 3_000;
 
 pub async fn show(notice: &Notice) {
@@ -22,7 +18,6 @@ pub async fn show(notice: &Notice) {
 async fn notify(notice: &Notice) -> zbus::Result<()> {
     let connection = Connection::session().await?;
     let app_id = crate::app_id();
-    // The desktop entry lets the desktop group the notifications under the app.
     let mut hints = HashMap::from([("desktop-entry", Value::from(app_id.as_str()))]);
     let timeout = if notice.brief {
         hints.insert("transient", Value::from(true));
@@ -65,7 +60,6 @@ async fn notify(notice: &Notice) -> zbus::Result<()> {
     Ok(())
 }
 
-/// `text` for a body read as markup, where a file named `<b>x</b>` would show in bold.
 fn escape_markup(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")

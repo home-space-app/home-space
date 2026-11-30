@@ -1,6 +1,3 @@
-//! Stepping through the files of a folder that open in the same built-in viewer, such as the
-//! pictures of a folder in the image viewer.
-
 use protocol::{Event, Node, NodeId};
 
 use crate::{
@@ -8,7 +5,6 @@ use crate::{
     viewers::{ViewerKind, Viewers},
 };
 
-/// The files of one folder that open in the same viewer as the file shown, in listing order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gallery {
     kind: ViewerKind,
@@ -19,11 +15,6 @@ pub struct Gallery {
 }
 
 impl Gallery {
-    /// The gallery of `current` within `listing`, the contents of its folder.
-    ///
-    /// Returns `None` when `current` has no viewer, or its viewer does not step between files.
-    /// The listing is sorted with `sort` and keeps the files `viewers` shows in the same kind
-    /// of viewer as `current`.
     pub fn new(viewers: &Viewers, listing: &[Node], current: &Node, sort: Sort) -> Option<Self> {
         let kind = viewers
             .viewer_for_node(current)
@@ -40,42 +31,34 @@ impl Gallery {
         })
     }
 
-    /// The file shown.
     pub fn current(&self) -> NodeId {
         self.current
     }
 
-    /// The file before the one shown; none at the first file.
     pub fn previous(&self) -> Option<&Node> {
         self.index()
             .and_then(|index| index.checked_sub(1))
             .and_then(|index| self.nodes.get(index))
     }
 
-    /// The file after the one shown; none at the last file.
     pub fn next(&self) -> Option<&Node> {
         self.index()
             .and_then(|index| index.checked_add(1))
             .and_then(|index| self.nodes.get(index))
     }
 
-    /// Where the file shown is, counting from 1, and how many files there are. `None` while
-    /// the file shown is not in the gallery.
     pub fn position(&self) -> Option<(usize, usize)> {
         self.index().map(|index| (index + 1, self.nodes.len()))
     }
 
-    /// The files to step through, in order.
     pub fn nodes(&self) -> &[Node] {
         &self.nodes
     }
 
-    /// Shows file `id` instead.
     pub fn move_to(&mut self, id: NodeId) {
         self.current = id;
     }
 
-    /// Applies a live event to the files of the folder.
     pub fn apply_event(&mut self, viewers: &Viewers, event: &Event) {
         apply_event(&mut self.nodes, self.folder, event, self.sort);
         self.nodes = same_kind(viewers, self.kind, self.nodes.drain(..));

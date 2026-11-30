@@ -1,13 +1,3 @@
-//! The PDF viewer: the pages one under another, each fitted whole in the view, and zoomable.
-//!
-//! The pages are rendered by PDF workers (`clients/pdf-worker`), which Trunk builds apart from
-//! this client: the browser fetches the worker when the first PDF is opened, so the client does
-//! not carry the renderer. A few workers start while the PDF downloads, each with its own copy
-//! of the document, and share the pages between them so neighbouring pages render at once.
-//! A page is rendered when it scrolls near the view, at the size it is shown, and again when
-//! the zoom changes. A rendered page keeps its pixels when it scrolls away, until the pages
-//! drawn hold more than [`DRAWN_BUDGET`]: then the ones farthest from the view are cleared.
-
 use std::{
     cell::RefCell,
     collections::{BTreeSet, HashMap},
@@ -34,35 +24,24 @@ use super::{
 };
 use crate::{icon::Icon, session::Auth};
 
-/// The worker's loader, which Trunk writes next to `index.html` under this fixed name. From
-/// the root: the viewer's own URL is a few folders down.
 const WORKER_URL: &str = "/pdf-worker_loader.js";
 const LOADING: &str = "Loading…";
 const NOT_STARTED: &str = "The PDF viewer could not be started";
 const PAGE_ATTRIBUTE: &str = "data-page";
-/// How far beyond the view a page starts rendering, so it is ready when it scrolls in.
 const PRELOAD_MARGIN: &str = "150% 0px";
-/// The most pixels per CSS pixel a page is rendered at: sharp on a high-density screen, while
-/// a phone's 3× screen renders 2.25 times fewer pixels than its full density would ask for.
 const MAX_DENSITY: f64 = 2.0;
-/// The most workers rendering at once; each holds a copy of the document.
 const MAX_WORKERS: usize = 3;
-/// The most bytes of pixels the drawn pages keep, about a dozen pages on a large screen.
 const DRAWN_BUDGET: u64 = 192 * 1024 * 1024;
-/// Zoom levels, as a share of the size that fits the whole page in the view.
 const ZOOMS: &[f32] = &[0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
 const FIT: f32 = 1.0;
 
-/// The observer of the pages, with the callback it calls.
 type Observer = (IntersectionObserver, Closure<dyn FnMut(Array)>);
 
-/// The listeners of a worker: its messages and its failure to start.
 type Handlers = (
     Closure<dyn FnMut(MessageEvent)>,
     Closure<dyn FnMut(web_sys::Event)>,
 );
 
-/// The workers and the observer of the pages, which live as long as the viewer.
 struct Session {
     workers: Vec<Worker>,
     feeds: Vec<Rc<RefCell<Feed>>>,
@@ -71,7 +50,6 @@ struct Session {
 }
 
 impl Session {
-    /// Hands the PDF in `bytes` to every worker, now or once it listens.
     fn open(&self, bytes: Vec<u8>) -> Result<(), JsValue> {
         let bytes = Rc::new(bytes);
         for (worker, feed) in self.workers.iter().zip(&self.feeds) {
@@ -82,7 +60,6 @@ impl Session {
         Ok(())
     }
 
-    /// The worker that renders `page`: neighbouring pages go to different workers.
     fn worker_for(&self, page: u32) -> &Worker {
         let index = usize::try_from(page).unwrap_or_default() % self.workers.len();
         &self.workers[index]
@@ -100,7 +77,6 @@ impl Drop for Session {
     }
 }
 
-/// The PDF on its way to one worker, which takes it once it listens and the bytes are in.
 #[derive(Default)]
 struct Feed {
     ready: bool,
@@ -120,36 +96,27 @@ impl Feed {
     }
 }
 
-/// A page drawn on its canvas.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Drawn {
     zoom: f32,
-    /// The bytes its pixels take.
     bytes: u64,
 }
 
-/// Which pages are near the view, which renders they wait for and which are drawn.
 #[derive(Default)]
 struct Pages {
     next_request: u32,
-    /// The latest render asked for each page; answers to earlier ones are dropped.
     latest: HashMap<u32, u32>,
-    /// The zoom each page waiting for a render was asked for at.
     asked_at: HashMap<u32, f32>,
     drawn: HashMap<u32, Drawn>,
-    /// The pages in or near the view.
     visible: BTreeSet<u32>,
 }
 
 impl Pages {
-    /// Whether `page` needs a render at `zoom`: it is neither drawn nor asked for at it.
     fn wants(&self, page: u32, zoom: f32) -> bool {
         self.drawn.get(&page).is_none_or(|drawn| drawn.zoom != zoom)
             && self.asked_at.get(&page) != Some(&zoom)
     }
 
-    /// Forgets the drawn pages farthest from the view until the rest fit [`DRAWN_BUDGET`],
-    /// and gives them back for their canvases to be cleared. The pages near the view stay.
     fn over_budget(&mut self) -> Vec<u32> {
         let mut total: u64 = self.drawn.values().map(|drawn| drawn.bytes).sum();
         if total <= DRAWN_BUDGET {
@@ -190,13 +157,10 @@ impl Pages {
 pub fn PdfViewer(
     auth: Auth,
     source: Source,
-    /// The file name, for messages.
     name: String,
     max_bytes: u64,
     header: ViewerHeader,
-    /// Offers Download in the header, for a file shared with the user.
-    #[prop(optional)]
-    on_download: Option<Callback<()>>,
+    #[prop(optional)] on_download: Option<Callback<()>>,
 ) -> impl IntoView {
     let sizes = RwSignal::new(None::<Vec<PageSize>>);
     let error = RwSignal::new(None::<String>);
@@ -250,7 +214,6 @@ pub fn PdfViewer(
 
     let on_response = move |response: Response, buffer: JsValue| match response {
         Response::Ready => {}
-        // Every worker opens the document; the first to answer lays the pages out.
         Response::Opened { pages } => {
             if sizes.with_untracked(Option::is_none) {
                 sizes.set(Some(pages));
@@ -296,7 +259,6 @@ pub fn PdfViewer(
         Response::RenderFailed { message, .. } => error.set(Some(message)),
     };
 
-    // The workers start, and load, while the PDF downloads.
     match start(
         Rc::new(on_response),
         Rc::new(move |message| {
@@ -324,22 +286,18 @@ pub fn PdfViewer(
             Some(Some(Err(err))) => {
                 error.set(Some(describe(&err)));
             }
-            // Nothing to show: the workers stop. The viewer may be gone already.
             _ => {
                 let _ = session.try_update_value(|session| *session = None);
             }
         }
     });
 
-    // Once the pages are laid out, render each one as it comes near the view.
     Effect::new(move |_| {
         let (Some(element), true) = (container.get(), sizes.with(Option::is_some)) else {
             return;
         };
         let observed = observe(&element, move |page, visible| {
             if !visible {
-                // A page that left keeps what is drawn, but is not rendered if it is still
-                // waiting in its worker.
                 pages.update_value(|pages| {
                     pages.visible.remove(&page);
                     pages.asked_at.remove(&page);
@@ -372,12 +330,9 @@ pub fn PdfViewer(
         }
     });
 
-    // A new zoom renders the pages in view again; the others follow as they scroll in. Until
-    // then each shows what was drawn at the old zoom, stretched.
     Effect::new(move |previous: Option<f32>| {
         let level = zoom.get();
         if previous.is_some_and(|previous| previous != level) {
-            // After the next layout, so the pages are measured at their new size.
             request_animation_frame(move || {
                 for page in pages.with_value(|pages| pages.visible.clone()) {
                     request(page);
@@ -447,8 +402,6 @@ pub fn PdfViewer(
                 .into_iter()
                 .enumerate()
                 .map(|(index, size)| {
-                    // At 100% the whole page fits the view: as wide as the view, or as wide as
-                    // its height allows. `cq` units are the view's, which is a size container.
                     let style = move || {
                         format!(
                             "width: calc({} * min(100cqw, 100cqh * {} / {})); aspect-ratio: {} / {};",
@@ -471,7 +424,6 @@ pub fn PdfViewer(
                 .collect_view()
         })
     };
-    // The page whose bottom is below the top of the view is the one being read.
     let on_scroll = move |_| {
         if let Some(element) = container.get_untracked() {
             current.set(page_at_top(&element));
@@ -501,7 +453,6 @@ pub fn PdfViewer(
     }
 }
 
-/// Starts the workers, which wait for the PDF until [`Session::open`] hands it over.
 fn start(
     on_response: Rc<dyn Fn(Response, JsValue)>,
     on_failure: Rc<dyn Fn(String)>,
@@ -543,7 +494,6 @@ fn start(
             }
         });
         worker.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
-        // A worker whose script does not load, or that fails while starting, says so here.
         let on_error = Closure::<dyn FnMut(web_sys::Event)>::new({
             let on_failure = Rc::clone(&on_failure);
             move |event: web_sys::Event| {
@@ -566,8 +516,6 @@ fn start(
     Ok(session)
 }
 
-/// How many workers render: half the cores, so the page stays responsive, within
-/// [`MAX_WORKERS`].
 fn worker_count() -> usize {
     let cores = web_sys::window().map_or(1.0, |window| window.navigator().hardware_concurrency());
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -588,8 +536,6 @@ fn post(worker: &Worker, request: &Request, buffer: Option<ArrayBuffer>) -> Resu
     }
 }
 
-/// Watches every page of `container`, telling `on_change` when one comes near the view or
-/// leaves it.
 fn observe(
     container: &Element,
     on_change: impl Fn(u32, bool) + 'static,
@@ -620,7 +566,6 @@ fn observe(
     Ok((observer, callback))
 }
 
-/// The page, from 1, at the top of `container`'s view.
 fn page_at_top(container: &Element) -> usize {
     let top = container.get_bounding_client_rect().top();
     let Ok(canvases) = container.query_selector_all(&format!("canvas[{PAGE_ATTRIBUTE}]")) else {
@@ -640,8 +585,6 @@ fn page_canvas(container: &Element, page: u32) -> Option<HtmlCanvasElement> {
         .and_then(|canvas| canvas.dyn_into().ok())
 }
 
-/// Paints the RGBA pixels in `buffer` onto the canvas of `page`. The pixels stay in `buffer`,
-/// outside this client's memory, which never shrinks once grown.
 fn draw(
     container: &Element,
     page: u32,

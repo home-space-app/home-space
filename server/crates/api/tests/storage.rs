@@ -1,5 +1,3 @@
-//! Storage usage per user, and the administration status that lists it for everyone.
-
 mod common;
 
 use axum::{
@@ -15,7 +13,6 @@ const STORAGE: &str = "/api/v1/storage";
 const STATUS: &str = "/api/v1/admin/status";
 const ME: &str = "/api/v1/me";
 
-/// Leaves `token`'s user with 4 bytes of files, a 3-byte previous version and 5 bytes binned.
 async fn store_some_files(app: &TestApp, token: &str) {
     app.upload(token, "name=a.txt", "one").await;
     app.upload(token, "name=a.txt", "two!").await;

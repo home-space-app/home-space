@@ -1,5 +1,3 @@
-//! Shares of a user's files and folders: through a link, or with named users.
-
 use std::collections::HashMap;
 
 use sqlx::FromRow;
@@ -51,14 +49,8 @@ macro_rules! item_columns {
     };
 }
 
-/// How deep below a shared folder a node may be found. No real tree comes near it; it bounds
-/// the walk up the tree.
 const MAX_SHARE_DEPTH: i32 = 1024;
 
-/// Adds share `id` of `owner` for `node_ids`, which must all be live nodes of `owner`.
-/// Adds `users` to the recipients of the share `id` of `owner`; `NotFound` unless every one
-/// is another user of the owner's tenant. Users never change tenant, so counting them first
-/// holds under concurrency.
 async fn add_recipients(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     owner: UserId,
@@ -133,8 +125,6 @@ struct ItemRow {
 }
 
 impl Db {
-    /// Makes a share link to `node_ids`, which must all be live nodes of `owner`; `NotFound`
-    /// when one is not.
     pub async fn create_share_link(
         &self,
         owner: UserId,
@@ -157,8 +147,6 @@ impl Db {
         self.share_link(owner, new.id).await
     }
 
-    /// Shares `node_ids`, which must all be live nodes of `owner`, with `user_ids`, who must
-    /// all be other users of the owner's tenant; `NotFound` when one is not.
     pub async fn create_user_share(
         &self,
         owner: UserId,
@@ -176,7 +164,6 @@ impl Db {
         self.owned_share(owner, new.id).await
     }
 
-    /// A share of `owner`, with a link or not; `NotFound` for missing or foreign ones.
     pub async fn owned_share(&self, owner: UserId, id: Uuid) -> Result<OwnedShare, DbError> {
         let share = sqlx::query_as::<_, OwnedShare>(concat!(
             "SELECT ",
@@ -190,7 +177,6 @@ impl Db {
         Ok(share)
     }
 
-    /// The shares of `owner`, newest first, only those including `node_id` when given.
     pub async fn owned_shares(
         &self,
         owner: UserId,
@@ -210,7 +196,6 @@ impl Db {
         Ok(shares)
     }
 
-    /// The users each of `share_ids` is for, by username.
     pub async fn share_recipients(
         &self,
         share_ids: &[Uuid],
@@ -234,7 +219,6 @@ impl Db {
             }))
     }
 
-    /// A share link of `owner`; `NotFound` for missing or foreign ones.
     pub async fn share_link(&self, owner: UserId, id: Uuid) -> Result<ShareLink, DbError> {
         let share = sqlx::query_as::<_, ShareLink>(concat!(
             "SELECT ",
@@ -248,7 +232,6 @@ impl Db {
         Ok(share)
     }
 
-    /// The live shared items of each of `share_ids`, folders first, then by name.
     pub async fn share_items(
         &self,
         share_ids: &[Uuid],
@@ -273,8 +256,6 @@ impl Db {
         }))
     }
 
-    /// Changes a share of `owner`. A new or removed password raises its version. New
-    /// recipients must be other users of the owner's tenant; `NotFound` when one is not.
     pub async fn update_share(
         &self,
         owner: UserId,
@@ -327,7 +308,6 @@ impl Db {
         self.owned_share(owner, id).await
     }
 
-    /// Removes a share of `owner` with its link or recipients; it stops working at once.
     pub async fn delete_share(&self, owner: UserId, id: Uuid) -> Result<(), DbError> {
         let result = sqlx::query("DELETE FROM shares WHERE id = $1 AND owner_id = $2")
             .bind(id)
@@ -341,8 +321,6 @@ impl Db {
         }
     }
 
-    /// The share link with `token`, whoever of `tenant` owns it; `NotFound` for a link of
-    /// another tenant.
     pub async fn share_by_token(
         &self,
         tenant: TenantId,
@@ -360,7 +338,6 @@ impl Db {
         Ok(share)
     }
 
-    /// The shares other users made for `user` that have not expired at `now`, newest first.
     pub async fn received_shares(
         &self,
         user: UserId,
@@ -379,7 +356,6 @@ impl Db {
         Ok(shares)
     }
 
-    /// A share made for `user`, expired or not; `NotFound` when there is none.
     pub async fn received_share(&self, user: UserId, id: Uuid) -> Result<ReceivedShare, DbError> {
         let share = sqlx::query_as::<_, ReceivedShare>(concat!(
             "SELECT ",
@@ -393,9 +369,6 @@ impl Db {
         Ok(share)
     }
 
-    /// A live node reachable through `share`: a shared item or something inside a shared
-    /// folder, with nothing on the way up in the recycle bin. `NotFound` for anything else,
-    /// protected folders and what they hold included.
     pub async fn shared_node(&self, share: SharedRoot, id: NodeId) -> Result<Node, DbError> {
         let reachable: bool = sqlx::query_scalar(concat!(
             "WITH RECURSIVE chain AS ( \
@@ -429,8 +402,6 @@ impl Db {
         }
     }
 
-    /// The children of a folder reachable through `share`; `NotFound` when `parent_id` is not
-    /// such a folder.
     pub async fn shared_children(
         &self,
         share: SharedRoot,

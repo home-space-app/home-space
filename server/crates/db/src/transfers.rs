@@ -1,5 +1,3 @@
-//! Files and folders sent to a device.
-
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -35,9 +33,6 @@ macro_rules! transfer_query {
 }
 
 impl Db {
-    /// Records a transfer and its items. It is ready at once when every file has its bytes.
-    /// `NotFound` while the sender or the recipient is disabled or marked for
-    /// deletion, and when they are users of different tenants.
     pub async fn create_transfer(&self, new: NewTransfer) -> Result<Transfer, DbError> {
         let total_bytes = new
             .items
@@ -111,7 +106,6 @@ impl Db {
         Ok(transfer)
     }
 
-    /// A transfer `caller` sent or receives; `NotFound` for any other.
     pub async fn transfer(&self, caller: UserId, id: Uuid) -> Result<Transfer, DbError> {
         let transfer = sqlx::query_as::<_, Transfer>(transfer_query!(
             "t.id = $1 AND (t.sender_id = $2 OR t.recipient_id = $2)"
@@ -123,7 +117,6 @@ impl Db {
         Ok(transfer)
     }
 
-    /// The items of a transfer, parents before what is in them.
     pub async fn transfer_items(&self, id: Uuid) -> Result<Vec<TransferItem>, DbError> {
         let items = sqlx::query_as::<_, TransferItem>(
             "SELECT id, transfer_id, path, kind, size, sha256, mime, modified_at, node_id \
@@ -135,7 +128,6 @@ impl Db {
         Ok(items)
     }
 
-    /// An item of a transfer `sender` sent, with the transfer.
     pub async fn sent_transfer_item(
         &self,
         sender: UserId,
@@ -154,8 +146,6 @@ impl Db {
         Ok((transfer, item))
     }
 
-    /// The transfers sent to `recipient`, within `scope`, that wait for them: ready or
-    /// declined, the newest first.
     pub async fn incoming_transfers(
         &self,
         recipient: UserId,
@@ -179,8 +169,6 @@ impl Db {
         Ok(transfers)
     }
 
-    /// The transfers `sender` sent from `device`, the newest first. A session without a device
-    /// gets the ones sent from sessions without a device.
     pub async fn outgoing_transfers(
         &self,
         sender: UserId,
@@ -197,7 +185,6 @@ impl Db {
         Ok(transfers)
     }
 
-    /// Records that a file's bytes are in. Returns the transfer when this made it ready.
     pub async fn store_transfer_item(
         &self,
         item: Uuid,
@@ -236,8 +223,6 @@ impl Db {
         Ok(transfer)
     }
 
-    /// Moves a transfer from one of the states in `from` to `to`, a finished state. Returns
-    /// whether it was in one of them.
     pub async fn finish_transfer(
         &self,
         id: Uuid,
@@ -256,7 +241,6 @@ impl Db {
         Ok(finished.rows_affected() == 1)
     }
 
-    /// Makes a saved transfer ready again, after saving it failed before anything was saved.
     pub async fn reopen_transfer(&self, id: Uuid) -> Result<(), DbError> {
         sqlx::query(
             "UPDATE transfers SET state = 'ready', finished_at = NULL \
@@ -268,7 +252,6 @@ impl Db {
         Ok(())
     }
 
-    /// The unfinished uploads of a transfer's items.
     pub async fn transfer_uploads(&self, id: Uuid) -> Result<Vec<Uuid>, DbError> {
         let uploads = sqlx::query_scalar::<_, Uuid>(
             "SELECT u.id FROM uploads u JOIN transfer_items i ON i.id = u.transfer_item_id \
@@ -280,8 +263,6 @@ impl Db {
         Ok(uploads)
     }
 
-    /// Removes the transfers whose time ran out before `now`, with their uploads. Returns the
-    /// transfers and the ids of the uploads that went with them.
     pub async fn expire_transfers(
         &self,
         now: OffsetDateTime,
@@ -314,7 +295,6 @@ impl Db {
         Ok((expired, uploads))
     }
 
-    /// The ids of every transfer, for sweeping leftovers on disk.
     pub async fn transfer_ids(&self) -> Result<Vec<Uuid>, DbError> {
         let ids = sqlx::query_scalar::<_, Uuid>("SELECT id FROM transfers")
             .fetch_all(self.pool())
@@ -322,9 +302,6 @@ impl Db {
         Ok(ids)
     }
 
-    /// A live node of `owner` and everything live below it, the root first. Protected folders
-    /// and what they hold are left out, and a root that is one, or is inside one, is
-    /// `NotFound`: what is sent or shared from the tree never comes from them.
     pub async fn subtree(&self, owner: UserId, id: NodeId) -> Result<Vec<SubtreeNode>, DbError> {
         let nodes = sqlx::query_as::<_, SubtreeNode>(concat!(
             "WITH RECURSIVE tree AS ( \

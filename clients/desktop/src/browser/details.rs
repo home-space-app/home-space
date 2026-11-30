@@ -36,9 +36,7 @@ const FOLDER_LABEL: &str = "Folder";
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    /// Opens the node; the browser knows how.
     Open,
-    /// Downloads the node's current content; the browser does it.
     DownloadNode,
     Loaded(NodeId, Result<Box<Loaded>, ApiError>),
     Download(i32),
@@ -50,17 +48,14 @@ pub enum Message {
     Close,
 }
 
-/// A node with its previous versions and the devices that may have written them.
 #[derive(Debug, Clone)]
 pub struct Loaded {
     node: Node,
     versions: Vec<FileVersion>,
     devices: Vec<Device>,
-    /// The device that auto-uploaded the file.
     source_device: Option<String>,
 }
 
-/// The details panel of one node.
 pub struct State {
     node: Node,
     versions: Vec<FileVersion>,
@@ -71,7 +66,6 @@ pub struct State {
 }
 
 impl State {
-    /// Opens the panel for `node` and loads its versions.
     pub fn open(client: &Client, node: Node) -> (Self, Task) {
         let task = load(client, node.id);
         let state = Self {
@@ -97,7 +91,6 @@ impl State {
         load(client, self.node.id)
     }
 
-    /// Applies `message`; `None` means the panel should close.
     pub fn update(&mut self, client: &Client, message: Message) -> Option<Task> {
         match message {
             Message::Open | Message::DownloadNode => Some(Task::none()),
@@ -147,7 +140,6 @@ impl State {
         }
     }
 
-    /// The panel; `synced_to` is where the node syncs on disk, if it does.
     pub fn view(&self, synced_to: Option<String>) -> Element<'_, BrowserMessage> {
         let node = &self.node;
         let is_file = node.kind == NodeKind::File;
@@ -297,7 +289,6 @@ fn version_button<'a>(icon: Icon, message: Message) -> Element<'a, Message> {
         .into()
 }
 
-/// What a node is, in words where its MIME type has them.
 fn kind_label(node: &Node) -> String {
     if node.kind == NodeKind::Folder {
         return FOLDER_LABEL.to_owned();
@@ -323,7 +314,6 @@ fn load(client: &Client, id: NodeId) -> Task {
                 NodeKind::Folder => Vec::new(),
             };
             let devices = client.devices().await?;
-            // Only a label, and an older server has none to give.
             let properties = client.node_properties(id).await.unwrap_or_default();
             Ok(Box::new(Loaded {
                 node,

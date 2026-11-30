@@ -1,31 +1,20 @@
-//! What the server supports (`/capabilities`), read once a session starts.
-
 use protocol::{
     Capabilities, Compatibility, ErrorCode, Me, TicketRequest, TicketResponse, compat, paths,
 };
 
 use crate::{ApiError, Client};
 
-/// The upload request size used when the server's capabilities could not be read. It stays
-/// below nginx's default body limit of 1 MiB, so uploads still get through a proxy nobody
-/// configured for them.
 pub const FALLBACK_UPLOAD_CHUNK_BYTES: u64 = 512 * 1024;
 
-/// What a video player says on a server from before stream tickets.
 pub const STREAMING_NEEDS_UPDATE: &str = "Playing videos needs a newer version of the server. \
     Ask its administrator to update it, or download the video to watch it.";
 
 impl Client {
-    /// Reads what the server supports.
     pub async fn server_capabilities(&self) -> Result<Capabilities, ApiError> {
         self.send_json(|| self.http().get(self.url(paths::CAPABILITIES)))
             .await
     }
 
-    /// The largest request body a file upload sends: files up to this size go up in one
-    /// request, larger ones in chunks of at most this size. It is the server's
-    /// [`Capabilities::upload_chunk_bytes`], or [`FALLBACK_UPLOAD_CHUNK_BYTES`] when the server
-    /// did not report one.
     pub fn upload_chunk_bytes(&self) -> u64 {
         self.capabilities()
             .map_or(FALLBACK_UPLOAD_CHUNK_BYTES, |capabilities| {
@@ -34,9 +23,6 @@ impl Client {
             .max(1)
     }
 
-    /// A stream ticket for `request` (`TicketRequest::Stream` or `SharedStream`). A server
-    /// from before stream tickets fails it with [`ApiError::Unsupported`]: known from its
-    /// capabilities when they were read, or else from it refusing the request it cannot parse.
     pub async fn stream_ticket(&self, request: &TicketRequest) -> Result<TicketResponse, ApiError> {
         if self
             .capabilities()
@@ -55,14 +41,10 @@ impl Client {
         }
     }
 
-    /// The server's version, as read on sign-in; `None` before that, when it could not be
-    /// read, or for a server from before 0.13.0.
     pub fn server_version(&self) -> Option<String> {
         self.capabilities()?.version
     }
 
-    /// Whether the server reported `feature`, one of [`protocol::features`]; `false` before
-    /// its capabilities were read, or when they could not be.
     pub fn supports(&self, feature: &str) -> bool {
         self.capabilities().is_some_and(|capabilities| {
             capabilities
@@ -72,8 +54,6 @@ impl Client {
         })
     }
 
-    /// How a client of `version` that requires `requires` fits this server; `None` when the
-    /// server's capabilities could not be read, so nothing is shown rather than a guess.
     pub fn compatibility(&self, version: &str, requires: &[&str]) -> Option<Compatibility> {
         let capabilities = self.capabilities()?;
         Some(compat::check(
@@ -84,9 +64,6 @@ impl Client {
         ))
     }
 
-    /// Finishes a sign-in: reads the server's capabilities, then returns the user. A server
-    /// that cannot report them leaves the client on the fallbacks instead of failing the
-    /// sign-in.
     pub(crate) async fn signed_in(&self) -> Result<Me, ApiError> {
         let capabilities = self.server_capabilities().await.ok();
         self.set_capabilities(capabilities);
@@ -188,7 +165,6 @@ mod tests {
 
     #[tokio::test]
     async fn an_old_server_refusing_a_stream_ticket_needs_an_update() {
-        // Signed in without reading capabilities, as a restored session may be.
         let server = server_signing_in().await;
         Mock::given(method("POST"))
             .and(path(paths::TICKETS))

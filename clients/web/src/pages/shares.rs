@@ -1,5 +1,3 @@
-//! The settings tab listing everything the user shares, with people or through a link.
-
 use leptos::prelude::*;
 
 use client_core::share::{
@@ -21,7 +19,6 @@ const ICON_LINK: &str = "link";
 const ICON_PEOPLE: &str = "group";
 const NEW_TAB: &str = "_blank";
 
-/// A link being edited, or about to stop working.
 #[derive(Clone)]
 struct Editing {
     share: Share,

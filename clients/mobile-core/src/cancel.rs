@@ -1,12 +1,9 @@
-//! Downloads that stop as soon as they are cancelled.
-
 use std::ops::Deref;
 
 use tokio::sync::watch;
 
 use crate::{CoreError, last_cause};
 
-/// `Cancelled` once `cancelled` is set.
 pub(crate) fn not_cancelled(cancelled: &watch::Receiver<bool>) -> Result<(), CoreError> {
     if *cancelled.borrow() {
         Err(CoreError::Cancelled)
@@ -15,8 +12,6 @@ pub(crate) fn not_cancelled(cancelled: &watch::Receiver<bool>) -> Result<(), Cor
     }
 }
 
-/// The next chunk of `response`, `None` at its end; `Cancelled` as soon as `cancelled` is set,
-/// even while waiting for the server.
 pub(crate) async fn next_chunk(
     response: &mut reqwest::Response,
     cancelled: &mut watch::Receiver<bool>,

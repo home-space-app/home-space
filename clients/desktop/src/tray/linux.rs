@@ -11,11 +11,9 @@ use super::{
 };
 use crate::{APP_ID, APP_TITLE};
 
-/// The shades of the monochrome icon: the text colours of Breeze Dark and Breeze.
 const LIGHT: [u8; 3] = [0xFC, 0xFC, 0xFC];
 const DARK: [u8; 3] = [0x23, 0x26, 0x29];
 
-/// The sizes trays draw the icon at; each picks the nearest.
 const SIZES: [u32; 4] = [22, 32, 48, 64];
 const ICONS: [&[u8]; 4] = [
     include_bytes!("../../packaging/icons/hicolor/22x22/apps/home-space.png"),
@@ -24,7 +22,6 @@ const ICONS: [&[u8]; 4] = [
     include_bytes!("../../packaging/icons/hicolor/64x64/apps/home-space.png"),
 ];
 
-/// Sets the look of the running icon.
 #[derive(Clone)]
 pub struct Handle(ksni::Handle<Item>);
 
@@ -35,7 +32,6 @@ impl fmt::Debug for Handle {
 }
 
 impl Handle {
-    /// Shows `look`.
     pub async fn show(self, look: Look) {
         let _ = self
             .0
@@ -63,8 +59,6 @@ fn running() -> impl Stream<Item = Event> {
             events,
             icons: Icons::new(Style::default()),
         };
-        // A tray that is not up yet, at login, comes later through `watcher_online`. Inside
-        // Flatpak the app may not own the item's well-known name.
         let started = item
             .disable_dbus_name(crate::in_flatpak())
             .assume_sni_available(true)
@@ -183,17 +177,14 @@ impl ksni::Tray for Item {
 
     fn watcher_offline(&self, _reason: ksni::OfflineReason) -> bool {
         self.tell(Event::Shown(false));
-        // Keeps waiting for the tray to come back.
         true
     }
 }
 
-/// A menu label shows `text` as it is: an underscore there marks an access key.
 fn escape(text: &str) -> String {
     text.replace('_', "__")
 }
 
-/// The icon at each size, plain and with each dot.
 struct Icons {
     plain: Vec<ksni::Icon>,
     paused: Vec<ksni::Icon>,
@@ -227,8 +218,6 @@ impl Icons {
     }
 }
 
-/// The house at each size, in `shade`, as RGBA images. Trays draw the pixels as they are,
-/// so the shade is picked for the panel here; the dots keep their colours.
 fn monochrome(shade: Shade) -> Vec<(Vec<u8>, u32, u32)> {
     let colour = match shade {
         Shade::Light => LIGHT,
@@ -240,7 +229,6 @@ fn monochrome(shade: Shade) -> Vec<(Vec<u8>, u32, u32)> {
         .collect()
 }
 
-/// The RGBA image as the tray takes it: ARGB32 in network byte order.
 fn argb(rgba: &[u8], width: u32, height: u32) -> ksni::Icon {
     let data = rgba
         .as_chunks::<4>()
@@ -283,7 +271,6 @@ mod tests {
                 .iter()
                 .all(|pixel| pixel[..3] == DARK)
         );
-        // In the viewBox of 52: the wall left of the door, the door, and the sky.
         let at = |unit: u32| width * unit / 52;
         assert_eq!(alpha(at(15), at(44)), 255);
         assert_eq!(alpha(at(26), at(44)), 0);

@@ -177,7 +177,6 @@ async fn binned_files_are_not_searchable_until_restored(pool: PgPool) {
 
     let hidden = app.get("/api/v1/search?q=holiday", &alice).await;
     assert_eq!(hidden.json(), json!([]));
-    // Catch-up indexes only the live folders: Lost & Found, never the recycle bin.
     let report = app.state.search.catch_up().await.expect("catch up");
     assert_eq!(report.names_indexed, 1);
     let hidden = app.get("/api/v1/search?q=holiday", &alice).await;
@@ -538,7 +537,6 @@ async fn content(app: &TestApp, token: &str, id: &str) -> Vec<u8> {
         .body
 }
 
-/// `target/Photos/2024/a.jpg` and `src/Photos/2024/a.jpg` (clashing) plus `src/Photos/new.jpg`.
 struct Clash {
     target: String,
     existing: String,
@@ -574,7 +572,6 @@ async fn aborting_a_move_reports_nested_clashes_and_changes_nothing(pool: PgPool
     let alice = app.user_token("alice").await;
     let c = clash(&app, &alice).await;
 
-    // Abort is the default.
     let response = move_nodes(&app, &alice, &[&c.photos], Some(&c.target), None).await;
 
     assert_eq!(response.status, StatusCode::OK);
@@ -644,7 +641,6 @@ async fn skipping_a_move_bins_clashing_files_and_announces_it(pool: PgPool) {
     assert_eq!(trash[0]["node"]["id"], c.clashing);
     assert_eq!(trash[0]["original_path"], "/src/Photos/2024/a.jpg");
     assert_eq!(trash[0]["node"]["parent_id"], Value::Null);
-    // The file that did not clash moved; the emptied source folder is gone.
     let fresh = app.get(&format!("/api/v1/nodes/{}", c.fresh), &alice).await;
     assert_ne!(fresh.json()["parent_id"], c.photos);
     let emptied = app

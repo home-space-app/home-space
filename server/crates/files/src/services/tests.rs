@@ -226,7 +226,6 @@ async fn put(fx: &Fixture, parent: Option<NodeId>, name: &str, text: &'static st
         .expect("upload")
 }
 
-/// Now shifted by `offset`, at the microsecond precision the database keeps.
 fn now_plus(offset: time::Duration) -> OffsetDateTime {
     let at = OffsetDateTime::now_utc() + offset;
     at.replace_nanosecond(at.nanosecond() / 1000 * 1000)
@@ -740,7 +739,6 @@ async fn blob_exists(fx: &Fixture, id: NodeId) -> bool {
     fx.files.content.store.open_blob(fx.alice, id).await.is_ok()
 }
 
-/// Bins two files named `a.txt` ("old", then "new") that lived in different folders.
 async fn bin_same_named_pair(fx: &Fixture) -> (Node, Node) {
     let first = folder(fx, None, "first").await;
     let second = folder(fx, None, "second").await;
@@ -1041,7 +1039,6 @@ async fn restoring_lands_in_lost_and_found_with_all_versions(pool: PgPool) {
     assert_eq!(listing.len(), 1);
 }
 
-/// Bins "binned" as `/dir/a.txt` while Lost & Found holds a live "live".
 async fn binned_clash(fx: &Fixture) -> (Node, Node) {
     let found = lost_and_found(fx).await;
     let live = put(fx, Some(found), "a.txt", "live").await;

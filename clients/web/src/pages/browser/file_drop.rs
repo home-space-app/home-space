@@ -17,8 +17,6 @@ pub(super) fn files_of(list: &FileList) -> Vec<File> {
         .collect()
 }
 
-/// Accepts files dropped anywhere on the window and passes them to `on_drop`; the result
-/// is true while files are dragged over the window and `can_add` allows them.
 pub(super) fn use_file_drop(can_add: Signal<bool>, on_drop: Callback<Vec<File>>) -> Memo<bool> {
     let drag_depth = RwSignal::new(0_u32);
     let on_enter = window_event_listener(ev::dragenter, move |event| {

@@ -1,7 +1,3 @@
-//! Administration › Users: the accounts on the server, and adding, editing, disabling and
-//! deleting them. Deleting marks an account; the server removes it and its files after a delay
-//! during which the deletion can be cancelled.
-
 use std::time::Duration;
 
 use leptos::{ev::SubmitEvent, prelude::*, task::spawn_local};
@@ -28,8 +24,6 @@ use crate::{
     session::{self, Auth},
 };
 
-/// How often the countdowns of accounts marked for deletion are updated, and the list
-/// reloaded so that deleted accounts disappear.
 const TICK: Duration = Duration::from_secs(30);
 const FILTERS: [AccountFilter; 3] = [
     AccountFilter::All,
@@ -39,18 +33,13 @@ const FILTERS: [AccountFilter; 3] = [
 const FOOTNOTE: &str = "Usage counts current files, previous versions and the recycle bin. \
                         Admins manage accounts here but cannot open other users' files.";
 
-/// The switch an administrator turns on to give an account of the identity provider a password.
 const MAKE_LOCAL: &str = "Make it a local account";
 
-/// What saving the account panel did.
 enum Saved {
-    /// Every change, with the account as it is now when it changed.
     All(Option<Account>),
-    /// All but the password: the administrator did not confirm it is them.
     PasswordLeft(Option<Account>),
 }
 
-/// The state pill of an account: its class and label.
 fn state_pill(account: &Account) -> (&'static str, &'static str) {
     if account.delete_at.is_some() {
         ("pill pill--danger", "Deleting")
@@ -61,7 +50,6 @@ fn state_pill(account: &Account) -> (&'static str, &'static str) {
     }
 }
 
-/// When a marked account goes, e.g. `Deleted at 14:32 · in 9 minutes`.
 fn deletion_note(account: &Account, now: time::OffsetDateTime) -> Option<String> {
     account.delete_at.map(|at| {
         format!(
@@ -311,8 +299,6 @@ pub fn UsersTab(auth: Auth, status: RwSignal<Option<ServerStatus>>) -> impl Into
                 })
         }}
         {move || {
-            // Keyed by the id alone, so that the panel stays open, with what was typed into it,
-            // while the account changes underneath.
             editing
                 .get()
                 .and_then(|id| {
@@ -516,7 +502,6 @@ fn AccountRow(
     }
 }
 
-/// A switch for a yes/no setting.
 #[component]
 pub(crate) fn Switch(
     checked: RwSignal<bool>,
@@ -538,13 +523,10 @@ pub(crate) fn Switch(
     }
 }
 
-/// A quota typed as a number with a GB/TB choice; empty means no quota.
-/// The quota as it is being typed: an empty field means no quota.
 #[derive(Clone, Copy)]
 struct QuotaInput {
     text: RwSignal<String>,
     unit: RwSignal<QuotaUnit>,
-    /// The field holds something the browser does not take for a number.
     bad: RwSignal<bool>,
 }
 
@@ -582,8 +564,6 @@ fn QuotaField(quota: QuotaInput) -> impl IntoView {
                 prop:value=move || text.get()
                 on:input:target=move |event| {
                     let input = event.target();
-                    // What is no number reads as an empty value, which must not mean no
-                    // quota. Leaving the text alone also keeps it in the field.
                     let is_bad = input.validity().bad_input();
                     bad.set(is_bad);
                     if !is_bad {
@@ -616,10 +596,7 @@ fn QuotaField(quota: QuotaInput) -> impl IntoView {
 #[component]
 fn AddUserDialog(
     auth: Auth,
-    /// Free disk space, for the quota hint. A signal, so that its arriving after the dialog
-    /// opened updates the hint instead of making the dialog again with empty fields.
-    #[prop(into)]
-    disk_free: Signal<Option<u64>>,
+    #[prop(into)] disk_free: Signal<Option<u64>>,
     on_close: Callback<Option<Account>>,
 ) -> impl IntoView {
     let username = RwSignal::new(String::new());
@@ -1221,7 +1198,6 @@ fn DeleteUserDialog(
     }
 }
 
-/// The second factors of `account`, as words for a sentence.
 fn factors_said(account: &Account) -> &'static str {
     let has = |factor| account.factors.contains(&factor);
     match (
@@ -1234,8 +1210,6 @@ fn factors_said(account: &Account) -> &'static str {
     }
 }
 
-/// Whether an account signs in with a second factor, and the administrator's reset for a
-/// user who lost theirs.
 #[component]
 fn SecondFactorSection(
     auth: Auth,

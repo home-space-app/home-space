@@ -23,8 +23,6 @@ use crate::{
     extract::{AuthUser, ClientIp, Tenant},
 };
 
-/// The provider name apps from before browser sign-in show on their button, as "Sign in with
-/// your browser", where the server has no provider of its own.
 const BROWSER_PROVIDER_NAME: &str = "your browser";
 
 pub fn routes() -> Router<AppState> {
@@ -43,7 +41,6 @@ pub fn routes() -> Router<AppState> {
         .route("/tickets", post(ticket))
 }
 
-/// Apps can sign in in the browser where the web client is served and offers a way to sign in.
 async fn providers(
     State(state): State<AppState>,
     tenant: Tenant,
@@ -52,8 +49,6 @@ async fn providers(
     let mut providers = tenant.auth.providers();
     providers.passkeys = WebAuthnSites::of(&headers, &tenant).rp_id().is_some();
     providers.browser_login = state.serves_web && (providers.password || providers.oidc.is_some());
-    // Apps from before browser sign-in only know a provider's button: give them one that signs
-    // in on the web page, through `oidc_start` and `oidc_exchange` below.
     if providers.browser_login && providers.oidc.is_none() {
         providers.oidc = Some(OidcProvider {
             name: BROWSER_PROVIDER_NAME.to_owned(),
@@ -63,10 +58,6 @@ async fn providers(
     Json(providers)
 }
 
-/// Sends the browser to the identity provider.
-///
-/// Without a provider, where the web client is served, an app from before browser sign-in is
-/// sent to the web page instead (see [`OidcProvider::browser`]).
 async fn oidc_start(
     State(state): State<AppState>,
     tenant: Tenant,
@@ -76,7 +67,6 @@ async fn oidc_start(
     let url = if state.serves_web && tenant.auth.providers().oidc.is_none() {
         tenant
             .auth
-            // Without a provider the page is always asked, wherever passkeys work.
             .browser_start(
                 &query.redirect_uri,
                 &query.code_challenge,
@@ -91,7 +81,6 @@ async fn oidc_start(
             .oidc_start(&query.redirect_uri, &query.code_challenge, address)
             .await?
     };
-    // Either address carries a one-time id, so keep it out of caches and `Referer` headers.
     Ok((
         [
             (CACHE_CONTROL, "no-store"),
@@ -101,7 +90,6 @@ async fn oidc_start(
     ))
 }
 
-/// Where the identity provider sends the browser back; hands the user on to the client.
 async fn oidc_callback(
     tenant: Tenant,
     ApiQuery(query): ApiQuery<OidcCallbackQuery>,
@@ -114,7 +102,6 @@ async fn oidc_callback(
             code,
         )
         .await?;
-    // The URL carries the one-time code, so keep it out of caches and `Referer` headers.
     Ok((
         [
             (CACHE_CONTROL, "no-store"),
@@ -124,8 +111,6 @@ async fn oidc_callback(
     ))
 }
 
-/// Without a provider, where the web client is served, the code is one of a browser sign-in
-/// that an app from before it started at [`oidc_start`].
 async fn oidc_exchange(
     State(state): State<AppState>,
     tenant: Tenant,
@@ -170,8 +155,6 @@ async fn login(
     Ok(session(&tenant, pair, browser))
 }
 
-/// An app sends its refresh token in the body and gets the next one back the same way. A
-/// browser's token is in its cookie, where the next one goes too.
 async fn refresh(
     tenant: Tenant,
     headers: HeaderMap,
@@ -190,7 +173,6 @@ async fn refresh(
     };
     match (refreshed, browser) {
         (Ok(pair), browser) => Ok(session(&tenant, pair, browser)),
-        // The token is of no more use, so the browser need not keep it.
         (Err(err @ auth::AuthError::InvalidCredentials), Some(browser)) => {
             Ok(([(SET_COOKIE, browser.forget())], ApiError::from(err)).into_response())
         }
@@ -218,8 +200,6 @@ async fn logout(
     })
 }
 
-/// Starts a session for an extension of the calling app on the app's device. The extension
-/// keeps the refresh token itself, so it is always in the body and never in a cookie.
 async fn device_session(
     tenant: Tenant,
     user: AuthUser,
@@ -232,7 +212,6 @@ async fn device_session(
     Ok(Json(pair))
 }
 
-/// The browser behind a request that asks for the cookie or relies on it; `None` for an app.
 pub(super) fn browser(
     uses_cookie: bool,
     headers: &HeaderMap,
@@ -243,15 +222,12 @@ pub(super) fn browser(
         .transpose()
 }
 
-/// The response that starts or continues a session. For a browser the refresh token goes
-/// into the cookie and is left out of the body, so that no script ever holds it.
 pub(super) fn session(tenant: &Tenant, mut pair: TokenPair, browser: Option<Browser>) -> Response {
     let Some(browser) = browser else {
         return Json(pair).into_response();
     };
     let token = std::mem::take(&mut pair.refresh_token);
     if token.is_empty() {
-        // Another tab was handed the next token, and the cookie already holds it.
         Json(pair).into_response()
     } else {
         let cookie = browser.keep(&token, tenant.auth.refresh_ttl());
@@ -263,7 +239,6 @@ async fn me(tenant: Tenant, user: AuthUser) -> Result<Json<Me>, ApiError> {
     Ok(Json(tenant.accounts.me(user.id).await?))
 }
 
-/// Replaces the caller's password; their other sessions end, this one stays signed in.
 async fn change_password(
     tenant: Tenant,
     user: AuthUser,
@@ -281,8 +256,6 @@ async fn change_password(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The caller confirms it is them with their password or a code from their authenticator
-/// app, which allows sensitive changes from this session for the next ten minutes.
 async fn reauthenticate(
     tenant: Tenant,
     user: AuthUser,
@@ -295,7 +268,6 @@ async fn reauthenticate(
             challenge_id: answer.challenge_id,
             answer: &answer.credential,
         },
-        // Validation lets through only requests with one of them.
         (None, None, None) => {
             return Err(ApiError::BadRequest("the password is missing".to_owned()));
         }

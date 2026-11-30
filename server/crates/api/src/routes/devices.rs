@@ -1,5 +1,3 @@
-//! The devices a user signs in from.
-
 use axum::{
     Json, Router,
     extract::State,
@@ -31,12 +29,10 @@ async fn list(tenant: Tenant, user: AuthUser) -> Result<Json<Vec<Device>>, ApiEr
     Ok(Json(tenant.devices.list(user.id, user.device_id).await?))
 }
 
-/// The devices the caller can send files to, grouped by user: their own first.
 async fn targets(tenant: Tenant, user: AuthUser) -> Result<Json<Vec<TransferTarget>>, ApiError> {
     Ok(Json(tenant.devices.targets(user.id, user.device_id).await?))
 }
 
-/// Sets who can see a device and send files to it.
 async fn set_visibility(
     tenant: Tenant,
     user: AuthUser,
@@ -57,8 +53,6 @@ async fn rename(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Ends the device's sessions, closing their websockets, and cancels the uploads it left
-/// unfinished.
 async fn sign_out(
     tenant: Tenant,
     user: AuthUser,
@@ -68,8 +62,6 @@ async fn sign_out(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Signs the device out and forgets it at once. The transfers waiting for it are declined
-/// first, so their senders hear of it.
 async fn remove(
     State(state): State<AppState>,
     tenant: Tenant,

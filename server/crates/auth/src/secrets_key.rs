@@ -1,21 +1,13 @@
-//! Keeping a tenant's secrets key and what it seals together: the check that tells whether the
-//! configured key is the one the tenant's secrets are sealed with, and sealing all of them
-//! again with a new key, which is the only way to change the key without losing them.
-
 use db::{Db, DbError, SealedSecrets, SealedTotp, TenantId, UserId};
 
 use crate::{AuthError, SecretBox};
 
-/// Why a secrets key cannot be used, or the secrets could not be sealed again.
 #[derive(Debug, thiserror::Error)]
 pub enum SecretsKeyError {
-    /// Secrets are sealed with a key, and none is configured.
     #[error("this tenant's secrets are sealed with a secrets key, and none is set")]
     Missing,
-    /// The configured key is not the one the secrets are sealed with.
     #[error("the secrets key set is not the one this tenant's secrets are sealed with")]
     Wrong,
-    /// A sealed secret opens with none of the keys given; names it.
     #[error("{0} opens with none of the secrets keys given")]
     Unopened(String),
     #[error(transparent)]
@@ -24,26 +16,13 @@ pub enum SecretsKeyError {
     Db(#[from] DbError),
 }
 
-/// What [`check`] found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyCheck {
-    /// The key is the one the stored check was sealed with.
     Matches,
-    /// There was no check yet; the key opens everything sealed, and a check for it is stored
-    /// from now on.
     Recorded,
-    /// No key is set and nothing is sealed.
     Unused,
 }
 
-/// Checks that `key` is the secrets key `tenant`'s secrets are sealed with, recording a
-/// check for it the first time. The server does not serve a tenant this fails for: a key
-/// changed by hand would leave its authenticator apps unreadable.
-///
-/// # Errors
-///
-/// [`SecretsKeyError::Missing`] without a key while something needs one,
-/// [`SecretsKeyError::Wrong`] for another key, and database failures.
 pub async fn check(
     db: &Db,
     tenant: TenantId,
@@ -57,7 +36,6 @@ pub async fn check(
             Err(SecretsKeyError::Wrong)
         };
     }
-    // Before the first check: the key is right when it opens everything sealed.
     let sealed = db.sealed_secrets(tenant).await?;
     let Some(key) = key else {
         return if sealed.is_empty() {
@@ -74,30 +52,15 @@ pub async fn check(
     Ok(KeyCheck::Recorded)
 }
 
-/// What [`rotate`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rotation {
-    /// Everything was sealed again with the new key, and everyone signed out.
     Rotated {
         authenticator_apps: usize,
         sessions_ended: u64,
     },
-    /// The secrets are sealed with the new key already: an earlier rotation to it finished.
     AlreadyDone,
 }
 
-/// Seals everything of `tenant` sealed now again with `new`, stores the check for `new` and
-/// ends every session of the tenant, all in one transaction. What is sealed now is opened
-/// with whichever of `current` opens it: the configured key and, while installs move off it,
-/// the old `HOMESPACE_SECRETS_KEY_PREVIOUS`.
-///
-/// The server must not run meanwhile, or it would go on sealing with the old key.
-///
-/// # Errors
-///
-/// [`SecretsKeyError::Wrong`] when none of `current` is the key of the stored check,
-/// [`SecretsKeyError::Unopened`] when a secret opens with none of them, and database
-/// failures. Nothing is changed then.
 pub async fn rotate(
     db: &Db,
     tenant: TenantId,
@@ -127,7 +90,6 @@ pub async fn rotate(
     })
 }
 
-/// `sealed`, each opened with whichever of `current` opens it and sealed with `new`.
 fn reseal(
     tenant: TenantId,
     sealed: &SealedSecrets,

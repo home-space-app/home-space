@@ -20,7 +20,6 @@ pub struct Listing {
 }
 
 impl Listing {
-    /// The name of folder `id` if the listing or its path holds it.
     pub(super) fn name_of(&self, id: NodeId) -> Option<String> {
         self.nodes
             .iter()
@@ -30,11 +29,8 @@ impl Listing {
     }
 }
 
-/// The folder being browsed: its listing, order, selection and load state.
 pub struct Folder {
-    /// The folder shown (`None` for Home).
     pub(super) id: Option<NodeId>,
-    /// Lost & Found, which the sidebar offers instead of the listing.
     lost_and_found: Option<NodeId>,
     pub(super) listing: Listing,
     pub(super) sort: Sort,
@@ -42,11 +38,8 @@ pub struct Folder {
     pub(super) error: Option<String>,
     pub(super) selection: Selection,
     last_click: Option<(NodeId, Instant)>,
-    /// When a folder link last navigated, to tell the second click of a double click.
     last_link: Option<Instant>,
-    /// Where the rows are scrolled; `None` while they all fit.
     pub(super) viewport: Option<Viewport>,
-    /// Whether the folder is in a protected folder, or is one, and whether that is unlocked.
     pub(super) protection: Protection,
 }
 
@@ -79,7 +72,6 @@ impl Folder {
         }
     }
 
-    /// Switches to folder `id`; the listing is fetched with [`Folder::load`].
     pub fn open(&mut self, id: Option<NodeId>) {
         self.id = id;
         self.loading = true;
@@ -89,7 +81,6 @@ impl Folder {
         self.viewport = None;
     }
 
-    /// Fetches the listing of the folder shown.
     pub fn load(&self, client: &Client) -> Task<Message> {
         let id = self.id;
         Task::perform(fetch(client.clone(), id), move |result| {
@@ -97,13 +88,11 @@ impl Folder {
         })
     }
 
-    /// Like [`Folder::load`], marking the listing as loading.
     pub fn reload(&mut self, client: &Client) -> Task<Message> {
         self.loading = true;
         self.load(client)
     }
 
-    /// Takes in a fetched listing; one of a folder that is no longer shown is dropped.
     pub fn loaded(&mut self, id: Option<NodeId>, result: Result<Listing, ApiError>) {
         if id != self.id {
             return;
@@ -128,7 +117,6 @@ impl Folder {
         sort_nodes(&mut self.listing.nodes, self.sort);
     }
 
-    /// Takes in a click on a row; returns the row when it completes a double click.
     pub fn click(&mut self, id: NodeId, modifiers: Modifiers) -> Option<NodeId> {
         let now = Instant::now();
         let double = self
@@ -144,8 +132,6 @@ impl Folder {
         }
     }
 
-    /// Takes in a click on a folder link; returns whether to follow it. The second click of a
-    /// double click, a habit from the rows, must not go one level deeper.
     pub fn follow_link(&mut self) -> bool {
         let now = Instant::now();
         let follow = self
@@ -157,15 +143,11 @@ impl Folder {
         follow
     }
 
-    /// Moves a single selection one row; returns the scroll offset that brings the row into view
-    /// when it is out of view.
     pub fn step(&mut self, forward: bool) -> Option<f32> {
         let index = self.selection.step(forward, &self.listing.nodes)?;
         self.reveal(index)
     }
 
-    /// Grows or shrinks the selection one row (Shift+Arrow); returns the scroll offset that
-    /// brings the cursor's new row into view when it is out of view.
     pub fn extend(&mut self, forward: bool) -> Option<f32> {
         let index = self.selection.extend(forward, &self.listing.nodes)?;
         self.reveal(index)
@@ -180,7 +162,6 @@ impl Folder {
         )
     }
 
-    /// Applies a server event to the listing; returns whether it has to be fetched again.
     pub fn apply(&mut self, event: &protocol::Event) -> bool {
         if matches!(event, protocol::Event::Resync) || affects_path(&self.listing.path, event) {
             return true;
@@ -205,7 +186,6 @@ impl Folder {
             .collect()
     }
 
-    /// The folder holding the one shown: `None` at Home, `Some(None)` for Home itself.
     pub fn parent(&self) -> Option<Option<NodeId>> {
         match self.listing.path.as_slice() {
             [] => None,
@@ -214,7 +194,6 @@ impl Folder {
         }
     }
 
-    /// The breadcrumbs left out of the trail.
     pub fn hidden_crumbs(&self) -> &[Node] {
         collapsed_crumbs(self.listing.path.len())
             .and_then(|hidden| self.listing.path.get(hidden))

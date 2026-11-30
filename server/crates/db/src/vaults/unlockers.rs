@@ -1,5 +1,3 @@
-//! The vault of a user's security-key folders and its unlockers.
-
 use std::collections::HashSet;
 
 use protocol::UnlockerKind;
@@ -10,8 +8,6 @@ use super::{FolderKey, NewUnlocker, Rewrapped, StoredUnlocker, StoredVault, Unlo
 use crate::{Db, DbError, NodeId, UserId};
 
 impl Db {
-    /// The user's vault with its unlockers, oldest first; `None` before the first unlocker.
-    /// Device unlockers only with `devices`.
     pub async fn vault(&self, user: UserId, devices: bool) -> Result<Option<StoredVault>, DbError> {
         let epoch: Option<i32> = sqlx::query_scalar("SELECT epoch FROM vaults WHERE user_id = $1")
             .bind(user)
@@ -32,10 +28,6 @@ impl Db {
         Ok(Some(StoredVault { epoch, unlockers }))
     }
 
-    /// Adds an unlocker, creating the vault at epoch 1 when the user has none; a recovery key
-    /// replaces the one before. `Stale` when `epoch` is not the vault's (or not 1 for a new
-    /// one), `Conflict` when the folder key's credential already unlocks the vault, `Invalid`
-    /// for a device as the first unlocker.
     pub async fn add_vault_unlocker(
         &self,
         user: UserId,
@@ -95,9 +87,6 @@ impl Db {
         Ok(())
     }
 
-    /// Removes the unlocker `id`. `NotFound` if the user has none such, `Conflict` when it is
-    /// the last one and folders are locked with the vault. Removing the last unlocker of a
-    /// vault without folders removes the vault, so the next one starts a new vault.
     pub async fn remove_vault_unlocker(&self, user: UserId, id: Uuid) -> Result<(), DbError> {
         let mut tx = self.begin().await?;
         if lock_vault(&mut tx, user).await?.is_none() {
@@ -116,10 +105,6 @@ impl Db {
         Ok(())
     }
 
-    /// Replaces the vault key: `unlockers` and `folders` carry everything wrapped with the new
-    /// one, and `remove` the unlockers that go. `Stale` when `epoch` is not the vault's;
-    /// `Invalid` unless every unlocker that stays and every security-key folder is listed
-    /// exactly once; `Conflict` when no unlocker would stay while folders need one.
     pub async fn rotate_vault(
         &self,
         user: UserId,
@@ -199,8 +184,6 @@ impl Db {
     }
 }
 
-/// The user's unlockers, and those a rotation removes: `remove`, which must be theirs, and
-/// every device `unlockers` leaves out, since only its phone could wrap the new key for it.
 async fn leaving(
     conn: &mut PgConnection,
     user: UserId,
@@ -226,7 +209,6 @@ async fn leaving(
     Ok((existing.into_iter().map(|(id, _)| id).collect(), removing))
 }
 
-/// Takes the user's vault row for the transaction; its epoch, or `None` without a vault.
 pub(super) async fn lock_vault(
     conn: &mut PgConnection,
     user: UserId,
@@ -238,9 +220,6 @@ pub(super) async fn lock_vault(
     Ok(epoch)
 }
 
-/// Removes the vault once it has no unlocker left; `Conflict` if folders or devices still
-/// need it. A device does not count: it opens the vault only beside a security key or the
-/// recovery key.
 async fn drop_vault_if_unused(conn: &mut PgConnection, user: UserId) -> Result<(), DbError> {
     let (unlockers, needing): (i64, i64) = sqlx::query_as(
         "SELECT (SELECT COUNT(*) FROM vault_unlockers WHERE user_id = $1 AND kind <> 'device'), \
@@ -263,7 +242,6 @@ async fn drop_vault_if_unused(conn: &mut PgConnection, user: UserId) -> Result<(
     }
 }
 
-/// Whether `items` names each id of `ids` exactly once and nothing else.
 fn same_ids(items: &[Rewrapped], ids: &HashSet<Uuid>) -> bool {
     let given: HashSet<Uuid> = items.iter().map(|item| item.id).collect();
     given.len() == items.len() && &given == ids

@@ -1,12 +1,3 @@
-//! The vault and protected folders of a user (feature `protected_folders`).
-//!
-//! Folders of both locks are end to end: the server checks shapes (lengths, the recipient's
-//! form, the bounds of Argon2id parameters) and consistency, never keys. Everything it keeps is
-//! wrapped by a security key, a password or a recovery key it never sees.
-//!
-//! Changes to what unlocks a folder need a recent sign-in, so a stolen access token cannot add
-//! an attacker's unlocker or take the user's away.
-
 use auth::AuthService;
 use db::{Db, NodeId, StoredKdf, UserId};
 use events::{DomainEvent, Events};
@@ -18,7 +9,6 @@ mod password;
 mod protect;
 mod unlockers;
 
-/// The vault and protected folders of one tenant's users.
 #[derive(Clone, Debug)]
 pub struct VaultService {
     db: Db,
@@ -31,8 +21,6 @@ impl VaultService {
         Self { db, auth, events }
     }
 
-    /// Tells the user's devices that the protection of `node` changed to `state` (none: it is
-    /// no longer protected).
     async fn changed(&self, user: UserId, node: NodeId, state: Option<ProtectionState>) {
         self.events
             .publish_one(DomainEvent::ProtectionChanged {
@@ -55,8 +43,6 @@ fn check_wrapped(field: &'static str, wrapped: &Base64Url) -> Result<(), Account
     }
 }
 
-/// Refuses Argon2id parameters outside what clients accept, and stores them as the database
-/// keeps them.
 fn check_kdf(field: &'static str, kdf: &PasswordKdf) -> Result<StoredKdf, AccountError> {
     let invalid = || {
         AccountError::invalid(

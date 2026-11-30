@@ -1,7 +1,3 @@
-//! 32-byte secrets that wipe themselves.
-
-/// Declares a 32-byte secret newtype: zeroized on drop, no `Clone`, a `Debug` that hides the
-/// bytes, and access to the bytes only inside the crate.
 macro_rules! secret32 {
     ($(#[$meta:meta])* $vis:vis struct $name:ident;) => {
         $(#[$meta])*
@@ -9,7 +5,6 @@ macro_rules! secret32 {
         $vis struct $name([u8; 32]);
 
         impl $name {
-            /// Wraps raw bytes; the caller should wipe its own copy.
             #[allow(dead_code)]
             pub(crate) fn from_bytes(bytes: [u8; 32]) -> Self {
                 Self(bytes)

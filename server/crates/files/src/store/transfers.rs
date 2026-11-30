@@ -1,5 +1,3 @@
-//! Files sent to a device, waiting in the transfer until the recipient takes them.
-
 use std::{
     collections::HashSet,
     io,
@@ -15,9 +13,6 @@ use db::{NodeId, UserId};
 use super::{BlobStore, StagedBlob, TRANSFERS_DIR, ignore_missing};
 
 impl BlobStore {
-    /// Puts the current content of a node into a transfer: a hard link where the file system
-    /// allows it, a copy otherwise. Blobs are only ever replaced by a rename, never written in
-    /// place, so the link keeps the content as it is now.
     pub async fn link_into_transfer(
         &self,
         owner: UserId,
@@ -35,7 +30,6 @@ impl BlobStore {
         Ok(())
     }
 
-    /// Moves a completed resumable upload into a transfer.
     pub async fn commit_into_transfer(
         &self,
         upload: Uuid,
@@ -50,12 +44,10 @@ impl BlobStore {
         .await
     }
 
-    /// Opens a file of a transfer.
     pub async fn open_transfer_item(&self, transfer: Uuid, item: Uuid) -> io::Result<fs::File> {
         fs::File::open(self.transfer_item_path(transfer, item)).await
     }
 
-    /// Turns a file of a transfer into a staged blob, to be stored in the recipient's tree.
     pub fn adopt_transfer_item(
         &self,
         transfer: Uuid,
@@ -70,13 +62,10 @@ impl BlobStore {
         }
     }
 
-    /// Removes every file of a transfer; a missing one is not an error.
     pub async fn remove_transfer(&self, transfer: Uuid) -> io::Result<()> {
         ignore_missing(fs::remove_dir_all(self.transfer_dir(transfer)).await)
     }
 
-    /// Removes transfer directories untouched for `older_than` whose id is not in `live`,
-    /// as left behind by a crash. Returns how many were removed.
     pub async fn sweep_transfers(
         &self,
         live: &HashSet<Uuid>,
@@ -115,7 +104,6 @@ impl BlobStore {
         self.root.join(TRANSFERS_DIR).join(transfer.to_string())
     }
 
-    /// Where the bytes of a file of a transfer are.
     pub fn transfer_item_path(&self, transfer: Uuid, item: Uuid) -> PathBuf {
         self.transfer_dir(transfer).join(item.to_string())
     }

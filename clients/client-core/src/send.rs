@@ -1,5 +1,3 @@
-//! Building a transfer from local files, and the words of the send dialogs.
-
 use std::collections::{BTreeSet, HashMap};
 
 use protocol::{CreatedTransfer, NewTransferItem, Node, NodeKind, TargetDevice, TransferTarget};
@@ -10,8 +8,6 @@ use crate::{
     labels::{files, platform},
 };
 
-/// A file or folder picked on this computer, by its path in the transfer: `a.pdf`, or
-/// `Trip 2026/day 1/a.jpg` for a file inside a picked folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalEntry {
     pub path: String,
@@ -19,13 +15,10 @@ pub struct LocalEntry {
     pub size: u64,
 }
 
-/// The first segment of `path`: the name shown in the items list.
 pub fn top_name(path: &str) -> &str {
     path.split('/').next().unwrap_or(path)
 }
 
-/// `name`, or the first of `name (2)`, `name (3)`… that is not in `taken`; the number goes
-/// before a file's extension.
 pub fn free_name(name: &str, taken: &BTreeSet<String>) -> String {
     if !taken.contains(name) {
         return name.to_owned();
@@ -40,7 +33,6 @@ pub fn free_name(name: &str, taken: &BTreeSet<String>) -> String {
         .unwrap_or_else(|| name.to_owned())
 }
 
-/// `path` with its first segment replaced by `top`.
 pub fn with_top(path: &str, top: &str) -> String {
     match path.split_once('/') {
         Some((_, rest)) => format!("{top}/{rest}"),
@@ -48,8 +40,6 @@ pub fn with_top(path: &str, top: &str) -> String {
     }
 }
 
-/// The items of a transfer of `entries`: every folder on the way to a file is listed once,
-/// before what it holds, as the server requires.
 pub fn manifest(entries: &[LocalEntry]) -> Vec<NewTransferItem> {
     let mut folders = BTreeSet::new();
     for entry in entries {
@@ -81,13 +71,11 @@ pub fn manifest(entries: &[LocalEntry]) -> Vec<NewTransferItem> {
             mime: None,
             modified_at: None,
         });
-    // Sorted by path, a folder comes before everything inside it.
     let mut items: Vec<_> = folder_items.chain(file_items).collect();
     items.sort_by(|a, b| a.path.cmp(&b.path));
     items
 }
 
-/// The items of a send of server files and folders, each taken by its id.
 pub fn node_items(nodes: &[Node]) -> Vec<NewTransferItem> {
     nodes
         .iter()
@@ -102,8 +90,6 @@ pub fn node_items(nodes: &[Node]) -> Vec<NewTransferItem> {
         .collect()
 }
 
-/// The local files of a created transfer that the server still needs, each with the id of its
-/// item; `files` are keyed by their path in the transfer.
 pub fn files_to_upload<F>(
     created: &CreatedTransfer,
     files: impl IntoIterator<Item = (String, F)>,
@@ -117,7 +103,6 @@ pub fn files_to_upload<F>(
         .collect()
 }
 
-/// What is being sent, counted: `1 folder and 2 files · 121.3 MB`.
 pub fn items_summary(folders: usize, file_count: usize, bytes: u64) -> String {
     let size = human_size(i64::try_from(bytes).unwrap_or(i64::MAX));
     let counted = match (folders, file_count) {
@@ -130,7 +115,6 @@ pub fn items_summary(folders: usize, file_count: usize, bytes: u64) -> String {
     format!("{counted} · {size}")
 }
 
-/// The title of the dialog that sends server items: `Send report.pdf to a device`.
 pub fn send_title(names: &[String]) -> String {
     match names {
         [only] => format!("Send {only} to a device"),
@@ -138,7 +122,6 @@ pub fn send_title(names: &[String]) -> String {
     }
 }
 
-/// The names of the items being sent, as a subtitle: `report.pdf, receipt-scan.jpg`.
 pub fn names_line(names: &[String]) -> String {
     const SHOWN: usize = 3;
     match names.len() {
@@ -147,7 +130,6 @@ pub fn names_line(names: &[String]) -> String {
     }
 }
 
-/// How a device is doing: `Android · online`, or `iOS · signed out, gets it on next sign-in`.
 pub fn device_status(device: &TargetDevice) -> String {
     let state = if device.online {
         "online"
@@ -159,7 +141,6 @@ pub fn device_status(device: &TargetDevice) -> String {
     format!("{} · {state}", platform(&device.platform))
 }
 
-/// The devices of `targets` the user can pick: everything but the device sending.
 pub fn pickable(
     targets: &[TransferTarget],
     own: bool,
@@ -179,7 +160,6 @@ pub fn pickable(
         .collect()
 }
 
-/// The device picked first: the user's own device that is online, else their first one.
 pub fn first_choice(targets: &[TransferTarget]) -> Option<(&TransferTarget, &TargetDevice)> {
     let own: Vec<_> = pickable(targets, true)
         .into_iter()
@@ -191,7 +171,6 @@ pub fn first_choice(targets: &[TransferTarget]) -> Option<(&TransferTarget, &Tar
         .copied()
 }
 
-/// Who gets it, as the send button says it: `Pixel 9`, or `dana’s Phone`.
 pub fn recipient_name(target: &TransferTarget, device: &TargetDevice) -> String {
     if target.own || names_owner(&device.name, &target.user.username) {
         device.name.clone()
@@ -200,7 +179,6 @@ pub fn recipient_name(target: &TransferTarget, device: &TargetDevice) -> String 
     }
 }
 
-/// Whether a device name already says whose it is, as in `dana's MacBook`.
 fn names_owner(device: &str, owner: &str) -> bool {
     let device = device.to_lowercase();
     let owner = owner.to_lowercase();
@@ -209,7 +187,6 @@ fn names_owner(device: &str, owner: &str) -> bool {
         .any(|suffix| device.starts_with(&format!("{owner}{suffix}")))
 }
 
-/// What happens after sending server items.
 pub fn send_note(target: &TransferTarget, device: &TargetDevice) -> String {
     if target.own {
         format!(
@@ -224,7 +201,6 @@ pub fn send_note(target: &TransferTarget, device: &TargetDevice) -> String {
     }
 }
 
-/// What happens after sending files from this computer.
 pub fn upload_note(target: &TransferTarget, device: &TargetDevice) -> String {
     format!(
         "Keep this tab open until the upload finishes. {} is notified when it is complete; the copy is kept until it is downloaded or expires.",

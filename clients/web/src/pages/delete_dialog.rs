@@ -7,9 +7,7 @@ pub fn DeleteDialog(
     nodes: Vec<Node>,
     deleting: RwSignal<Option<Vec<Node>>>,
     on_confirm: Callback<Vec<Node>>,
-    /// The items are in a protected folder, or are one: they skip the recycle bin.
-    #[prop(optional)]
-    for_good: bool,
+    #[prop(optional)] for_good: bool,
 ) -> impl IntoView {
     let title = match (nodes.as_slice(), for_good) {
         ([node], false) => format!("Move “{}” to recycle bin?", node.name),

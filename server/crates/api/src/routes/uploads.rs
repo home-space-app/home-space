@@ -1,5 +1,3 @@
-//! Resumable chunked uploads, for files larger than a proxy lets one request carry.
-
 use axum::{
     Json, Router,
     body::Body,
@@ -26,7 +24,6 @@ use crate::{
     support::{body::limited_body_stream, outcome::stored},
 };
 
-/// Why an upload into a protected folder cannot keep both files.
 const KEEP_BOTH_REFUSAL: &str =
     "Inside a protected folder the client names the new file itself; keeping both is refused.";
 
@@ -46,7 +43,6 @@ fn offset_header() -> HeaderName {
     HeaderName::from_static("upload-offset")
 }
 
-/// Renders `body` with the upload's offset in a header, never cached by a proxy.
 fn with_offset(status: StatusCode, offset: u64, body: impl IntoResponse) -> Response {
     let mut response = (status, body).into_response();
     let headers = response.headers_mut();
@@ -64,8 +60,6 @@ fn session(status: UploadStatus, chunk_size: u64) -> UploadSession {
     }
 }
 
-/// The user's unfinished uploads, or only this device's. A session without a device has none
-/// of its own.
 async fn list(
     State(state): State<AppState>,
     user: AuthUser,
@@ -98,8 +92,6 @@ async fn create(
     user: AuthUser,
     ApiJson(request): ApiJson<CreateUpload>,
 ) -> Result<Response, ApiError> {
-    // The server would number a taken name, which inside a protected folder is the client's
-    // sealing of it and would no longer open.
     if let (true, None, None, Some(parent)) = (
         request.keep_both,
         request.transfer_item_id,

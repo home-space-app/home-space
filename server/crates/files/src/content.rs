@@ -1,6 +1,3 @@
-//! What every file service shares: the database, the blob store, the quota, and where the
-//! changes they make are published.
-
 use bytes::Bytes;
 use futures_util::Stream;
 use time::OffsetDateTime;
@@ -16,7 +13,6 @@ use crate::{
 };
 
 pub(crate) const FALLBACK_MIME: &str = "application/octet-stream";
-/// How many numbered names (`Photos (2)`, `Photos (3)`, ...) are tried for a taken one.
 const MAX_NUMBERED_NAMES: usize = 1000;
 
 fn quota_exceeded(usage: QuotaUsage) -> FilesError {
@@ -26,15 +22,11 @@ fn quota_exceeded(usage: QuotaUsage) -> FilesError {
     }
 }
 
-/// The content of the users' trees: their nodes in the database and their bytes in the blob
-/// store. Cheap to clone.
 #[derive(Clone, Debug)]
 pub(crate) struct ContentStore {
     pub(crate) db: Db,
     pub(crate) store: BlobStore,
-    /// The largest file a single upload may hold.
     pub(crate) max_upload_bytes: u64,
-    /// Where every change is published, for search and the user's devices.
     pub(crate) events: Events,
 }
 
@@ -48,7 +40,6 @@ impl ContentStore {
         }
     }
 
-    /// The same content, recording `device` as the maker of the changes made through it.
     pub(crate) fn acting(&self, device: Option<Uuid>) -> Self {
         Self {
             db: self.db.on_device(device),
@@ -56,7 +47,6 @@ impl ContentStore {
         }
     }
 
-    /// Creates a folder without publishing it, for changes that publish all they made at once.
     pub(crate) async fn insert_folder(
         &self,
         owner: UserId,
@@ -71,7 +61,6 @@ impl ContentStore {
         Ok(folder)
     }
 
-    /// Publishes what storing a file changed, when it succeeded.
     pub(crate) async fn publish_stored(
         &self,
         stored: Result<StoreOutcome, FilesError>,
@@ -82,8 +71,6 @@ impl ContentStore {
         stored
     }
 
-    /// Fails with [`FilesError::QuotaExceeded`] when `owner` has a quota and `needed` more
-    /// bytes do not fit in it. The unfinished upload `except` is not counted as reserved.
     pub(crate) async fn check_quota(
         &self,
         owner: UserId,
@@ -96,8 +83,6 @@ impl ContentStore {
         }
     }
 
-    /// Stages `body`, stopping it as soon as it outgrows the upload limit or what is left of
-    /// `owner`'s quota.
     pub(crate) async fn stage_within_quota<S>(
         &self,
         owner: UserId,
@@ -173,8 +158,6 @@ impl ContentStore {
         }
     }
 
-    /// Removes the stored bytes of deleted files and versions. A failure is logged: the rows
-    /// are gone, so the bytes are only space the next sweep can reclaim.
     pub(crate) async fn remove_content(&self, owner: UserId, deleted: DeletedNodes) {
         for file_id in deleted.files {
             if let Err(err) = self.store.remove(owner, file_id).await {
@@ -186,7 +169,6 @@ impl ContentStore {
         }
     }
 
-    /// Removes the stored bytes of a deleted version; a failure is logged.
     pub(crate) async fn remove_version_blob(&self, owner: UserId, version_id: Uuid) {
         if let Err(err) = self.store.remove_version(owner, version_id).await {
             tracing::warn!(%version_id, error = %err, "failed to remove version blob");
@@ -199,7 +181,6 @@ impl ContentStore {
         }
     }
 
-    /// Creates the folder `name` in `parent`, or `name (2)` and so on when it is taken.
     pub(crate) async fn save_folder(
         &self,
         owner: UserId,
@@ -241,10 +222,6 @@ pub(crate) fn new_content(
     }
 }
 
-/// Picks the MIME type to store for a file.
-///
-/// The type declared by the client wins unless it is missing, invalid or the generic
-/// `application/octet-stream`, in which case it is guessed from the file name.
 pub(crate) fn resolve_mime(declared: Option<&str>, name: &str) -> String {
     declared
         .and_then(|value| value.parse::<mime_guess::mime::Mime>().ok())

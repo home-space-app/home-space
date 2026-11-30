@@ -1,7 +1,3 @@
-//! A fake OpenID Connect provider for tests: discovery, signing keys and a token endpoint.
-//!
-//! The RSA key below is a throwaway used only here; it protects nothing.
-
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use serde_json::{Value, json};
 use wiremock::{
@@ -45,14 +41,11 @@ pub struct FakeIdp {
     server: MockServer,
 }
 
-/// What the provider puts in the ID token it returns.
 pub struct IdToken {
     pub subject: &'static str,
     pub nonce: String,
     pub audience: &'static str,
-    /// Seconds from now until the token expires; negative for an expired token.
     pub expires_in: i64,
-    /// Extra claims, e.g. `preferred_username` or `groups`.
     pub extra: Value,
 }
 
@@ -86,7 +79,6 @@ impl FakeIdp {
         self.server.uri()
     }
 
-    /// Makes the token endpoint answer with an ID token for `token` (replacing earlier answers).
     pub async fn respond_with(&self, token: IdToken) {
         self.server.reset().await;
         self.mount_discovery().await;
@@ -103,7 +95,6 @@ impl FakeIdp {
             .await;
     }
 
-    /// Makes the token endpoint reject every code.
     pub async fn reject_codes(&self) {
         self.server.reset().await;
         self.mount_discovery().await;
@@ -156,7 +147,6 @@ impl FakeIdp {
             "iat": now,
             "exp": now + token.expires_in,
             "nonce": token.nonce,
-            // Auth0 sends this as an ISO 8601 string rather than seconds since the epoch.
             "updated_at": "2026-11-02T17:25:53.422Z",
         });
         if let (Some(claims), Some(extra)) = (claims.as_object_mut(), token.extra.as_object()) {

@@ -1,15 +1,7 @@
-//! The tokio runtime the app's tasks and subscriptions run on.
-//!
-//! iced's default runtime starts a worker per core. The workers only drive async I/O: sync
-//! transfers share one task, and hashing, file removal and PDF rendering run on tokio's blocking
-//! pool or their own threads. A few workers are enough, and each one costs an allocator arena.
-
 use std::io;
 
-/// Workers that drive the app's futures.
 const WORKERS: usize = 4;
 
-/// A multi-threaded tokio runtime with [`WORKERS`] workers.
 pub struct Executor(tokio::runtime::Runtime);
 
 impl iced::Executor for Executor {

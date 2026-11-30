@@ -1,5 +1,3 @@
-//! Live files sharing their content with other live files or with previous versions.
-
 use sqlx::FromRow;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -13,20 +11,15 @@ macro_rules! duplicate_columns {
     };
 }
 
-/// A live file holding the content of a previous version of another live file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, FromRow)]
 pub struct OutdatedRow {
-    /// The live file with the old content.
     pub file_id: NodeId,
-    /// The file whose previous version matches it.
     pub source_id: NodeId,
     pub version: i32,
     pub archived_at: OffsetDateTime,
 }
 
 impl Db {
-    /// The owner's live, non-empty files whose content another live file shares, ordered by
-    /// content and then oldest first.
     pub async fn duplicate_nodes(&self, owner: UserId) -> Result<Vec<Node>, DbError> {
         let nodes = sqlx::query_as::<_, Node>(concat!(
             "SELECT ",
@@ -53,8 +46,6 @@ impl Db {
         Ok(nodes)
     }
 
-    /// Live files whose content is a previous version of another live file that has changed
-    /// since, keeping the newest such version per pair.
     pub async fn outdated_matches(&self, owner: UserId) -> Result<Vec<OutdatedRow>, DbError> {
         let rows = sqlx::query_as::<_, OutdatedRow>(concat!(
             "SELECT DISTINCT ON (n.id, src.id) \
@@ -80,7 +71,6 @@ impl Db {
         Ok(rows)
     }
 
-    /// The owner's live nodes among `ids`, in no particular order.
     pub async fn nodes_by_ids(&self, owner: UserId, ids: &[NodeId]) -> Result<Vec<Node>, DbError> {
         let ids = ids.iter().map(|id| id.0).collect::<Vec<Uuid>>();
         let nodes = sqlx::query_as::<_, Node>(concat!(

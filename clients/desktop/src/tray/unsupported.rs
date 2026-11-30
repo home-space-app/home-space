@@ -4,7 +4,6 @@ use super::{Event, Look};
 
 pub fn window_shown(_shown: bool) {}
 
-/// No tray icon runs on this system, so there is never a handle.
 #[derive(Debug, Clone)]
 pub enum Handle {}
 

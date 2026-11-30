@@ -1,6 +1,3 @@
-//! Known-answer vectors: other clients (the web, Kotlin, Swift) must produce exactly these, and a
-//! change here means files written before no longer open.
-
 use crate::authenticator::PrfOutput;
 use crate::folder::FolderSecret;
 use crate::kdf::{Kek, prf_salt_input};
@@ -16,7 +13,6 @@ const PARENT: uuid::Uuid = uuid::Uuid::from_bytes([0x11; 16]);
 
 #[test]
 fn prf_salt_transform() {
-    // Also SHA-256("WebAuthn PRF\0"), as `shasum` computes it.
     assert_eq!(
         hex(&prf_salt_input(b"")),
         "6a7e64b2aa34c92736143a062fa149aff1bd8bb3f7ee6f346885481f9414a3d3"

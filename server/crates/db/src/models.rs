@@ -5,48 +5,32 @@ use uuid::Uuid;
 
 use crate::{NodeId, NodeKind, TenantId, UserId};
 
-/// A registered user.
 #[derive(Clone, Debug, FromRow)]
 pub struct User {
     pub id: UserId,
-    /// The tenant the user belongs to; usernames are unique within it.
     pub tenant_id: TenantId,
     pub username: String,
-    /// `None` for users who only sign in through an identity provider.
     pub password_hash: Option<String>,
-    /// Linked to an identity provider account (a row in `user_identities`): the provider signs
-    /// them in, so a password they may still have from before signs nothing in.
     pub external: bool,
     pub created_at: OffsetDateTime,
-    /// Sees the server status; gets no access to other users' files.
     pub is_admin: bool,
-    /// When an administrator disabled the account; a disabled user may not sign in.
     pub disabled_at: Option<OffsetDateTime>,
-    /// The most the user should store, in bytes; `None` for no quota.
     pub quota_bytes: Option<i64>,
-    /// When the account and all its files are deleted; it may not sign in meanwhile.
     pub delete_at: Option<OffsetDateTime>,
 }
 
 impl User {
-    /// Whether the user may start a session: not disabled, which includes being marked for
-    /// deletion.
     pub fn may_sign_in(&self) -> bool {
         self.disabled_at.is_none()
     }
 }
 
-/// What setting a user's password did to the account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PasswordSet {
-    /// A local account got a new password.
     Replaced,
-    /// An account linked to an identity provider became a local one: the link is gone, so the
-    /// provider's next sign-in with that account makes a new user.
     MadeLocal,
 }
 
-/// A stored refresh token (only its hash is kept).
 #[derive(Clone, Debug, FromRow)]
 pub struct RefreshToken {
     pub id: Uuid,
@@ -57,7 +41,6 @@ pub struct RefreshToken {
     pub revoked_at: Option<OffsetDateTime>,
 }
 
-/// A file or folder in a user's tree.
 #[derive(Clone, Debug, PartialEq, FromRow)]
 pub struct Node {
     pub id: NodeId,
@@ -71,11 +54,9 @@ pub struct Node {
     pub version: i32,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
-    /// The device that wrote the content, or created the folder.
     pub edited_on: Option<Uuid>,
 }
 
-/// A previous version of a file; its content is stored under its own id.
 #[derive(Clone, Debug, PartialEq, FromRow)]
 pub struct FileVersion {
     pub id: Uuid,
@@ -87,7 +68,6 @@ pub struct FileVersion {
     pub mime: String,
     pub modified_at: OffsetDateTime,
     pub archived_at: OffsetDateTime,
-    /// The device that wrote this content.
     pub edited_on: Option<Uuid>,
 }
 

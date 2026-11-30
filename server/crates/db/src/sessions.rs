@@ -4,38 +4,25 @@ use uuid::Uuid;
 
 use crate::{Db, DbError, TenantId, UserId};
 
-/// How a session's user proved who they are.
 #[derive(Clone, Debug, PartialEq, Eq, FromRow)]
 pub struct Authentication {
-    /// What proved them at sign-in, by their RFC 8176 `amr` names, such as `pwd` or `oidc`.
     pub auth_methods: Vec<String>,
-    /// The last time they proved it: at sign-in, or when they confirmed it was them later.
-    /// Refreshing tokens does not move it.
     pub authenticated_at: OffsetDateTime,
-    /// The last time a second factor proved it, at sign-in or later; `None` when none has in
-    /// this session.
     pub second_factor_at: Option<OffsetDateTime>,
 }
 
-/// What the user of a session proved who they are with, when they confirmed it again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Confirmation {
-    /// Their password, which proves it only for changes that leave how they sign in alone.
     Password,
-    /// A second factor: an authenticator app's code, a passkey or a security key.
     SecondFactor,
 }
 
-/// A session that has not ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LiveSession {
-    /// The device it was started on; `None` when the client did not name one.
     pub device_id: Option<Uuid>,
 }
 
 impl Db {
-    /// Starts a session with its first refresh token, on `device_id` when the client named a
-    /// device, which must be registered first. `authentication` says how the user signed in.
     pub async fn start_session(
         &self,
         session_id: Uuid,
@@ -65,10 +52,6 @@ impl Db {
         Ok(())
     }
 
-    /// Stores the next refresh token of a session and extends the session to match. Its device
-    /// counts as seen, updated at most hourly.
-    ///
-    /// Returns `false` when the session has ended in the meantime.
     pub async fn continue_session(
         &self,
         session_id: Uuid,
@@ -101,7 +84,6 @@ impl Db {
         Ok(true)
     }
 
-    /// `session_id` if it is an unexpired session of `user_id`, a user of `tenant`.
     pub async fn live_session(
         &self,
         tenant: TenantId,
@@ -120,7 +102,6 @@ impl Db {
         Ok(device.map(|device_id| LiveSession { device_id }))
     }
 
-    /// How the user of `session_id`, an unexpired session of `user_id` on `tenant`, signed in.
     pub async fn session_authentication(
         &self,
         tenant: TenantId,
@@ -140,8 +121,6 @@ impl Db {
         Ok(authentication)
     }
 
-    /// Notes that the user of `session_id`, an unexpired session of `user_id`, just proved
-    /// again who they are, `with` what. Returns `false` when the session has ended.
     pub async fn confirm_session(
         &self,
         session_id: Uuid,
@@ -162,8 +141,6 @@ impl Db {
         Ok(confirmed.rows_affected() == 1)
     }
 
-    /// Tags a session that names no device with `device_id`, which must be registered
-    /// first. A session that already has a device keeps it.
     pub async fn attach_device(
         &self,
         session_id: Uuid,
@@ -182,13 +159,6 @@ impl Db {
         Ok(())
     }
 
-    /// Starts a session labelled `label` for an extension of the app on the device of
-    /// `parent`, the app's own session, with its first refresh token. An earlier session with
-    /// that label started by `parent` ends. The new session says the user signed in as they
-    /// did for `parent`.
-    ///
-    /// Returns the device, or `None` when `parent` has ended, names no device, or is itself
-    /// an extension's session.
     #[allow(clippy::too_many_arguments)]
     pub async fn start_device_session(
         &self,
@@ -200,7 +170,6 @@ impl Db {
         expires_at: OffsetDateTime,
     ) -> Result<Option<Uuid>, DbError> {
         let mut tx = self.pool().begin().await?;
-        // Locks the app's session, so two requests for the same label take turns.
         let device = sqlx::query_scalar::<_, Option<Uuid>>(
             "SELECT device_id FROM sessions \
              WHERE id = $1 AND user_id = $2 AND label IS NULL AND expires_at > now() \
@@ -214,8 +183,6 @@ impl Db {
         let Some(device) = device else {
             return Ok(None);
         };
-        // Only the sessions `parent` started: the device id is the client's word, so another
-        // session naming the same device must not be able to end or replace these.
         sqlx::query("DELETE FROM sessions WHERE parent_session_id = $1 AND label = $2")
             .bind(parent)
             .bind(label)
@@ -241,8 +208,6 @@ impl Db {
         Ok(Some(device))
     }
 
-    /// Ends a session and, with it, its refresh tokens. Ending the app's own session also
-    /// ends the sessions it started for its extensions, which the database cascades.
     pub async fn end_session(&self, session_id: Uuid) -> Result<(), DbError> {
         sqlx::query("DELETE FROM sessions WHERE id = $1")
             .bind(session_id)
@@ -251,14 +216,10 @@ impl Db {
         Ok(())
     }
 
-    /// Ends every session of `user_id` but `keep`, the one asking, and the sessions `keep`
-    /// started for its extensions. When `keep` is an extension's session its app session stays
-    /// too, since ending that would end `keep` with it. Returns how many ended.
     pub async fn end_other_sessions(&self, user_id: UserId, keep: Uuid) -> Result<u64, DbError> {
         end_others(self.pool(), user_id, keep).await
     }
 
-    /// Ends every session of a user.
     pub async fn end_user_sessions(&self, user_id: UserId) -> Result<(), DbError> {
         sqlx::query("DELETE FROM sessions WHERE user_id = $1")
             .bind(user_id)
@@ -267,12 +228,6 @@ impl Db {
         Ok(())
     }
 
-    /// Deletes expired sessions, returning how many were removed.
-    ///
-    /// Security: an extension's session never outlives the app session that started it. An
-    /// expired app session takes its extensions' sessions with it (`ON DELETE CASCADE` on
-    /// `parent_session_id`), however recently they were used, so a device left alone for the
-    /// refresh token lifetime has to sign in again in the app before its extensions work again.
     pub async fn prune_sessions(&self) -> Result<u64, DbError> {
         let pruned = sqlx::query("DELETE FROM sessions WHERE expires_at <= now()")
             .execute(self.pool())
@@ -281,15 +236,11 @@ impl Db {
     }
 }
 
-/// Ends every session of `user_id` but `keep` and the sessions that stay with it, as
-/// [`Db::end_other_sessions`] says. Returns how many ended.
 pub(crate) async fn end_others<'e>(
     executor: impl sqlx::PgExecutor<'e>,
     user_id: UserId,
     keep: Uuid,
 ) -> Result<u64, DbError> {
-    // Extensions are told apart by their parent, never by the device id, which any session
-    // can claim.
     let ended = sqlx::query(
         "DELETE FROM sessions s WHERE s.user_id = $1 AND s.id <> $2 \
          AND s.parent_session_id IS DISTINCT FROM $2 \
@@ -323,7 +274,6 @@ async fn insert_token(
     Ok(())
 }
 
-/// A password sign-in just now, for tests that need a session.
 #[cfg(test)]
 pub(crate) fn signed_in_now() -> Authentication {
     Authentication {
@@ -366,8 +316,6 @@ mod tests {
         .expect("token");
     }
 
-    /// Sessions from before `0029_session_auth.sql` say they were started with a password, or
-    /// by single sign-on for users without one, when they were created.
     #[sqlx::test(migrations = false)]
     async fn upgrade_says_how_existing_sessions_signed_in(pool: PgPool) {
         let mut before = sqlx::migrate!("../../migrations");
@@ -437,7 +385,6 @@ mod tests {
             .await
             .expect("user");
         let (live, logged_out, expired) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
-        // A rotated login: its old token is revoked, its current one is usable.
         token(&pool, user, live, true, 30).await;
         token(&pool, user, live, false, 30).await;
         token(&pool, user, logged_out, true, 30).await;
@@ -465,7 +412,6 @@ mod tests {
         assert!(unexpired);
     }
 
-    /// Security: extensions end with the app's session, even when they are still in use.
     #[sqlx::test(migrations = "../../migrations")]
     async fn an_expired_app_session_takes_its_extensions_with_it(pool: PgPool) {
         let user = Uuid::now_v7();

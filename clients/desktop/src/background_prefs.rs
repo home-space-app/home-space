@@ -1,7 +1,3 @@
-//! What the user chose about running in the background on this computer: keeping the app in the
-//! tray when its window closes, starting it at login, and notifications while the window is
-//! closed. Kept in `background.json` next to the session, never synced.
-
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -10,33 +6,24 @@ use crate::{atomic_file, session::data_dir, tray};
 
 const FILE: &str = "background.json";
 
-/// What the user chose about running in the background.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackgroundPrefs {
-    /// Whether closing the window leaves the app running in the tray, when there is one.
     #[serde(default = "on")]
     pub tray: bool,
-    /// Whether the app starts, in the tray, when the user logs in.
     #[serde(default)]
     pub start_at_login: bool,
-    /// Whether the app tells about received files and sync problems while its window is closed.
     #[serde(default = "on")]
     pub notifications: bool,
-    /// Whether the user was told, once, that the app went on running in the tray.
     #[serde(default)]
     pub told_about_tray: bool,
-    /// How the tray icon is drawn; until the user chooses, as the desktop's other icons are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tray_icon: Option<TrayIcon>,
 }
 
-/// The tray icon the user chose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TrayIcon {
-    /// The app's icon, in its colours.
     Colour,
-    /// The house alone, in a shade for the panel.
     Monochrome,
 }
 
@@ -57,12 +44,10 @@ impl Default for BackgroundPrefs {
 }
 
 impl BackgroundPrefs {
-    /// The saved choices; the defaults when there are none or they cannot be read.
     pub fn load() -> Self {
         path().map_or_else(Self::default, |path| load_from(&path))
     }
 
-    /// Whether the tray icon is monochrome, as chosen or, until then, as fits the desktop.
     pub fn monochrome_tray(&self) -> bool {
         self.tray_icon
             .map_or_else(tray::monochrome_by_default, |icon| {
@@ -70,7 +55,6 @@ impl BackgroundPrefs {
             })
     }
 
-    /// Saves the choices.
     pub fn save(&self) -> Result<(), String> {
         let path = path().ok_or("no home folder to keep settings in")?;
         save_to(self, &path)

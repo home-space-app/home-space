@@ -1,5 +1,3 @@
-//! Creating the first administrator once the new server runs.
-
 use std::{
     io::Write as _,
     process::{Output, Stdio},
@@ -13,12 +11,10 @@ use inquire::{Confirm, Password, PasswordDisplayMode, Text, validator::Validatio
 use super::plan::Auth;
 use crate::installation::Installation;
 
-/// How long the server gets to start and migrate the database.
 const READY_TIMEOUT: Duration = Duration::from_secs(120);
 const READY_POLL: Duration = Duration::from_secs(2);
 const ATTEMPTS: usize = 3;
 
-/// Offers to create the first administrator, or says how to make one with single sign-on.
 pub fn offer(installation: &Installation, auth: &Auth) -> Result<()> {
     if !auth.password_login() {
         println!(
@@ -69,8 +65,6 @@ pub fn offer(installation: &Installation, auth: &Auth) -> Result<()> {
     Ok(())
 }
 
-/// Waits until `homespace-ctl user list` works inside the app container, so the database is
-/// migrated; `Err` holds the last error when it never does in time.
 fn wait_until_ready(installation: &Installation) -> Result<Result<(), String>> {
     let deadline = Instant::now() + READY_TIMEOUT;
     loop {
@@ -89,7 +83,6 @@ fn wait_until_ready(installation: &Installation) -> Result<Result<(), String>> {
     }
 }
 
-/// Creates the administrator; `Some(error)` when the server refused (say a weak password).
 fn add_admin(
     installation: &Installation,
     username: &str,

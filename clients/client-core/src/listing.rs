@@ -2,10 +2,8 @@ use std::ops::Range;
 
 use protocol::{Event, Node, NodeId, NodeKind};
 
-/// How many breadcrumb folders are shown before the middle ones collapse.
 pub const MAX_VISIBLE_CRUMBS: usize = 3;
 
-/// The column a listing is ordered by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortKey {
     #[default]
@@ -14,7 +12,6 @@ pub enum SortKey {
     Modified,
 }
 
-/// A column and direction to order a listing by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Sort {
     pub key: SortKey,
@@ -22,8 +19,6 @@ pub struct Sort {
 }
 
 impl Sort {
-    /// The sort after a header click: flips the direction of the active column,
-    /// or switches to `key` ascending.
     pub fn toggled(self, key: SortKey) -> Self {
         Self {
             key,
@@ -32,7 +27,6 @@ impl Sort {
     }
 }
 
-/// Orders nodes folders first, then by `sort`, breaking ties by case-insensitive name.
 pub fn sort_nodes(nodes: &mut [Node], sort: Sort) {
     nodes.sort_by_cached_key(|node| {
         let name = node.name.to_lowercase();
@@ -46,7 +40,6 @@ pub fn sort_nodes(nodes: &mut [Node], sort: Sort) {
     });
 }
 
-/// Applies a live event to the listing of `folder`.
 pub fn apply_event(nodes: &mut Vec<Node>, folder: Option<NodeId>, event: &Event, sort: Sort) {
     match event {
         Event::NodeCreated { node } | Event::NodeUpdated { node } => {
@@ -66,7 +59,6 @@ pub fn apply_event(nodes: &mut Vec<Node>, folder: Option<NodeId>, event: &Event,
     }
 }
 
-/// Whether `event` changes a folder on the breadcrumb path, which needs a refetch.
 pub fn affects_path(path: &[Node], event: &Event) -> bool {
     match event {
         Event::NodeUpdated { node } => path.iter().any(|folder| folder.id == node.id),
@@ -81,8 +73,6 @@ pub fn affects_path(path: &[Node], event: &Event) -> bool {
     }
 }
 
-/// Whether `event` may make Lost & Found show up in Home, which leaves it out while it is
-/// empty, so Home has to be fetched again.
 pub fn reveals_lost_and_found(
     folder: Option<NodeId>,
     lost_and_found: NodeId,
@@ -103,13 +93,10 @@ pub fn reveals_lost_and_found(
         }
 }
 
-/// Whether moving `nodes` into `destination` (`None` for Home) would leave them where they are.
 pub fn already_in(nodes: &[Node], destination: Option<NodeId>) -> bool {
     nodes.iter().all(|node| node.parent_id == destination)
 }
 
-/// The indices of breadcrumb folders hidden behind an overflow menu once a path of
-/// `len` folders is deeper than [`MAX_VISIBLE_CRUMBS`]; the first and last stay visible.
 pub fn collapsed_crumbs(len: usize) -> Option<Range<usize>> {
     (len > MAX_VISIBLE_CRUMBS).then(|| 1..len - 1)
 }
