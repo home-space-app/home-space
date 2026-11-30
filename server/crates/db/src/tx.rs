@@ -1,10 +1,11 @@
-use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
 
-use crate::{Db, DbError, UserId};
+use crate::{Db, DbError, UserId, backend::DbTx};
 
 pub struct Tx {
-    pub(crate) conn: Transaction<'static, Postgres>,
+    pub(crate) conn: DbTx,
     pub(crate) owner: UserId,
+    pub(crate) device: Option<Uuid>,
 }
 
 impl Db {
@@ -12,6 +13,7 @@ impl Db {
         Ok(Tx {
             conn: self.begin().await?,
             owner,
+            device: self.device,
         })
     }
 }
@@ -22,7 +24,6 @@ impl Tx {
     }
 
     pub async fn commit(self) -> Result<(), DbError> {
-        self.conn.commit().await?;
-        Ok(())
+        self.conn.commit().await
     }
 }

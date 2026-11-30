@@ -102,7 +102,7 @@ fn problem(response: &common::Response) -> String {
         .to_owned()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn with_an_app_signing_in_takes_a_code_or_a_recovery_code(pool: PgPool) {
     let app = setup(pool.clone()).await;
     let token = app.user_token("alice").await;
@@ -173,7 +173,7 @@ async fn with_an_app_signing_in_takes_a_code_or_a_recovery_code(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn wrong_codes_are_throttled_like_wrong_passwords(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -187,7 +187,7 @@ async fn wrong_codes_are_throttled_like_wrong_passwords(pool: PgPool) {
     assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn adding_an_app_needs_a_recent_sign_in_and_the_servers_key(pool: PgPool) {
     let app = setup(pool.clone()).await;
     let token = app.user_token("alice").await;
@@ -298,7 +298,7 @@ async fn remove_app(app: &TestApp, token: &str) -> common::Response {
     .await
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn removing_the_app_needs_a_second_factor_and_ends_the_other_sessions(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -341,7 +341,7 @@ async fn removing_the_app_needs_a_second_factor_and_ends_the_other_sessions(pool
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_sign_in_with_the_second_factor_counts_for_changing_the_password(pool: PgPool) {
     let app = setup(pool.clone()).await;
     let token = app.user_token("alice").await;
@@ -380,7 +380,7 @@ async fn a_sign_in_with_the_second_factor_counts_for_changing_the_password(pool:
     assert_eq!(changed.status, StatusCode::NO_CONTENT, "{}", changed.json());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn without_the_key_no_app_can_be_added(pool: PgPool) {
     let app = setup_with(pool, |auth| auth.with_secrets_key(None)).await;
     let token = app.user_token("alice").await;
@@ -391,7 +391,7 @@ async fn without_the_key_no_app_can_be_added(pool: PgPool) {
     assert_eq!(problem(&refused), "secrets-key-missing");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn removing_the_app_or_an_administrators_reset_signs_in_with_the_password_again(
     pool: PgPool,
 ) {
@@ -452,7 +452,7 @@ async fn removing_the_app_or_an_administrators_reset_signs_in_with_the_password_
     assert_eq!(listed(&accounts), json!(false));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_waiting_sign_in_finishes_only_on_its_own_site(pool: PgPool) {
     let (a, b) = setup_two_tenants(pool).await;
     let token = a.user_token("alice").await;

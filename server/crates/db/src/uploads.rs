@@ -48,7 +48,7 @@ macro_rules! upload_columns {
 
 impl Db {
     pub async fn create_upload(&self, owner: UserId, new: NewUpload) -> Result<Upload, DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         let mut users = vec![owner];
         if let Some(item) = new.transfer_item_id {
             users.extend(
@@ -96,7 +96,7 @@ impl Db {
         ))
         .bind(id)
         .bind(owner)
-        .fetch_one(self.pool())
+        .fetch_one(self.pg()?)
         .await?;
         Ok(upload)
     }
@@ -114,7 +114,7 @@ impl Db {
         ))
         .bind(owner)
         .bind(device)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(uploads)
     }
@@ -122,7 +122,7 @@ impl Db {
     pub async fn touch_upload(&self, id: Uuid) -> Result<(), DbError> {
         sqlx::query("UPDATE uploads SET updated_at = now() WHERE id = $1")
             .bind(id)
-            .execute(self.pool())
+            .execute(self.pg()?)
             .await?;
         Ok(())
     }
@@ -130,14 +130,14 @@ impl Db {
     pub async fn delete_upload(&self, id: Uuid) -> Result<(), DbError> {
         sqlx::query("DELETE FROM uploads WHERE id = $1")
             .bind(id)
-            .execute(self.pool())
+            .execute(self.pg()?)
             .await?;
         Ok(())
     }
 
     pub async fn upload_ids(&self) -> Result<Vec<Uuid>, DbError> {
         let ids = sqlx::query_scalar::<_, Uuid>("SELECT id FROM uploads")
-            .fetch_all(self.pool())
+            .fetch_all(self.pg()?)
             .await?;
         Ok(ids)
     }
@@ -146,7 +146,7 @@ impl Db {
         let ids =
             sqlx::query_scalar::<_, Uuid>("DELETE FROM uploads WHERE updated_at < $1 RETURNING id")
                 .bind(before)
-                .fetch_all(self.pool())
+                .fetch_all(self.pg()?)
                 .await?;
         Ok(ids)
     }
@@ -173,7 +173,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn uploads_are_scoped_to_their_owner(pool: sqlx::PgPool) {
         let db = Db::from_pool(pool);
         let alice = db
@@ -197,7 +197,7 @@ mod tests {
         ));
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn uploads_can_be_listed_by_device(pool: sqlx::PgPool) {
         let db = Db::from_pool(pool);
         let alice = db
@@ -240,7 +240,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn invalid_names_are_rejected(pool: sqlx::PgPool) {
         let db = Db::from_pool(pool);
         let alice = db
@@ -254,7 +254,7 @@ mod tests {
         ));
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn only_stale_uploads_expire(pool: sqlx::PgPool) {
         let db = Db::from_pool(pool);
         let alice = db

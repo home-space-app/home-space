@@ -40,7 +40,7 @@ fn new_share(token: &str) -> NewShareLink<'_> {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_node_inside_a_shared_folder_is_reachable(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -60,7 +60,7 @@ async fn a_node_inside_a_shared_folder_is_reachable(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_sibling_of_a_shared_folder_is_not_reachable(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -81,7 +81,7 @@ async fn a_sibling_of_a_shared_folder_is_not_reachable(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn another_users_node_cannot_be_shared(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -94,7 +94,7 @@ async fn another_users_node_cannot_be_shared(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn changing_the_password_raises_its_version(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -121,7 +121,7 @@ async fn changing_the_password_raises_its_version(pool: PgPool) {
     assert_eq!(updated.password_version, share.password_version + 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_new_link_only_reads(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -140,7 +140,7 @@ async fn a_new_link_only_reads(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn changing_the_expiry_keeps_the_password(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -173,7 +173,7 @@ async fn changing_the_expiry_keeps_the_password(pool: PgPool) {
     assert!(updated.expires_at.is_some());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn deleting_a_share_removes_its_link(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -196,7 +196,7 @@ fn new_user_share() -> NewUserShare {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_share_with_users_only_reads_and_has_no_link(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -215,7 +215,7 @@ async fn a_share_with_users_only_reads_and_has_no_link(pool: PgPool) {
     assert_eq!(only[0].permission, SharePermission::Read);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_share_cannot_be_for_its_owner(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -227,7 +227,7 @@ async fn a_share_cannot_be_for_its_owner(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_share_cannot_be_for_an_unknown_user(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -240,7 +240,7 @@ async fn a_share_cannot_be_for_an_unknown_user(pool: PgPool) {
     assert!(db.owned_shares(alice, None).await.expect("list").is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn shares_stay_within_their_tenant(pool: PgPool) {
     let db = Db::from_pool(pool);
     let other = crate::tenants::add_test_tenant(&db).await;
@@ -295,7 +295,7 @@ async fn shares_stay_within_their_tenant(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn changing_recipients_keeps_when_the_others_were_added(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -330,7 +330,7 @@ async fn changing_recipients_keeps_when_the_others_were_added(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn the_owner_lists_links_and_shares_with_users(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;

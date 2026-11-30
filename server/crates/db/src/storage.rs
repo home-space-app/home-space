@@ -71,7 +71,7 @@ impl Db {
             " FROM users u WHERE u.id = $1"
         ))
         .bind(user)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(usage.unwrap_or_default())
     }
@@ -92,7 +92,7 @@ impl Db {
         ))
         .bind(user)
         .bind(except)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(usage)
     }
@@ -105,18 +105,18 @@ impl Db {
             " FROM users u WHERE u.tenant_id = $1 ORDER BY u.username"
         ))
         .bind(tenant)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(users)
     }
 
     pub async fn database_info(&self) -> Result<DatabaseInfo, DbError> {
         let version: String = sqlx::query_scalar("SHOW server_version")
-            .fetch_one(self.pool())
+            .fetch_one(self.pg()?)
             .await?;
         let migrations: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations WHERE success")
-                .fetch_one(self.pool())
+                .fetch_one(self.pg()?)
                 .await?;
         let version = version.split_whitespace().next().unwrap_or_default();
         Ok(DatabaseInfo {

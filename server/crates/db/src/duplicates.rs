@@ -41,7 +41,7 @@ impl Db {
              ORDER BY n.sha256, n.created_at, n.id"
         ))
         .bind(owner)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(nodes)
     }
@@ -66,7 +66,7 @@ impl Db {
             " ORDER BY n.id, src.id, fv.version DESC"
         ))
         .bind(owner)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(rows)
     }
@@ -81,7 +81,7 @@ impl Db {
         ))
         .bind(owner)
         .bind(ids)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(nodes)
     }

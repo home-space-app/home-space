@@ -22,7 +22,7 @@ impl Db {
         ))
         .bind(token_hash)
         .bind(tenant)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(token)
     }
@@ -32,7 +32,7 @@ impl Db {
             "UPDATE refresh_tokens SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL",
         )
         .bind(id)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(updated.rows_affected() == 1)
     }

@@ -47,7 +47,7 @@ impl Db {
         .bind(tenant)
         .bind(user)
         .bind(secret)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         if stored.rows_affected() == 0 {
             return Err(DbError::Conflict);
@@ -60,7 +60,7 @@ impl Db {
             "SELECT secret, last_step, confirmed_at FROM user_totp WHERE user_id = $1",
         )
         .bind(user)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(totp)
     }
@@ -72,7 +72,7 @@ impl Db {
         step: i64,
         recovery_codes: &[Vec<u8>],
     ) -> Result<bool, DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         let confirmed = sqlx::query(
             "UPDATE user_totp SET confirmed_at = now(), last_step = $2 \
              WHERE user_id = $1 AND confirmed_at IS NULL AND last_step < $2",
@@ -99,7 +99,7 @@ impl Db {
         )
         .bind(user)
         .bind(step)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(accepted.rows_affected() == 1)
     }
@@ -110,7 +110,7 @@ impl Db {
         user: UserId,
         codes: &[Vec<u8>],
     ) -> Result<(), DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         replace_codes(&mut tx, tenant, user, codes).await?;
         tx.commit().await?;
         Ok(())
@@ -123,7 +123,7 @@ impl Db {
         )
         .bind(user)
         .bind(hash)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(used.rows_affected() == 1)
     }
@@ -137,13 +137,13 @@ impl Db {
                 WHERE user_id = $1 AND used_at IS NULL) AS recovery_codes_left",
         )
         .bind(user)
-        .fetch_one(self.pool())
+        .fetch_one(self.pg()?)
         .await?;
         Ok(state)
     }
 
     pub async fn remove_totp(&self, user: UserId) -> Result<(), DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         sqlx::query("DELETE FROM user_totp WHERE user_id = $1")
             .bind(user)
             .execute(&mut *tx)
@@ -160,7 +160,7 @@ impl Db {
         tenant: TenantId,
         user: UserId,
     ) -> Result<(), DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         let exists: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND tenant_id = $2)",
         )
@@ -195,7 +195,7 @@ impl Db {
         .bind(tenant)
         .bind(user)
         .bind(expires_at)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(())
     }
@@ -212,7 +212,7 @@ impl Db {
         )
         .bind(tenant)
         .bind(token_hash)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(pending)
     }
@@ -226,7 +226,7 @@ impl Db {
              RETURNING attempts",
         )
         .bind(token_hash)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(attempts)
     }
@@ -244,7 +244,7 @@ impl Db {
         .bind(token_hash)
         .bind(origin)
         .bind(state)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(())
     }
@@ -252,7 +252,7 @@ impl Db {
     pub async fn take_pending_login(&self, token_hash: &[u8]) -> Result<bool, DbError> {
         let taken = sqlx::query("DELETE FROM pending_logins WHERE token_hash = $1")
             .bind(token_hash)
-            .execute(self.pool())
+            .execute(self.pg()?)
             .await?;
         Ok(taken.rows_affected() == 1)
     }

@@ -1,18 +1,33 @@
-use sqlx::PgConnection;
+use sqlx::{PgConnection, SqliteConnection};
 use uuid::Uuid;
 
-use crate::{Db, DbError, Node, NodeId, UserId};
+use crate::{Db, DbError, Node, NodeId, UserId, backend::Either, params::IdList};
 
 pub const FOLDER_MIME: &str = "inode/directory";
 
-macro_rules! node_columns {
+macro_rules! folder_exists {
     () => {
-        "id, owner_id, parent_id, kind, name, size, sha256, mime, version, created_at, updated_at, \
-         edited_on"
+        concat!(
+            "SELECT EXISTS (SELECT 1 FROM nodes \
+             WHERE id = $1 AND owner_id = $2 AND kind = 'folder' AND ",
+            visible!("nodes"),
+            ")"
+        )
+    };
+}
+
+macro_rules! file_versions_of {
+    ($backend:ident) => {
+        concat!(
+            "SELECT id FROM file_versions WHERE owner_id = $1 AND node_id ",
+            in_ids!($backend, "$2")
+        )
     };
 }
 
 mod locks;
+#[cfg(test)]
+mod tests;
 mod types;
 mod writes;
 pub use types::{DeletedNodes, NewContent, NewNode, NodeProperties};
@@ -21,10 +36,10 @@ pub use writes::FileState;
 impl Db {
     pub async fn create_node(&self, owner: UserId, new: NewNode) -> Result<Node, DbError> {
         let mut tx = self.begin().await?;
-        require_folder(&mut tx, owner, new.parent_id).await?;
-        let node = sqlx::query_as::<_, Node>(concat!(
-            "INSERT INTO nodes (id, owner_id, parent_id, kind, name, size, sha256, mime) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ",
+        require_folder(tx.conn(), owner, new.parent_id).await?;
+        let node = on_backend!(tx.conn(), |conn| sqlx::query_as::<_, Node>(concat!(
+            "INSERT INTO nodes (id, owner_id, parent_id, kind, name, size, sha256, mime, \
+             edited_on) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING ",
             node_columns!(),
             ""
         ))
@@ -36,23 +51,26 @@ impl Db {
         .bind(new.size)
         .bind(new.sha256)
         .bind(new.mime)
-        .fetch_one(&mut *tx)
-        .await?;
+        .bind(self.device)
+        .fetch_one(conn)
+        .await)?;
         tx.commit().await?;
         Ok(node)
     }
 
     pub async fn get_node(&self, owner: UserId, id: NodeId) -> Result<Node, DbError> {
-        let node = sqlx::query_as::<_, Node>(concat!(
-            "SELECT ",
-            node_columns!(),
-            " FROM nodes WHERE id = $1 AND owner_id = $2 AND ",
-            visible!("nodes")
-        ))
+        let node = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<_, Node>(
+            concat!(
+                "SELECT ",
+                node_columns!(),
+                " FROM nodes WHERE id = $1 AND owner_id = $2 AND ",
+                visible!("nodes")
+            )
+        )
         .bind(id)
         .bind(owner)
-        .fetch_one(self.pool())
-        .await?;
+        .fetch_one(pool)
+        .await)?;
         Ok(node)
     }
 
@@ -62,41 +80,45 @@ impl Db {
         parent_id: Option<NodeId>,
     ) -> Result<Vec<Node>, DbError> {
         self.require_folder(owner, parent_id).await?;
-        let nodes = sqlx::query_as::<_, Node>(concat!(
-            "SELECT ",
-            node_columns!(),
-            " FROM nodes \
-             WHERE owner_id = $1 AND parent_id IS NOT DISTINCT FROM $2 AND ",
-            visible!("nodes"),
-            " ORDER BY kind, name"
-        ))
+        let nodes = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<_, Node>(
+            concat!(
+                "SELECT ",
+                node_columns!(),
+                " FROM nodes \
+                 WHERE owner_id = $1 AND parent_id IS NOT DISTINCT FROM $2 AND ",
+                visible!("nodes"),
+                " ORDER BY kind, name"
+            )
+        )
         .bind(owner)
         .bind(parent_id)
-        .fetch_all(self.pool())
-        .await?;
+        .fetch_all(pool)
+        .await)?;
         Ok(nodes)
     }
 
     pub async fn list_ancestors(&self, owner: UserId, id: NodeId) -> Result<Vec<Node>, DbError> {
         let node = self.get_node(owner, id).await?;
-        let ancestors = sqlx::query_as::<_, Node>(concat!(
-            "WITH RECURSIVE chain AS ( \
-                 SELECT ",
-            node_columns!(),
-            ", 1 AS depth FROM nodes WHERE id = $1 AND owner_id = $2 \
-                 UNION ALL \
-                 SELECT ",
-            "n.id, n.owner_id, n.parent_id, n.kind, n.name, n.size, n.sha256, n.mime, \
-                 n.version, n.created_at, n.updated_at, n.edited_on, c.depth + 1 \
-                 FROM nodes n JOIN chain c ON n.id = c.parent_id AND n.owner_id = $2 \
-             ) SELECT ",
-            node_columns!(),
-            " FROM chain ORDER BY depth DESC"
-        ))
+        let ancestors = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<_, Node>(
+            concat!(
+                "WITH RECURSIVE chain AS ( \
+                     SELECT ",
+                node_columns!(),
+                ", 1 AS depth FROM nodes WHERE id = $1 AND owner_id = $2 \
+                     UNION ALL \
+                     SELECT ",
+                "n.id, n.owner_id, n.parent_id, n.kind, n.name, n.size, n.sha256, n.mime, \
+                     n.version, n.created_at, n.updated_at, n.edited_on, c.depth + 1 \
+                     FROM nodes n JOIN chain c ON n.id = c.parent_id AND n.owner_id = $2 \
+                 ) SELECT ",
+                node_columns!(),
+                " FROM chain ORDER BY depth DESC"
+            )
+        )
         .bind(node.parent_id)
         .bind(owner)
-        .fetch_all(self.pool())
-        .await?;
+        .fetch_all(pool)
+        .await)?;
         Ok(ancestors)
     }
 
@@ -106,18 +128,21 @@ impl Db {
         id: NodeId,
     ) -> Result<NodeProperties, DbError> {
         self.get_node(owner, id).await?;
-        let properties = sqlx::query_as::<_, NodeProperties>(
+        let properties = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<
+            _,
+            NodeProperties,
+        >(
             "SELECT source_device FROM node_properties WHERE node_id = $1",
         )
         .bind(id)
-        .fetch_optional(self.pool())
-        .await?;
+        .fetch_optional(pool)
+        .await)?;
         Ok(properties.unwrap_or_default())
     }
 
     pub async fn delete_node(&self, owner: UserId, id: NodeId) -> Result<DeletedNodes, DbError> {
         let mut tx = self.begin().await?;
-        let files = sqlx::query_scalar::<_, NodeId>(
+        let files = on_backend!(tx.conn(), |conn| sqlx::query_scalar::<_, NodeId>(
             "WITH RECURSIVE subtree AS ( \
                  SELECT id, kind FROM nodes WHERE id = $1 AND owner_id = $2 \
                  UNION ALL \
@@ -126,21 +151,27 @@ impl Db {
         )
         .bind(id)
         .bind(owner)
-        .fetch_all(&mut *tx)
-        .await?;
-        let versions = sqlx::query_scalar::<_, Uuid>(
-            "SELECT id FROM file_versions WHERE owner_id = $1 AND node_id = ANY($2)",
+        .fetch_all(conn)
+        .await)?;
+        let versions = on_backend!(
+            tx.conn(),
+            postgres: file_versions_of!(postgres),
+            sqlite: file_versions_of!(sqlite),
+            |conn, sql| sqlx::query_scalar::<_, Uuid>(sql)
+                .bind(owner)
+                .bind(files.iter().collect::<IdList>())
+                .fetch_all(conn)
+                .await
+        )?;
+        let deleted = on_backend!(tx.conn(), |conn| sqlx::query(
+            "DELETE FROM nodes WHERE id = $1 AND owner_id = $2"
         )
+        .bind(id)
         .bind(owner)
-        .bind(files.iter().map(|file| file.0).collect::<Vec<_>>())
-        .fetch_all(&mut *tx)
-        .await?;
-        let deleted = sqlx::query("DELETE FROM nodes WHERE id = $1 AND owner_id = $2")
-            .bind(id)
-            .bind(owner)
-            .execute(&mut *tx)
-            .await?;
-        if deleted.rows_affected() == 0 {
+        .execute(conn)
+        .await
+        .map(|done| done.rows_affected()))?;
+        if deleted == 0 {
             return Err(DbError::NotFound);
         }
         tx.commit().await?;
@@ -148,34 +179,40 @@ impl Db {
     }
 
     async fn require_folder(&self, owner: UserId, id: Option<NodeId>) -> Result<(), DbError> {
-        let mut conn = self.pool().acquire().await?;
-        require_folder(&mut conn, owner, id).await
+        let Some(id) = id else {
+            return Ok(());
+        };
+        let exists = on_backend!(self.backend.reader(), |pool| sqlx::query_scalar::<_, bool>(
+            folder_exists!()
+        )
+        .bind(id)
+        .bind(owner)
+        .fetch_one(pool)
+        .await)?;
+        found(exists)
     }
 }
 
 pub(crate) async fn require_folder(
-    conn: &mut PgConnection,
+    conn: Either<&mut PgConnection, &mut SqliteConnection>,
     owner: UserId,
     id: Option<NodeId>,
 ) -> Result<(), DbError> {
-    match id {
-        None => Ok(()),
-        Some(id) => {
-            let exists = sqlx::query_scalar::<_, bool>(concat!(
-                "SELECT EXISTS (SELECT 1 FROM nodes \
-                 WHERE id = $1 AND owner_id = $2 AND kind = 'folder' AND ",
-                visible!("nodes"),
-                ")"
-            ))
-            .bind(id)
-            .bind(owner)
-            .fetch_one(conn)
-            .await?;
-            if exists {
-                Ok(())
-            } else {
-                Err(DbError::NotFound)
-            }
-        }
+    let Some(id) = id else {
+        return Ok(());
+    };
+    let exists = on_backend!(conn, |conn| sqlx::query_scalar::<_, bool>(folder_exists!())
+        .bind(id)
+        .bind(owner)
+        .fetch_one(conn)
+        .await)?;
+    found(exists)
+}
+
+fn found(exists: bool) -> Result<(), DbError> {
+    if exists {
+        Ok(())
+    } else {
+        Err(DbError::NotFound)
     }
 }

@@ -36,7 +36,7 @@ fn access(response: &common::Response) -> String {
     body["access_token"].as_str().expect("token").to_owned()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn changing_keeps_this_session_and_ends_the_others(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -57,7 +57,7 @@ async fn changing_keeps_this_session_and_ends_the_others(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_wrong_current_password_changes_nothing(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -71,7 +71,7 @@ async fn a_wrong_current_password_changes_nothing(pool: PgPool) {
     assert_eq!(login(&app, "alice", PASSWORD).await.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_short_new_password_is_refused(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -81,7 +81,7 @@ async fn a_short_new_password_is_refused(pool: PgPool) {
     assert_eq!(login(&app, "alice", PASSWORD).await.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn guessing_the_current_password_is_throttled(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -98,7 +98,7 @@ async fn guessing_the_current_password_is_throttled(pool: PgPool) {
     assert_eq!(login(&app, "alice", PASSWORD).await.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn changing_needs_a_session(pool: PgPool) {
     let app = setup(pool).await;
     let response = app
@@ -124,7 +124,7 @@ async fn reauthenticate(app: &TestApp, token: Option<&str>, password: &str) -> c
     .await
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn confirming_takes_the_current_password_and_keeps_the_session(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;

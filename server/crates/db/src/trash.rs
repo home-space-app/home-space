@@ -29,7 +29,7 @@ pub struct TrashedNode {
 
 impl Db {
     pub async fn special_folders(&self, owner: UserId) -> Result<SpecialFolders, DbError> {
-        let mut conn = self.pool().acquire().await?;
+        let mut conn = self.pg()?.acquire().await?;
         special_folders(&mut conn, owner).await
     }
 
@@ -43,20 +43,20 @@ impl Db {
              ORDER BY n.trashed_at DESC, t.original_path, n.id"
         ))
         .bind(owner)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(items)
     }
 
     pub async fn empty_trash(&self, owner: UserId) -> Result<DeletedNodes, DbError> {
-        let mut tx = self.begin().await?;
+        let mut tx = self.begin_pg().await?;
         let deleted = delete_binned(&mut tx, owner, None).await?;
         tx.commit().await?;
         Ok(deleted)
     }
 
     pub async fn purge_trashed(&self, owner: UserId, id: NodeId) -> Result<DeletedNodes, DbError> {
-        let mut tx = self.begin().await?;
+        let mut tx = self.begin_pg().await?;
         let deleted = delete_binned(&mut tx, owner, Some(id)).await?;
         if deleted.files.is_empty() {
             return Err(DbError::NotFound);
@@ -68,7 +68,7 @@ impl Db {
 
 impl Tx {
     pub async fn special_folders(&mut self) -> Result<SpecialFolders, DbError> {
-        special_folders(&mut self.conn, self.owner).await
+        special_folders(self.conn.postgres()?, self.owner).await
     }
 
     pub async fn bin(
@@ -76,12 +76,12 @@ impl Tx {
         node: &Node,
         trash_id: NodeId,
     ) -> Result<(Vec<Node>, DeletedNodes), DbError> {
-        let purged = purge_protected_files(&mut self.conn, self.owner, node.id).await?;
-        let binned = bin_subtree(&mut self.conn, self.owner, node, trash_id).await?;
+        let purged = purge_protected_files(self.conn.postgres()?, self.owner, node.id).await?;
+        let binned = bin_subtree(self.conn.postgres()?, self.owner, node, trash_id).await?;
         sqlx::query("DELETE FROM nodes WHERE id = $1 AND owner_id = $2 AND kind = 'folder'")
             .bind(node.id)
             .bind(self.owner)
-            .execute(&mut *self.conn)
+            .execute(self.conn.postgres()?)
             .await?;
         Ok((binned, purged))
     }
@@ -98,7 +98,7 @@ impl Tx {
         ))
         .bind(&unique)
         .bind(self.owner)
-        .fetch_one(&mut *self.conn)
+        .fetch_one(self.conn.postgres()?)
         .await?;
         if usize::try_from(known).ok() != Some(unique.len()) {
             return Err(DbError::NotFound);
@@ -114,7 +114,7 @@ impl Tx {
         ))
         .bind(&unique)
         .bind(self.owner)
-        .fetch_all(&mut *self.conn)
+        .fetch_all(self.conn.postgres()?)
         .await?;
         Ok(binned)
     }
@@ -126,7 +126,7 @@ impl Tx {
         )
         .bind(ids.iter().map(|id| id.0).collect::<Vec<Uuid>>())
         .bind(self.owner)
-        .execute(&mut *self.conn)
+        .execute(self.conn.postgres()?)
         .await?;
         Ok(())
     }
@@ -304,7 +304,7 @@ mod tests {
         tx.commit().await.expect("commit");
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn users_get_a_hidden_trash_folder_named_after_its_id(pool: PgPool) {
         let db = Db::from_pool(pool);
         let alice = db
@@ -315,7 +315,7 @@ mod tests {
         let folders = db.special_folders(alice).await.expect("folders");
         let name = sqlx::query_scalar::<_, String>("SELECT name FROM nodes WHERE id = $1")
             .bind(folders.trash_id)
-            .fetch_one(db.pool())
+            .fetch_one(db.pg().expect("postgres"))
             .await
             .expect("name");
         assert_eq!(name, format!(".recycle-bin-{}", folders.trash_id));
@@ -326,7 +326,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn deleting_a_user_removes_their_nodes_and_special_folders(pool: PgPool) {
         let db = Db::from_pool(pool);
         let alice = db
@@ -346,25 +346,25 @@ mod tests {
 
         sqlx::query("DELETE FROM users WHERE id = $1")
             .bind(alice)
-            .execute(db.pool())
+            .execute(db.pg().expect("postgres"))
             .await
             .expect("delete user");
 
         let left = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM nodes WHERE owner_id = $1")
             .bind(alice)
-            .fetch_one(db.pool())
+            .fetch_one(db.pg().expect("postgres"))
             .await
             .expect("count");
         assert_eq!(left, 0);
         let entries = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM trash_entries")
-            .fetch_one(db.pool())
+            .fetch_one(db.pg().expect("postgres"))
             .await
             .expect("count");
         assert_eq!(entries, 0);
         assert!(db.special_folders(bob).await.is_ok());
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn trashing_removes_the_search_entries_and_restoring_allows_reindexing(pool: PgPool) {
         let db = Db::from_pool(pool);
         let alice = db

@@ -107,7 +107,7 @@ fn problem_type(response: &Response) -> String {
         .to_owned()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_app_signs_in_through_the_web_page(pool: PgPool) {
     let (app, _web) = web_app(pool).await;
     let web_token = app.user_token("alice").await;
@@ -141,7 +141,7 @@ async fn an_app_signs_in_through_the_web_page(pool: PgPool) {
     assert_eq!(me.json()["username"], "alice");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_code_works_once_and_only_with_its_verifier(pool: PgPool) {
     let (app, _web) = web_app(pool).await;
     let token = app.user_token("alice").await;
@@ -164,7 +164,7 @@ async fn a_code_works_once_and_only_with_its_verifier(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_flow_is_answered_only_once(pool: PgPool) {
     let (app, _web) = web_app(pool).await;
     let token = app.user_token("alice").await;
@@ -191,7 +191,7 @@ async fn a_flow_is_answered_only_once(pool: PgPool) {
     assert_eq!(problem_type(&shown), "login-expired");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn answering_needs_a_signed_in_user(pool: PgPool) {
     let (app, _web) = web_app(pool).await;
     let flow = start(&app, LOOPBACK).await;
@@ -209,7 +209,7 @@ async fn answering_needs_a_signed_in_user(pool: PgPool) {
     assert_eq!(approved.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn only_app_redirects_and_s256_challenges_start(pool: PgPool) {
     let (app, _web) = web_app(pool).await;
     for redirect in [
@@ -228,7 +228,7 @@ async fn only_app_redirects_and_s256_challenges_start(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_redirect_is_taken_only_short_and_as_written(pool: PgPool) {
     let (app, _web) = web_app(pool).await;
     let padded = format!("http://127.0.0.1:{}54321/callback", "0".repeat(10_000));
@@ -248,7 +248,7 @@ async fn a_redirect_is_taken_only_short_and_as_written(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn one_address_may_start_only_so_many_sign_ins(pool: PgPool) {
     let (app, _web) = web_app(pool).await;
     let start_from = |address: &'static str| {
@@ -280,7 +280,7 @@ async fn one_address_may_start_only_so_many_sign_ins(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn without_the_web_client_apps_cannot_start(pool: PgPool) {
     let app = setup(pool).await;
     let response = get(&app, &start_uri(LOOPBACK, &challenge()), None).await;
@@ -291,7 +291,7 @@ async fn without_the_web_client_apps_cannot_start(pool: PgPool) {
     assert_eq!(providers["browser_login"], Value::Bool(false));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn providers_announce_browser_sign_in_with_the_web_client(pool: PgPool) {
     let (app, _web) = web_app(pool).await;
     let providers = get(&app, "/api/v1/auth/providers", None).await.json();
@@ -302,7 +302,7 @@ async fn providers_announce_browser_sign_in_with_the_web_client(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_older_app_signs_in_on_the_web_page_through_its_provider_button(pool: PgPool) {
     let (app, _web) = web_app(pool).await;
     let token = app.user_token("alice").await;
@@ -346,7 +346,7 @@ async fn an_older_app_signs_in_on_the_web_page_through_its_provider_button(pool:
     assert_eq!(me.json()["username"], "alice");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_disabled_user_cannot_let_an_app_in(pool: PgPool) {
     let (app, _web) = web_app(pool).await;
     let token = app.user_token("alice").await;
@@ -360,7 +360,7 @@ async fn a_disabled_user_cannot_let_an_app_in(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_flow_belongs_to_the_tenant_it_was_started_on(pool: PgPool) {
     let (a, b) = setup_two_tenants(pool).await;
     let web = tempfile::tempdir().expect("tempdir");

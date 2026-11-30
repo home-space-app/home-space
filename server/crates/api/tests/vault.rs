@@ -162,7 +162,7 @@ async fn sign_in_long_ago(pool: &PgPool) {
         .expect("backdate");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_folder_key_unlocks_the_vault_and_locks_folders(pool: PgPool) {
     let app = setup(pool.clone()).await;
     let token = app.user_token("alice").await;
@@ -256,7 +256,7 @@ async fn a_folder_key_unlocks_the_vault_and_locks_folders(pool: PgPool) {
     assert_eq!(vault["unlockers"][0]["kind"], "recovery");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_administrators_reset_of_second_factors_keeps_the_vault(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -297,7 +297,7 @@ async fn an_administrators_reset_of_second_factors_keeps_the_vault(pool: PgPool)
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn rotation_needs_the_current_epoch_and_every_folder(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -375,7 +375,7 @@ fn device(credential_id: &[u8], epoch: i32) -> Value {
     })
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_phone_opens_the_vault_beside_a_key_and_is_shown_only_to_who_asks(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -455,7 +455,7 @@ async fn a_phone_opens_the_vault_beside_a_key_and_is_shown_only_to_who_asks(pool
     assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.json());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_folder_needs_a_whole_lock_and_is_protected_once(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -507,7 +507,7 @@ async fn a_folder_needs_a_whole_lock_and_is_protected_once(pool: PgPool) {
     assert_eq!(app.get("/api/v1/protected", &bob).await.json(), json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_folder_with_content_is_protecting_until_the_client_has_replaced_it(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -536,7 +536,7 @@ async fn a_folder_with_content_is_protecting_until_the_client_has_replaced_it(po
     assert_eq!(app.get("/api/v1/protected", &token).await.json(), json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn protection_changes_are_announced_to_the_owner(pool: PgPool) {
     use protocol::{Event, ProtectionState};
 
@@ -572,7 +572,7 @@ async fn protection_changes_are_announced_to_the_owner(pool: PgPool) {
     assert_eq!(changes(), [None]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn changing_what_unlocks_needs_a_recent_sign_in(pool: PgPool) {
     let app = setup(pool.clone()).await;
     let token = app.user_token("alice").await;
@@ -649,7 +649,7 @@ fn names_of(listing: &Value) -> Vec<&str> {
         .collect()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_password_folder_keeps_only_what_the_client_wrapped(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -688,7 +688,7 @@ async fn a_password_folder_keeps_only_what_the_client_wrapped(pool: PgPool) {
     assert_eq!(unlock.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_password_lock_needs_its_parameters_within_bounds(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -725,7 +725,7 @@ async fn a_password_lock_needs_its_parameters_within_bounds(pool: PgPool) {
     assert_eq!(app.get("/api/v1/protected", &token).await.json(), json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_password_folder_takes_a_new_wrap_and_keeps_its_recovery_key(pool: PgPool) {
     let app = setup(pool.clone()).await;
     let token = app.user_token("alice").await;
@@ -782,7 +782,7 @@ async fn a_password_folder_takes_a_new_wrap_and_keeps_its_recovery_key(pool: PgP
     assert_eq!(problem(&stale), "reauthentication-required");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_password_folder_with_content_is_protecting_until_the_client_has_replaced_it(
     pool: PgPool,
 ) {
@@ -802,7 +802,7 @@ async fn a_password_folder_with_content_is_protecting_until_the_client_has_repla
     assert_eq!(app.get("/api/v1/protected", &token).await.json(), json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn nothing_moves_across_the_edge_of_a_protected_folder(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -842,7 +842,7 @@ async fn nothing_moves_across_the_edge_of_a_protected_folder(pool: PgPool) {
     assert_eq!(whole.status, StatusCode::OK, "{}", whole.json());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn nothing_lands_unencrypted_or_renumbered_in_a_protected_folder(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -893,7 +893,7 @@ async fn id_in(app: &TestApp, token: &str, parent: &str, name: &str) -> String {
     made.json()["id"].as_str().expect("id").to_owned()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn password_folders_stay_out_of_search_duplicates_shares_and_transfers(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -966,7 +966,7 @@ async fn password_folders_stay_out_of_search_duplicates_shares_and_transfers(poo
     assert_eq!(problem(&sent), "protected", "{}", sent.json());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn deleting_in_a_password_folder_skips_the_recycle_bin(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -992,7 +992,7 @@ async fn deleting_in_a_password_folder_skips_the_recycle_bin(pool: PgPool) {
     assert_eq!(app.get("/api/v1/protected", &token).await.json(), json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn deleting_in_a_security_key_folder_skips_the_recycle_bin(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -1064,7 +1064,7 @@ async fn upload_resumable(
     .await
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn only_a_protected_folder_holds_names_as_long_as_sealed_ones(pool: PgPool) {
     use protocol::rules::{MAX_NODE_NAME_CHARS, MAX_SEALED_NODE_NAME_CHARS};
 

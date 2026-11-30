@@ -422,7 +422,7 @@ app's memory can also read what the user opens.)
 
 ### Schema
 
-In `server/migrations/0032_protected_folders.sql` (done):
+In `server/migrations/postgres/0032_protected_folders.sql` (done):
 
 - `vaults (user_id, epoch, created_at)`: one per user, created with the first unlocker. The
   epoch is bumped by every rotation; unlockers and security-key folder secrets are always

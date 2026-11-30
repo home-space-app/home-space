@@ -36,7 +36,7 @@ async fn sign_in(db: &Db, user: UserId) {
     .expect("session");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn the_first_check_is_recorded_only_for_the_key_that_opens_everything(pool: PgPool) {
     let db = Db::from_pool(pool);
     assert_eq!(
@@ -65,7 +65,7 @@ async fn the_first_check_is_recorded_only_for_the_key_that_opens_everything(pool
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_recorded_check_refuses_another_key_or_none(pool: PgPool) {
     let db = Db::from_pool(pool);
     assert_eq!(
@@ -82,7 +82,7 @@ async fn a_recorded_check_refuses_another_key_or_none(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn rotation_seals_everything_with_the_new_key_and_signs_everyone_out(pool: PgPool) {
     let db = Db::from_pool(pool.clone());
     let (old, new) = (key(OLD), key(NEW));
@@ -138,7 +138,7 @@ async fn rotation_seals_everything_with_the_new_key_and_signs_everyone_out(pool:
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn rotation_opens_with_the_old_previous_key_too(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -164,7 +164,7 @@ async fn rotation_opens_with_the_old_previous_key_too(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn rotation_refuses_a_current_key_that_is_not_the_checked_one(pool: PgPool) {
     let db = Db::from_pool(pool);
     check(&db, TENANT, Some(&key(OLD))).await.expect("check");

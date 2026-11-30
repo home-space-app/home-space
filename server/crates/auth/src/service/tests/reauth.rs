@@ -48,7 +48,7 @@ fn methods(result: Result<(), AuthError>) -> Vec<&'static str> {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_password_sign_in_is_remembered_as_one_just_now(pool: PgPool) {
     let auth = service(pool);
     let grant = signed_in(&auth, None).await;
@@ -58,7 +58,7 @@ async fn a_password_sign_in_is_remembered_as_one_just_now(pool: PgPool) {
     assert!(since < Duration::minutes(1), "{since}");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_sensitive_change_needs_a_recent_proof_which_the_password_gives(pool: PgPool) {
     let auth = service(pool.clone());
     let grant = signed_in(&auth, None).await;
@@ -86,7 +86,7 @@ async fn a_sensitive_change_needs_a_recent_proof_which_the_password_gives(pool: 
     assert_eq!(authentication(&auth, &grant).await.auth_methods, ["pwd"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn guessing_the_password_to_confirm_is_throttled_like_changing_it(pool: PgPool) {
     let auth = service(pool);
     let grant = signed_in(&auth, None).await;
@@ -106,7 +106,7 @@ async fn guessing_the_password_to_confirm_is_throttled_like_changing_it(pool: Pg
     assert!(matches!(blocked, Err(AuthError::TooManyAttempts { .. })));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn changing_the_password_counts_as_confirming(pool: PgPool) {
     let auth = service(pool.clone());
     let grant = signed_in(&auth, None).await;
@@ -119,7 +119,7 @@ async fn changing_the_password_counts_as_confirming(pool: PgPool) {
         .expect("recent");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_user_without_a_password_is_asked_to_sign_in_again(pool: PgPool) {
     let auth = service(pool.clone());
     let grant = signed_in(&auth, None).await;
@@ -143,7 +143,7 @@ async fn a_user_without_a_password_is_asked_to_sign_in_again(pool: PgPool) {
     assert!(matches!(confirm, Err(AuthError::NoPassword)), "{confirm:?}");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_extension_session_signed_in_as_its_app_did(pool: PgPool) {
     let auth = service(pool.clone());
     let app = signed_in(&auth, Some(&laptop())).await;
@@ -160,7 +160,7 @@ async fn an_extension_session_signed_in_as_its_app_did(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_app_let_in_from_the_browser_signed_in_as_the_browser_did(pool: PgPool) {
     let auth = service(pool.clone());
     let web = signed_in(&auth, None).await;
@@ -236,7 +236,7 @@ async fn age_second_factor(pool: &PgPool, grant: &Grant, minutes: i32) {
     .expect("age");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn without_a_second_factor_the_password_confirms_changing_how_one_signs_in(pool: PgPool) {
     let auth = service(pool.clone());
     let grant = signed_in(&auth, None).await;
@@ -257,7 +257,7 @@ async fn without_a_second_factor_the_password_confirms_changing_how_one_signs_in
         .expect("recent again");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn with_a_second_factor_changing_how_one_signs_in_needs_it(pool: PgPool) {
     let auth = service(pool.clone());
     let grant = signed_in(&auth, None).await;
@@ -300,7 +300,7 @@ async fn with_a_second_factor_changing_how_one_signs_in_needs_it(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_sign_in_with_the_second_factor_counts_for_ten_minutes(pool: PgPool) {
     let auth = service(pool.clone());
     let user = auth
@@ -323,7 +323,7 @@ async fn a_sign_in_with_the_second_factor_counts_for_ten_minutes(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn removing_a_key_ends_the_other_sessions(pool: PgPool) {
     let auth = service(pool);
     let user = auth

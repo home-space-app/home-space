@@ -1,7 +1,7 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{DEVICE_SETTING, DbError, FOLDER_MIME, NewContent, Node, NodeId, Tx};
+use crate::{DEVICE_SETTING, DbError, FOLDER_MIME, NewContent, Node, NodeId, Tx, params::DbTime};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileState {
@@ -20,9 +20,9 @@ impl Tx {
         name: &str,
     ) -> Result<Node, DbError> {
         self.require_folder(parent).await?;
-        let node = sqlx::query_as::<_, Node>(concat!(
-            "INSERT INTO nodes (id, owner_id, parent_id, kind, name, size, mime) \
-             VALUES ($1, $2, $3, 'folder', $4, 0, $5) RETURNING ",
+        let node = on_backend!(self.conn.conn(), |conn| sqlx::query_as::<_, Node>(concat!(
+            "INSERT INTO nodes (id, owner_id, parent_id, kind, name, size, mime, edited_on) \
+             VALUES ($1, $2, $3, 'folder', $4, 0, $5, $6) RETURNING ",
             node_columns!(),
             ""
         ))
@@ -31,8 +31,9 @@ impl Tx {
         .bind(parent)
         .bind(name)
         .bind(FOLDER_MIME)
-        .fetch_one(&mut *self.conn)
-        .await?;
+        .bind(self.device)
+        .fetch_one(conn)
+        .await)?;
         Ok(node)
     }
 
@@ -42,10 +43,10 @@ impl Tx {
         name: &str,
         content: &NewContent,
     ) -> Result<Node, DbError> {
-        let node = sqlx::query_as::<_, Node>(concat!(
-            "INSERT INTO nodes \
-             (id, owner_id, parent_id, kind, name, size, sha256, mime, updated_at) \
-             VALUES ($1, $2, $3, 'file', $4, $5, $6, $7, COALESCE($8, now())) RETURNING ",
+        let node = on_backend!(self.conn.conn(), |conn| sqlx::query_as::<_, Node>(concat!(
+            "INSERT INTO nodes (id, owner_id, parent_id, kind, name, size, sha256, mime, \
+             created_at, updated_at, edited_on) \
+             VALUES ($1, $2, $3, 'file', $4, $5, $6, $7, $8, COALESCE($9, $8), $10) RETURNING ",
             node_columns!(),
             ""
         ))
@@ -56,9 +57,11 @@ impl Tx {
         .bind(content.size)
         .bind(&content.sha256)
         .bind(&content.mime)
-        .bind(content.modified_at)
-        .fetch_one(&mut *self.conn)
-        .await?;
+        .bind(DbTime::now())
+        .bind(content.modified_at.map(DbTime))
+        .bind(self.device)
+        .fetch_one(conn)
+        .await)?;
         Ok(node)
     }
 
@@ -69,9 +72,9 @@ impl Tx {
         name: &str,
         touch: bool,
     ) -> Result<Node, DbError> {
-        let node = sqlx::query_as::<_, Node>(concat!(
+        let node = on_backend!(self.conn.conn(), |conn| sqlx::query_as::<_, Node>(concat!(
             "UPDATE nodes SET name = $3, parent_id = $4, trashed_at = NULL, \
-             updated_at = CASE WHEN $5 THEN now() ELSE updated_at END \
+             updated_at = CASE WHEN $5 THEN $6 ELSE updated_at END \
              WHERE id = $1 AND owner_id = $2 RETURNING ",
             node_columns!(),
             ""
@@ -81,8 +84,9 @@ impl Tx {
         .bind(name)
         .bind(parent)
         .bind(touch)
-        .fetch_one(&mut *self.conn)
-        .await?;
+        .bind(DbTime::now())
+        .fetch_one(conn)
+        .await)?;
         Ok(node)
     }
 
@@ -102,7 +106,7 @@ impl Tx {
         .bind(self.owner)
         .bind(created_at)
         .bind(updated_at)
-        .fetch_one(&mut *self.conn)
+        .fetch_one(self.conn.postgres()?)
         .await?;
         Ok(node)
     }
@@ -123,7 +127,7 @@ impl Tx {
         .bind(&file.mime)
         .bind(file.updated_at)
         .bind(file.edited_on)
-        .execute(&mut *self.conn)
+        .execute(self.conn.postgres()?)
         .await?;
         Ok(id)
     }
@@ -150,7 +154,7 @@ impl Tx {
         .bind(&content.mime)
         .bind(modified_at)
         .bind(DEVICE_SETTING)
-        .execute(&mut *self.conn)
+        .execute(self.conn.postgres()?)
         .await?;
         Ok(id)
     }
@@ -163,7 +167,7 @@ impl Tx {
         ))
         .bind(file)
         .bind(self.owner)
-        .fetch_one(&mut *self.conn)
+        .fetch_one(self.conn.postgres()?)
         .await?;
         Ok(node)
     }
@@ -185,7 +189,7 @@ impl Tx {
         .bind(&content.sha256)
         .bind(&content.mime)
         .bind(content.modified_at)
-        .fetch_one(&mut *self.conn)
+        .fetch_one(self.conn.postgres()?)
         .await?;
         Ok(node)
     }
@@ -205,12 +209,12 @@ impl Tx {
         .bind(self.owner)
         .bind(into)
         .bind(version_offset)
-        .execute(&mut *self.conn)
+        .execute(self.conn.postgres()?)
         .await?;
         sqlx::query("DELETE FROM nodes WHERE id = $1 AND owner_id = $2")
             .bind(source)
             .bind(self.owner)
-            .execute(&mut *self.conn)
+            .execute(self.conn.postgres()?)
             .await?;
         let node = sqlx::query_as::<_, Node>(concat!(
             "UPDATE nodes SET size = $3, sha256 = $4, mime = $5, version = $6, \
@@ -226,7 +230,7 @@ impl Tx {
         .bind(state.version)
         .bind(state.created_at)
         .bind(state.updated_at)
-        .fetch_one(&mut *self.conn)
+        .fetch_one(self.conn.postgres()?)
         .await?;
         Ok(node)
     }
@@ -238,7 +242,7 @@ impl Tx {
         )
         .bind(folder)
         .bind(self.owner)
-        .execute(&mut *self.conn)
+        .execute(self.conn.postgres()?)
         .await?;
         Ok(removed.rows_affected() > 0)
     }
@@ -253,7 +257,7 @@ impl Tx {
         .bind(file)
         .bind(self.owner)
         .bind(DEVICE_SETTING)
-        .execute(&mut *self.conn)
+        .execute(self.conn.postgres()?)
         .await?;
         Ok(())
     }

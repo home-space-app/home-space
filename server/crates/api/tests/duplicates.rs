@@ -37,7 +37,7 @@ fn names(files: &Value) -> Vec<&str> {
         .collect()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn groups_live_copies_with_their_locations(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -60,7 +60,7 @@ async fn groups_live_copies_with_their_locations(pool: PgPool) {
     assert_eq!(report["outdated"], json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn binned_copies_and_other_users_are_left_out(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -89,7 +89,7 @@ async fn binned_copies_and_other_users_are_left_out(pool: PgPool) {
     assert_eq!(report(&app, &alice).await["groups"], json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_file_holding_an_old_version_of_another_is_outdated(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -114,7 +114,7 @@ async fn a_file_holding_an_old_version_of_another_is_outdated(pool: PgPool) {
     assert_eq!(outdated[0]["version"], 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn requires_sign_in(pool: PgPool) {
     let app = setup(pool).await;
     let response = app

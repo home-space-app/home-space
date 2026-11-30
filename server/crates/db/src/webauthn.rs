@@ -75,7 +75,7 @@ impl Db {
         )
         .bind(user)
         .bind(new)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         handle.ok_or(DbError::NotFound)
     }
@@ -90,7 +90,7 @@ impl Db {
         )
         .bind(tenant)
         .bind(handle)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(user)
     }
@@ -105,7 +105,7 @@ impl Db {
              ORDER BY created_at, id"
         ))
         .bind(user)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(credentials)
     }
@@ -122,7 +122,7 @@ impl Db {
         ))
         .bind(tenant)
         .bind(credential_id)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(credential)
     }
@@ -138,7 +138,7 @@ impl Db {
         )
         .bind(tenant)
         .bind(rp_id)
-        .fetch_one(self.pool())
+        .fetch_one(self.pg()?)
         .await?;
         Ok(found)
     }
@@ -150,7 +150,7 @@ impl Db {
         credential: NewCredential<'_>,
         recovery_codes: &[Vec<u8>],
     ) -> Result<bool, DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
             .bind(user)
             .execute(&mut *tx)
@@ -197,7 +197,7 @@ impl Db {
                 .bind(user)
                 .bind(id)
                 .bind(name)
-                .execute(self.pool())
+                .execute(self.pg()?)
                 .await?;
         if renamed.rows_affected() == 0 {
             return Err(DbError::NotFound);
@@ -206,7 +206,7 @@ impl Db {
     }
 
     pub async fn remove_webauthn_credential(&self, user: UserId, id: Uuid) -> Result<(), DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         let removed = sqlx::query("DELETE FROM user_webauthn WHERE user_id = $1 AND id = $2")
             .bind(user)
             .bind(id)
@@ -237,7 +237,7 @@ impl Db {
         .bind(id)
         .bind(credential)
         .bind(i64::from(counter))
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(touched.rows_affected() == 1)
     }
@@ -258,7 +258,7 @@ impl Db {
         .bind(ceremony.origin)
         .bind(ceremony.state)
         .bind(ceremony.expires_at)
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(())
     }
@@ -277,7 +277,7 @@ impl Db {
         .bind(id)
         .bind(tenant)
         .bind(kinds)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(ceremony)
     }

@@ -33,7 +33,7 @@ impl Db {
         .bind(login.device_name.as_deref())
         .bind(expires_at)
         .bind(i64::from(max_pending))
-        .execute(self.pool())
+        .execute(self.pg()?)
         .await?;
         Ok(inserted.rows_affected() == 1)
     }
@@ -49,7 +49,7 @@ impl Db {
         )
         .bind(tenant)
         .bind(flow_hash)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(login)
     }
@@ -66,7 +66,7 @@ impl Db {
         )
         .bind(tenant)
         .bind(flow_hash)
-        .fetch_optional(self.pool())
+        .fetch_optional(self.pg()?)
         .await?;
         Ok(login)
     }
@@ -87,7 +87,7 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn a_browser_login_is_answered_once_and_only_on_its_tenant(pool: PgPool) {
         let db = Db::from_pool(pool);
         let other = crate::tenants::add_test_tenant(&db).await;
@@ -124,7 +124,7 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn an_expired_browser_login_is_gone_and_pruned(pool: PgPool) {
         let db = Db::from_pool(pool);
         let past = OffsetDateTime::now_utc() - Duration::seconds(1);
@@ -140,7 +140,7 @@ mod tests {
         assert_eq!(db.prune_sign_ins().await.expect("prune"), 1);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn a_tenant_has_only_so_many_browser_logins_waiting(pool: PgPool) {
         let db = Db::from_pool(pool);
         let other = crate::tenants::add_test_tenant(&db).await;
@@ -167,7 +167,7 @@ mod tests {
         assert!(insert(TenantId::DEFAULT, b"four", soon).await);
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn a_long_redirect_is_not_stored(pool: PgPool) {
         let db = Db::from_pool(pool);
         let soon = OffsetDateTime::now_utc() + Duration::minutes(10);

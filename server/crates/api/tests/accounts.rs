@@ -46,14 +46,14 @@ async fn delete(app: &TestApp, token: &str, uri: &str) -> (StatusCode, Value) {
     (response.status, response.json())
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn only_administrators_manage_accounts(pool: PgPool) {
     let app = setup(pool).await;
     let member = app.user_token("bob").await;
     assert_eq!(app.get(USERS, &member).await.status, StatusCode::FORBIDDEN);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_administrator_creates_an_account_with_a_quota(pool: PgPool) {
     let app = setup(pool).await;
     let token = admin(&app, "sam").await;
@@ -100,7 +100,7 @@ async fn an_administrator_creates_an_account_with_a_quota(pool: PgPool) {
     assert_eq!(taken.status, StatusCode::CONFLICT);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_quota_can_be_changed_and_removed(pool: PgPool) {
     let app = setup(pool).await;
     let token = admin(&app, "sam").await;
@@ -119,7 +119,7 @@ async fn a_quota_can_be_changed_and_removed(pool: PgPool) {
     assert_eq!(body["quota_bytes"], Value::Null);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_disabled_user_is_signed_out_and_cannot_sign_in(pool: PgPool) {
     let app = setup(pool).await;
     let token = admin(&app, "sam").await;
@@ -141,7 +141,7 @@ async fn a_disabled_user_is_signed_out_and_cannot_sign_in(pool: PgPool) {
     assert_eq!(login(&app, "guest", PASSWORD).await, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn administrators_cannot_lock_themselves_out(pool: PgPool) {
     let app = setup(pool).await;
     let token = admin(&app, "sam").await;
@@ -155,7 +155,7 @@ async fn administrators_cannot_lock_themselves_out(pool: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_administrator_sets_a_password_and_signs_the_user_out(pool: PgPool) {
     let app = setup(pool).await;
     let token = admin(&app, "sam").await;
@@ -180,7 +180,7 @@ async fn an_administrator_sets_a_password_and_signs_the_user_out(pool: PgPool) {
     assert_eq!(login(&app, "peter", NEW_PASSWORD).await, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_password_makes_a_provider_user_a_local_account(pool: PgPool) {
     let app = setup(pool.clone()).await;
     let token = admin(&app, "sam").await;
@@ -243,7 +243,7 @@ async fn a_password_makes_a_provider_user_a_local_account(pool: PgPool) {
     assert_eq!(listed["external"], false);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_deleted_user_is_marked_and_can_be_brought_back(pool: PgPool) {
     let app = setup(pool).await;
     let token = admin(&app, "sam").await;
@@ -277,7 +277,7 @@ async fn a_deleted_user_is_marked_and_can_be_brought_back(pool: PgPool) {
     assert_eq!(login(&app, "peter", PASSWORD).await, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn the_deletion_job_removes_a_due_user_and_their_files(pool: PgPool) {
     let app = setup(pool).await;
     let token = admin(&app, "sam").await;
@@ -309,7 +309,7 @@ async fn the_deletion_job_removes_a_due_user_and_their_files(pool: PgPool) {
     assert_eq!(list.as_array().expect("list").len(), 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn marking_for_deletion_disables_and_cancelling_enables(pool: PgPool) {
     let app = setup(pool).await;
     let token = admin(&app, "sam").await;

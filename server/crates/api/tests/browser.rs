@@ -89,7 +89,7 @@ fn access_token(response: &Response) -> String {
         .to_owned()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_browser_gets_its_refresh_token_in_a_cookie_only(pool: PgPool) {
     let app = setup(pool).await;
     let login = sign_in(&app).await;
@@ -109,7 +109,7 @@ async fn a_browser_gets_its_refresh_token_in_a_cookie_only(pool: PgPool) {
     assert_eq!(me.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_page_served_without_tls_gets_a_cookie_it_can_send_back(pool: PgPool) {
     let app = setup(pool).await;
     app.auth
@@ -128,7 +128,7 @@ async fn a_page_served_without_tls_gets_a_cookie_it_can_send_back(pool: PgPool) 
     assert!(!set_cookie(&login).contains("Secure"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_app_still_gets_its_refresh_token_in_the_body(pool: PgPool) {
     let app = setup(pool).await;
     app.user_token("alice").await;
@@ -144,7 +144,7 @@ async fn an_app_still_gets_its_refresh_token_in_the_body(pool: PgPool) {
     assert!(login.headers.get("set-cookie").is_none());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn the_cookie_refreshes_the_session_and_is_replaced(pool: PgPool) {
     let app = setup(pool).await;
     let first = cookie_token(&sign_in(&app).await);
@@ -165,7 +165,7 @@ async fn the_cookie_refreshes_the_session_and_is_replaced(pool: PgPool) {
     assert_eq!(me.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn two_tabs_refreshing_at_once_both_stay_signed_in(pool: PgPool) {
     let app = setup(pool).await;
     let shared = cookie_token(&sign_in(&app).await);
@@ -189,7 +189,7 @@ async fn two_tabs_refreshing_at_once_both_stay_signed_in(pool: PgPool) {
     assert_eq!(next.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn another_site_cannot_use_the_cookie(pool: PgPool) {
     let app = setup(pool).await;
     let token = cookie_token(&sign_in(&app).await);
@@ -209,7 +209,7 @@ async fn another_site_cannot_use_the_cookie(pool: PgPool) {
     assert_eq!(refreshed.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn another_site_cannot_sign_a_browser_in(pool: PgPool) {
     let app = setup(pool).await;
     app.auth
@@ -228,7 +228,7 @@ async fn another_site_cannot_sign_a_browser_in(pool: PgPool) {
     assert!(login.headers.get("set-cookie").is_none());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn signing_out_ends_the_session_and_clears_the_cookie(pool: PgPool) {
     let app = setup(pool).await;
     let login = sign_in(&app).await;
@@ -243,7 +243,7 @@ async fn signing_out_ends_the_session_and_clears_the_cookie(pool: PgPool) {
     assert_eq!(me.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_cookie_that_no_longer_works_is_cleared(pool: PgPool) {
     let app = setup(pool).await;
     let refreshed = browser_post(&app, REFRESH, Some(ORIGIN), Some("not-a-token"), json!({})).await;
@@ -254,7 +254,7 @@ async fn a_cookie_that_no_longer_works_is_cleared(pool: PgPool) {
     assert_eq!(none.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_token_from_the_body_moves_into_the_cookie(pool: PgPool) {
     let app = setup(pool).await;
     app.user_token("alice").await;
@@ -282,7 +282,7 @@ async fn a_token_from_the_body_moves_into_the_cookie(pool: PgPool) {
     assert!(!cookie_token(&moved).is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn every_api_response_carries_the_security_headers(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;
@@ -310,7 +310,7 @@ async fn every_api_response_carries_the_security_headers(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn the_web_client_may_run_only_its_own_scripts(pool: PgPool) {
     const INDEX: &str = "<html><head><script type=\"module\">start()</script></head></html>";
     const START_HASH: &str = "'sha256-DIm7WJS6ZKDYe5qFLPy+h4JFI9Bol5QmYC57mt3Fb00='";
@@ -351,7 +351,7 @@ async fn the_web_client_may_run_only_its_own_scripts(pool: PgPool) {
     assert!(response.headers().get("cache-control").is_none());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_page_of_another_site_cannot_open_the_websocket(pool: PgPool) {
     let app = setup(pool).await;
     let alice = app.user_token("alice").await;

@@ -47,7 +47,7 @@ impl Db {
         let tenants = sqlx::query_as::<_, Tenant>(
             "SELECT id, name, created_at, disabled_at, delete_at FROM tenants ORDER BY id",
         )
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(tenants)
     }
@@ -57,7 +57,7 @@ impl Db {
             "SELECT domain, tenant_id, is_primary FROM tenant_domains \
              ORDER BY tenant_id, is_primary DESC, domain",
         )
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(domains)
     }
@@ -66,7 +66,7 @@ impl Db {
 #[cfg(test)]
 pub(crate) async fn add_test_tenant(db: &Db) -> TenantId {
     sqlx::query_scalar("INSERT INTO tenants (name) VALUES ('Other') RETURNING id")
-        .fetch_one(db.pool())
+        .fetch_one(db.pg().expect("postgres"))
         .await
         .expect("tenant")
 }
@@ -77,7 +77,7 @@ mod tests {
 
     use super::*;
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn existing_installs_have_only_the_default_tenant(pool: PgPool) {
         let db = Db::from_pool(pool);
         let tenants = db.list_tenants().await.expect("tenants");
@@ -87,13 +87,13 @@ mod tests {
         assert!(db.list_tenant_domains().await.expect("domains").is_empty());
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn new_tenants_never_take_the_default_id(pool: PgPool) {
         let db = Db::from_pool(pool);
         assert_eq!(add_test_tenant(&db).await, TenantId(2));
     }
 
-    #[sqlx::test(migrations = "../../migrations")]
+    #[sqlx::test(migrations = "../../migrations/postgres")]
     async fn a_tenant_has_one_primary_domain(pool: PgPool) {
         let db = Db::from_pool(pool.clone());
         let insert = |domain: &'static str, primary: bool| {

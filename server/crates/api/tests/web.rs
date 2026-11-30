@@ -32,7 +32,7 @@ async fn status_and_body(router: axum::Router, uri: &str) -> (StatusCode, String
     (status, String::from_utf8_lossy(&bytes).into_owned())
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn unknown_client_routes_serve_the_index(pool: PgPool) {
     let app = setup(pool).await;
     let dir = tempfile::tempdir().expect("tempdir");
@@ -42,7 +42,7 @@ async fn unknown_client_routes_serve_the_index(pool: PgPool) {
     assert_eq!((status, body.as_str()), (StatusCode::OK, INDEX));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn unknown_api_routes_stay_json_not_found(pool: PgPool) {
     let app = setup(pool).await;
     let dir = tempfile::tempdir().expect("tempdir");

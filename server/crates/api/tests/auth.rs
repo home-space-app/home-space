@@ -9,7 +9,7 @@ use sqlx::PgPool;
 
 use common::{PASSWORD, setup};
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn requests_without_a_token_are_unauthorized(pool: PgPool) {
     let app = setup(pool).await;
     let response = app
@@ -18,14 +18,14 @@ async fn requests_without_a_token_are_unauthorized(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn garbage_token_is_unauthorized(pool: PgPool) {
     let app = setup(pool).await;
     let response = app.get("/api/v1/nodes", "garbage").await;
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn wrong_password_is_unauthorized(pool: PgPool) {
     let app = setup(pool).await;
     app.user_token("alice").await;
@@ -40,7 +40,7 @@ async fn wrong_password_is_unauthorized(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn me_returns_the_logged_in_user(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -48,7 +48,7 @@ async fn me_returns_the_logged_in_user(pool: PgPool) {
     assert_eq!(response.json()["username"], "alice");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn me_reports_the_lost_and_found_folder(pool: PgPool) {
     let app = setup(pool).await;
     let token = app.user_token("alice").await;
@@ -63,7 +63,7 @@ async fn me_reports_the_lost_and_found_folder(pool: PgPool) {
     assert_eq!(me["lost_and_found_id"], folder["id"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn refresh_issues_new_tokens_and_old_refresh_token_stops_working(pool: PgPool) {
     let app = setup(pool).await;
     app.user_token("alice").await;
@@ -101,7 +101,7 @@ async fn refresh_issues_new_tokens_and_old_refresh_token_stops_working(pool: PgP
     assert_eq!(reused.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn logout_revokes_the_refresh_token(pool: PgPool) {
     let app = setup(pool).await;
     app.user_token("alice").await;
@@ -139,7 +139,7 @@ async fn logout_revokes_the_refresh_token(pool: PgPool) {
     assert_eq!(after.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_fourth_wrong_password_in_a_row_is_throttled(pool: PgPool) {
     let app = setup(pool).await;
     app.user_token("alice").await;
@@ -174,7 +174,7 @@ async fn a_fourth_wrong_password_in_a_row_is_throttled(pool: PgPool) {
     assert!((29..=31).contains(&retry_after), "{retry_after}");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn parallel_wrong_passwords_get_three_checks_at_most(pool: PgPool) {
     let app = setup(pool).await;
     app.user_token("alice").await;
@@ -196,7 +196,7 @@ async fn parallel_wrong_passwords_get_three_checks_at_most(pool: PgPool) {
     assert_eq!(checked, 3);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn wrong_passwords_from_one_address_do_not_lock_out_another(pool: PgPool) {
     let app = setup(pool).await;
     app.user_token("alice").await;
@@ -233,7 +233,7 @@ async fn wrong_passwords_from_one_address_do_not_lock_out_another(pool: PgPool) 
     assert_eq!(login(PASSWORD, "192.0.2.1").await, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_refused_sign_in_says_why(pool: PgPool) {
     let app = setup(pool).await;
     app.user_token("alice").await;

@@ -154,7 +154,7 @@ async fn sign_in_and_get_me(
     me.json()
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn providers_lists_password_login_without_oidc(pool: PgPool) {
     let app = setup(pool).await;
     let response = app
@@ -173,7 +173,7 @@ async fn providers_lists_password_login_without_oidc(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn providers_lists_the_configured_provider(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(
@@ -205,7 +205,7 @@ async fn providers_lists_the_configured_provider(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn oidc_endpoints_are_not_found_when_disabled(pool: PgPool) {
     let app = setup(pool).await;
     let response = request_start(&app, WEB_REDIRECT, &challenge()).await;
@@ -214,7 +214,7 @@ async fn oidc_endpoints_are_not_found_when_disabled(pool: PgPool) {
     assert_eq!(response.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn first_sign_in_creates_a_user_and_later_ones_reuse_it(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -240,7 +240,7 @@ async fn first_sign_in_creates_a_user_and_later_ones_reuse_it(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn desktop_clients_can_use_a_loopback_redirect(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -253,7 +253,7 @@ async fn desktop_clients_can_use_a_loopback_redirect(pool: PgPool) {
     assert!(params.contains_key("code"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn mobile_apps_can_use_their_redirect(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -268,7 +268,7 @@ async fn mobile_apps_can_use_their_redirect(pool: PgPool) {
     assert_eq!(exchanged.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn callback_keeps_the_code_out_of_caches_and_referrers(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -277,7 +277,7 @@ async fn callback_keeps_the_code_out_of_caches_and_referrers(pool: PgPool) {
     assert_eq!(response.headers["cache-control"], "no-store");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_taken_username_gets_a_numbered_suffix(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -294,7 +294,7 @@ async fn a_taken_username_gets_a_numbered_suffix(pool: PgPool) {
     assert_eq!(me["username"], "alice-2");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn the_username_falls_back_to_the_email_then_the_subject(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -309,7 +309,7 @@ async fn the_username_falls_back_to_the_email_then_the_subject(pool: PgPool) {
     assert_eq!(by_subject["username"], "subject-2");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn users_are_matched_on_the_subject_not_the_email(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -326,7 +326,7 @@ async fn users_are_matched_on_the_subject_not_the_email(pool: PgPool) {
     assert_ne!(alice["id"], other["id"]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_wrong_nonce_is_rejected(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -339,7 +339,7 @@ async fn a_wrong_nonce_is_rejected(pool: PgPool) {
     assert!(!params.contains_key("code"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_token_for_another_audience_is_rejected(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -359,7 +359,7 @@ async fn a_token_for_another_audience_is_rejected(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_expired_token_is_rejected(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -372,7 +372,7 @@ async fn an_expired_token_is_rejected(pool: PgPool) {
     assert_eq!(params["error"], "login_failed");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_rejected_provider_code_fails_the_sign_in(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -383,7 +383,7 @@ async fn a_rejected_provider_code_fails_the_sign_in(pool: PgPool) {
     assert_eq!(params["error"], "login_failed");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_provider_error_is_passed_to_the_client(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -398,7 +398,7 @@ async fn a_provider_error_is_passed_to_the_client(pool: PgPool) {
     assert_eq!(params["error"], "access_denied");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn only_members_of_the_required_group_may_sign_in(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let options = Options {
@@ -432,7 +432,7 @@ async fn only_members_of_the_required_group_may_sign_in(pool: PgPool) {
     assert_eq!(member["username"], "member");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_login_code_works_only_once(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -446,7 +446,7 @@ async fn a_login_code_works_only_once(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_login_code_needs_the_matching_verifier(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -464,7 +464,7 @@ async fn a_login_code_needs_the_matching_verifier(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_unknown_login_code_is_unauthorized(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -474,7 +474,7 @@ async fn an_unknown_login_code_is_unauthorized(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_state_works_only_once(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -496,7 +496,7 @@ async fn a_state_works_only_once(pool: PgPool) {
     assert!(!again.contains_key("code"));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn an_unknown_state_sends_the_browser_to_the_web_client(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -510,7 +510,7 @@ async fn an_unknown_state_sends_the_browser_to_the_web_client(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn redirects_to_other_sites_are_rejected(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -529,7 +529,7 @@ async fn redirects_to_other_sites_are_rejected(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_malformed_challenge_is_rejected(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -537,7 +537,7 @@ async fn a_malformed_challenge_is_rejected(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn password_login_can_be_turned_off(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let options = Options {
@@ -557,14 +557,14 @@ async fn password_login_can_be_turned_off(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn password_login_still_works_alongside_oidc(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
     assert!(!app.user_token("alice").await.is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn oidc_users_cannot_log_in_with_a_password(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -597,7 +597,7 @@ fn alice(nonce: &str) -> IdToken {
     IdToken::new("subject-1", nonce).with(json!({ "preferred_username": "alice" }))
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn provider_users_get_no_local_factors_and_confirm_at_the_provider(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool.clone(), &idp, DEFAULTS).await;
@@ -677,7 +677,7 @@ async fn provider_users_get_no_local_factors_and_confirm_at_the_provider(pool: P
     assert_eq!(problem(&after), "external-account");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_provider_user_given_a_password_is_a_new_user_to_the_provider(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -724,7 +724,7 @@ async fn a_provider_user_given_a_password_is_a_new_user_to_the_provider(pool: Pg
     assert_eq!(after["external"], true);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn oidc_sessions_can_be_refreshed_and_logged_out(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(pool, &idp, DEFAULTS).await;
@@ -758,7 +758,7 @@ async fn oidc_sessions_can_be_refreshed_and_logged_out(pool: PgPool) {
     assert_eq!(logout.status, StatusCode::NO_CONTENT);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_provider_only_tenant_sends_app_browser_sign_ins_to_the_provider(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let web = tempfile::tempdir().expect("tempdir");
@@ -812,7 +812,7 @@ async fn a_provider_only_tenant_sends_app_browser_sign_ins_to_the_provider(pool:
     assert_eq!(tokens.status, StatusCode::OK, "{:?}", tokens.json());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_provider_only_tenant_keeps_its_page_where_a_local_passkey_works(pool: PgPool) {
     let idp = FakeIdp::start().await;
     let web = tempfile::tempdir().expect("tempdir");

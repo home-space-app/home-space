@@ -108,7 +108,7 @@ async fn vault(db: &Db, user: UserId) {
         .expect("vault");
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn the_first_unlocker_makes_the_vault_and_the_rest_need_its_epoch(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -147,7 +147,7 @@ async fn the_first_unlocker_makes_the_vault_and_the_rest_need_its_epoch(pool: Pg
     assert_eq!(vault.unlockers[1].id, replacing.id);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn folder_keys_are_apart_from_sign_in_credentials(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -169,7 +169,7 @@ async fn folder_keys_are_apart_from_sign_in_credentials(pool: PgPool) {
     assert_eq!(vault.unlockers.len(), 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn the_last_unlocker_of_locked_folders_stays(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -194,7 +194,7 @@ async fn the_last_unlocker_of_locked_folders_stays(pool: PgPool) {
     assert_eq!(vault.unlockers[0].id, second.id);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_vault_without_folders_goes_with_its_last_unlocker(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -206,7 +206,7 @@ async fn a_vault_without_folders_goes_with_its_last_unlocker(pool: PgPool) {
     assert!(db.vault(alice, true).await.expect("vault").is_none());
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn rotation_rewraps_everything_or_nothing(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -282,7 +282,7 @@ async fn rotation_rewraps_everything_or_nothing(pool: PgPool) {
     assert_eq!(protected.wrapped_secret, vec![9; 73]);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn protection_never_overlaps_or_takes_special_folders(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -339,7 +339,7 @@ async fn protection_never_overlaps_or_takes_special_folders(pool: PgPool) {
     assert_eq!(db.protected_folders(alice).await.expect("list").len(), 2);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_conversion_finishes_or_is_cancelled_but_a_protected_folder_stays(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -402,7 +402,7 @@ async fn a_conversion_finishes_or_is_cancelled_but_a_protected_folder_stays(pool
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_password_folder_keeps_its_parameters_and_takes_a_new_password(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -439,7 +439,7 @@ async fn a_password_folder_keeps_its_parameters_and_takes_a_new_password(pool: P
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn only_a_password_folder_takes_a_new_password(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -460,7 +460,7 @@ async fn only_a_password_folder_takes_a_new_password(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn protecting_waits_for_a_store_in_progress_and_sees_what_it_stored(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;
@@ -504,7 +504,7 @@ async fn protecting_waits_for_a_store_in_progress_and_sees_what_it_stored(pool: 
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_store_after_protecting_sees_the_protected_folder(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, "alice").await;

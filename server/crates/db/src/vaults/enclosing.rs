@@ -12,7 +12,7 @@ impl Db {
         )
         .bind(user)
         .bind(&ids)
-        .fetch_one(self.pool())
+        .fetch_one(self.pg()?)
         .await?;
         Ok(found)
     }
@@ -35,7 +35,7 @@ impl Tx {
         )
         .bind(node)
         .bind(self.owner)
-        .fetch_optional(&mut *self.conn)
+        .fetch_optional(self.conn.postgres()?)
         .await?;
         Ok(found)
     }

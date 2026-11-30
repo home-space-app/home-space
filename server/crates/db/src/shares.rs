@@ -131,7 +131,7 @@ impl Db {
         new: NewShareLink<'_>,
         node_ids: &[NodeId],
     ) -> Result<ShareLink, DbError> {
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         insert_share(&mut tx, owner, new.id, new.expires_at, node_ids).await?;
         sqlx::query(
             "INSERT INTO share_links (share_id, token, password_hash, permission) \
@@ -157,7 +157,7 @@ impl Db {
         if user_ids.contains(&owner) {
             return Err(DbError::NotFound);
         }
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         insert_share(&mut tx, owner, new.id, new.expires_at, node_ids).await?;
         add_recipients(&mut tx, owner, new.id, user_ids).await?;
         tx.commit().await?;
@@ -172,7 +172,7 @@ impl Db {
         ))
         .bind(id)
         .bind(owner)
-        .fetch_one(self.pool())
+        .fetch_one(self.pg()?)
         .await?;
         Ok(share)
     }
@@ -191,7 +191,7 @@ impl Db {
         ))
         .bind(owner)
         .bind(node_id)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(shares)
     }
@@ -206,7 +206,7 @@ impl Db {
              WHERE su.share_id = ANY($1) ORDER BY u.username",
         )
         .bind(share_ids)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(rows
             .into_iter()
@@ -227,7 +227,7 @@ impl Db {
         ))
         .bind(id)
         .bind(owner)
-        .fetch_one(self.pool())
+        .fetch_one(self.pg()?)
         .await?;
         Ok(share)
     }
@@ -245,7 +245,7 @@ impl Db {
             " ORDER BY n.kind = 'file', n.name"
         ))
         .bind(share_ids)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(rows.into_iter().fold(HashMap::new(), |mut items, row| {
             items
@@ -268,7 +268,7 @@ impl Db {
         {
             return Err(DbError::NotFound);
         }
-        let mut tx = self.pool().begin().await?;
+        let mut tx = self.pg()?.begin().await?;
         let result = sqlx::query(
             "UPDATE shares SET \
                expires_at = CASE WHEN $3 THEN $4 ELSE expires_at END, \
@@ -312,7 +312,7 @@ impl Db {
         let result = sqlx::query("DELETE FROM shares WHERE id = $1 AND owner_id = $2")
             .bind(id)
             .bind(owner)
-            .execute(self.pool())
+            .execute(self.pg()?)
             .await?;
         if result.rows_affected() == 0 {
             Err(DbError::NotFound)
@@ -333,7 +333,7 @@ impl Db {
         ))
         .bind(token)
         .bind(tenant)
-        .fetch_one(self.pool())
+        .fetch_one(self.pg()?)
         .await?;
         Ok(share)
     }
@@ -351,7 +351,7 @@ impl Db {
         ))
         .bind(user)
         .bind(now)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(shares)
     }
@@ -364,7 +364,7 @@ impl Db {
         ))
         .bind(user)
         .bind(id)
-        .fetch_one(self.pool())
+        .fetch_one(self.pg()?)
         .await?;
         Ok(share)
     }
@@ -393,7 +393,7 @@ impl Db {
         .bind(id)
         .bind(share.owner_id)
         .bind(MAX_SHARE_DEPTH)
-        .fetch_one(self.pool())
+        .fetch_one(self.pg()?)
         .await?;
         if reachable {
             self.get_node(share.owner_id, id).await
@@ -415,7 +415,7 @@ impl Db {
             )
             .bind(parent_id)
             .bind(share.owner_id)
-            .fetch_all(self.pool())
+            .fetch_all(self.pg()?)
             .await?;
             let mut children = self.list_children(share.owner_id, Some(parent_id)).await?;
             children.retain(|child| !protected.contains(&child.id));

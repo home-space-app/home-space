@@ -30,7 +30,7 @@ async fn session(db: &Db, user: UserId) -> Uuid {
 async fn sessions_of(db: &Db, user: UserId) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM sessions WHERE user_id = $1")
         .bind(user)
-        .fetch_one(db.pool())
+        .fetch_one(db.pg().expect("postgres"))
         .await
         .expect("count")
 }
@@ -48,7 +48,7 @@ fn resealed(sealed: &SealedSecrets, with: &[u8]) -> SealedSecrets {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_check_is_recorded_once(pool: PgPool) {
     let db = Db::from_pool(pool);
     assert_eq!(
@@ -71,7 +71,7 @@ async fn a_check_is_recorded_once(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn rotation_reseals_the_tenants_secrets_and_signs_its_users_out(pool: PgPool) {
     let db = Db::from_pool(pool);
     let other_tenant = crate::tenants::add_test_tenant(&db).await;
@@ -114,7 +114,7 @@ async fn rotation_reseals_the_tenants_secrets_and_signs_its_users_out(pool: PgPo
     assert_eq!(sessions_of(&db, carol).await, 1);
 }
 
-#[sqlx::test(migrations = "../../migrations")]
+#[sqlx::test(migrations = "../../migrations/postgres")]
 async fn a_rotation_that_leaves_something_out_keeps_nothing(pool: PgPool) {
     let db = Db::from_pool(pool);
     let alice = user(&db, TenantId::DEFAULT, "alice").await;

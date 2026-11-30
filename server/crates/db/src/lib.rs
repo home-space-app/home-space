@@ -10,12 +10,24 @@ macro_rules! visible {
     };
 }
 
+macro_rules! node_columns {
+    () => {
+        "id, owner_id, parent_id, kind, name, size, sha256, mime, version, created_at, updated_at, \
+         edited_on"
+    };
+}
+
 macro_rules! unprotected {
     ($alias:literal) => {
         concat!("NOT in_protected_folder(", $alias, ".id)")
     };
 }
 
+#[macro_use]
+mod backend;
+#[cfg(test)]
+#[macro_use]
+mod testing;
 mod accounts;
 mod browser_logins;
 mod changes;
@@ -27,6 +39,7 @@ mod login_codes;
 mod models;
 mod nodes;
 mod oidc;
+mod params;
 mod refresh_tokens;
 mod search;
 mod second_factors;
@@ -81,80 +94,71 @@ pub use webauthn::{
     Ceremony, CeremonyKind, MAX_WEBAUTHN_CREDENTIALS, NewCeremony, NewCredential, StoredCredential,
 };
 
-use sqlx::{
-    Postgres, Transaction,
-    postgres::{PgConnectOptions, PgPoolOptions},
-};
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
-const MAX_CONNECTIONS: u32 = 10;
+use crate::backend::{Backend, DbTx};
+
 pub(crate) const DEVICE_SETTING: &str = "homespace.device_id";
 
 #[derive(Clone, Debug)]
 pub struct Db {
-    pool: PgPool,
+    backend: Backend,
     device: Option<Uuid>,
 }
 
 impl Db {
     pub async fn connect(database_url: &str) -> Result<Self, DbError> {
-        let pool = PgPoolOptions::new()
-            .max_connections(MAX_CONNECTIONS)
-            .connect(database_url)
-            .await?;
-        Ok(Self { pool, device: None })
+        Self::connect_with_password(database_url, None).await
     }
 
     pub async fn connect_with_password(
         database_url: &str,
         password: Option<&str>,
     ) -> Result<Self, DbError> {
-        let Some(password) = password else {
-            return Self::connect(database_url).await;
-        };
-        let options: PgConnectOptions = database_url.parse()?;
-        let pool = PgPoolOptions::new()
-            .max_connections(MAX_CONNECTIONS)
-            .connect_with(options.password(password))
-            .await?;
-        Ok(Self { pool, device: None })
+        Ok(Self {
+            backend: Backend::connect(database_url, password).await?,
+            device: None,
+        })
     }
 
     pub fn from_pool(pool: PgPool) -> Self {
-        Self { pool, device: None }
+        Self {
+            backend: Backend::Postgres(pool),
+            device: None,
+        }
     }
 
     #[must_use]
     pub fn on_device(&self, device: Option<Uuid>) -> Self {
         Self {
-            pool: self.pool.clone(),
+            backend: self.backend.clone(),
             device,
         }
     }
 
-    pub(crate) async fn begin(&self) -> Result<Transaction<'static, Postgres>, DbError> {
-        let mut tx = self.pool.begin().await?;
-        if let Some(device) = self.device {
-            sqlx::query("SELECT set_config($1, $2, true)")
-                .bind(DEVICE_SETTING)
-                .bind(device.to_string())
-                .execute(&mut *tx)
-                .await?;
-        }
-        Ok(tx)
+    pub(crate) async fn begin(&self) -> Result<DbTx, DbError> {
+        DbTx::begin(&self.backend, self.device).await
+    }
+
+    pub(crate) async fn begin_pg(&self) -> Result<Transaction<'static, Postgres>, DbError> {
+        self.pg()?;
+        self.begin().await?.into_postgres()
     }
 
     pub async fn migrate(&self) -> Result<(), DbError> {
-        sqlx::migrate!("../../migrations").run(&self.pool).await?;
-        Ok(())
+        self.backend.migrate().await
     }
 
     pub async fn ping(&self) -> Result<(), DbError> {
-        sqlx::query("SELECT 1").execute(&self.pool).await?;
+        on_backend!(self.backend.reader(), |pool| sqlx::query("SELECT 1")
+            .execute(pool)
+            .await
+            .map(drop))?;
         Ok(())
     }
 
-    pub(crate) fn pool(&self) -> &PgPool {
-        &self.pool
+    pub(crate) fn pg(&self) -> Result<&PgPool, DbError> {
+        self.backend.postgres()
     }
 }

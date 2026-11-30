@@ -11,7 +11,7 @@ impl Db {
     pub async fn vault(&self, user: UserId, devices: bool) -> Result<Option<StoredVault>, DbError> {
         let epoch: Option<i32> = sqlx::query_scalar("SELECT epoch FROM vaults WHERE user_id = $1")
             .bind(user)
-            .fetch_optional(self.pool())
+            .fetch_optional(self.pg()?)
             .await?;
         let Some(epoch) = epoch else {
             return Ok(None);
@@ -23,7 +23,7 @@ impl Db {
         )
         .bind(user)
         .bind(devices)
-        .fetch_all(self.pool())
+        .fetch_all(self.pg()?)
         .await?;
         Ok(Some(StoredVault { epoch, unlockers }))
     }
@@ -33,7 +33,7 @@ impl Db {
         user: UserId,
         new: NewUnlocker<'_>,
     ) -> Result<(), DbError> {
-        let mut tx = self.begin().await?;
+        let mut tx = self.begin_pg().await?;
         match lock_vault(&mut tx, user).await? {
             Some(epoch) if epoch == new.epoch => {}
             Some(_) => return Err(DbError::Stale),
@@ -88,7 +88,7 @@ impl Db {
     }
 
     pub async fn remove_vault_unlocker(&self, user: UserId, id: Uuid) -> Result<(), DbError> {
-        let mut tx = self.begin().await?;
+        let mut tx = self.begin_pg().await?;
         if lock_vault(&mut tx, user).await?.is_none() {
             return Err(DbError::NotFound);
         }
@@ -113,7 +113,7 @@ impl Db {
         folders: &[Rewrapped],
         remove: &[Uuid],
     ) -> Result<i32, DbError> {
-        let mut tx = self.begin().await?;
+        let mut tx = self.begin_pg().await?;
         match lock_vault(&mut tx, user).await? {
             Some(current) if current == epoch => {}
             Some(_) => return Err(DbError::Stale),
