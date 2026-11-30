@@ -1,0 +1,286 @@
+# Primary and secondary instances
+
+> **Status (2026-11-30):** plan only. Second of two connected stories; the first is
+> [sqlite.md](sqlite.md), so a small secondary such as a Raspberry Pi can run without Postgres.
+> The open questions at the end need answers before phase 1.
+
+## Problem
+
+One Home Space server holds everything on one disk. A disk failure means hours or days offline
+and, without a backup, data loss. The user has a spare Raspberry Pi next to the N100 server and
+wants it to be a live copy:
+
+- in normal times the N100 is the **primary** and the Pi a **secondary** that keeps the same data;
+- when the N100 fails, nginx is pointed at the Pi, and the Pi becomes primary;
+- the repaired N100 joins as a secondary, syncs everything back from the Pi, is promoted again
+  and nginx is pointed back;
+- not locked to two machines: one primary and any number of secondaries.
+
+## How it relates to other plans
+
+| Plan | Relation |
+|---|---|
+| [sqlite.md](sqlite.md) | The Pi may run SQLite while the N100 runs Postgres, so replication has to work **between backends**. That rules out Postgres streaming replication as the only mechanism |
+| Server backup to S3 (PR #143, `server-backup.md`) | Different job. Backup is off-site, append-only and point-in-time, for when every machine is lost or a mistake needs undoing. Replication is near-real-time and makes a failover take minutes, but copies deletes and mistakes too. Both are wanted; only the **primary** runs backups, and after a failover the new primary carries on with the same bucket and index |
+| [object-storage.md](object-storage.md) | Its **immutable blob ids** make blob sync simple: a blob never changes after it is written, so a secondary copies each one once. Phase 0 here. With an S3 backend shared by all instances, blob sync is skipped and only the database replicates |
+| [multi-tenancy.md](multi-tenancy.md) | The whole server replicates, every tenant. Each instance needs the same per-tenant env secrets |
+| [protected-folders.md](protected-folders.md) | The server only has ciphertext and sealed names; they replicate byte for byte. Passkeys and security keys are bound to the domain (WebAuthn RP id), which stays the same because nginx serves both instances under it |
+| [tailscale.md](tailscale.md) | A natural private link between instances, but not required |
+
+## Summary of the proposal
+
+| Piece | Choice |
+|---|---|
+| Mechanism | **Application-level replication log**: every committed database change is written, in the same transaction, to a `replication_log`; secondaries pull it in order and apply it. Works Postgres to SQLite and back |
+| Blobs | Fetched by the secondary by blob id and verified by SHA-256, after the log entry that refers to them |
+| Roles | One primary at a time, any number of secondaries. Secondaries accept no client traffic |
+| Fencing | A cluster **epoch**: each promotion increases it; a node that sees a higher epoch stops writing |
+| Failover | **Manual** by default: `homespace-ctl cluster promote` on the Pi. Automatic is not safe with two machines (see [Why not automatic](#why-not-automatic-failover)) |
+| Switch back | `homespace-ctl cluster switchover --to n100`: planned, no data loss |
+| nginx | Both instances as upstreams; secondaries answer `503`, so nginx sends traffic to whichever is primary without editing the config (optional, see [nginx](#nginx)) |
+| Transport | HTTPS between instances, `/internal/cluster/*`, authenticated with a cluster secret |
+| Lag | Asynchronous by default: the primary does not wait. A failover can lose the last seconds of writes |
+
+## The replication log
+
+### What is captured
+
+A change log of rows, not of API calls: every insert, update and delete in a replicated table,
+in commit order.
+
+```sql
+CREATE TABLE replication_log (
+    seq        BIGINT PRIMARY KEY,    -- gapless, in commit order
+    epoch      BIGINT NOT NULL,
+    tx_id      BIGINT NOT NULL,       -- entries of one transaction apply together
+    table_name TEXT NOT NULL,
+    op         TEXT NOT NULL CHECK (op IN ('upsert', 'delete')),
+    pk         TEXT NOT NULL,         -- JSON of the primary key
+    row_data   TEXT,                  -- JSON of the whole row for 'upsert'
+    blob_id    UUID,                  -- content the secondary has to fetch, if any
+    created_at TIMESTAMPTZ NOT NULL
+);
+```
+
+- **Captured by triggers**, one per replicated table: `to_jsonb(NEW)` on Postgres, `json_object`
+  on SQLite. Triggers cannot miss a write path, which a call in each `Db` method could. They are
+  generated from one table list (`db/src/replication/tables.rs`), so a new table cannot be
+  forgotten: a test fails when a table is neither replicated nor listed as local.
+- **Commit order on Postgres**: the triggers are deferred to commit and take one advisory lock
+  for the seq, as `node_changes` does today. SQLite has one writer, so order is free.
+- **Values are portable**: UUIDs as text, times as RFC 3339 UTC, bytes as base64, so a row written
+  by Postgres applies to SQLite and back. Each replicated table has a codec in Rust that turns the
+  JSON into a typed upsert for the target backend.
+
+### Which tables
+
+| Replicated | Local to each instance |
+|---|---|
+| Users, identities, tenants and domains, nodes, versions, trash, shares, devices, sessions and refresh tokens, second factors, passkeys, protected folders and vault data, `node_changes` and `node_changes_pruned`, transfers, settings, quotas, backup settings and log | `replication_log` itself, cluster state, `search_entries` (each instance indexes its own copy), login attempts (throttling is per instance), resumable upload parts, pending OIDC logins |
+
+Sessions and refresh tokens are replicated so users stay signed in after a failover.
+`node_changes` is copied **with its seq numbers**, not regenerated, so the `/changes?since=`
+cursors of desktop and mobile clients stay valid on the new primary and a failover does not force
+every client to rescan. On apply, the journal triggers are switched off
+(`session_replication_role = replica` on Postgres, a `replicating` flag row checked in the
+trigger's `WHEN` on SQLite).
+
+### Blobs
+
+Content is not in the log; the log entry that adds a node or version names its blob id. The
+secondary applies the row, queues the blob and fetches it from the primary
+(`GET /internal/cluster/blobs/{id}`), checking size and SHA-256. A node whose blob has not arrived
+yet is marked `content_pending` on the secondary, which only matters if it is promoted before the
+download finishes: such files answer `503 content_unavailable` until the blob is copied from any
+instance that has it (or the old primary comes back).
+
+Today blobs live at `blobs/<user>/<node>` and a new version replaces the file at that path. With
+mutable paths a secondary can copy the wrong generation of a file. **Phase 0** therefore adopts the
+immutable `blob_id` from the object storage plan, which that plan needs anyway.
+
+### Retention
+
+The primary keeps the log until every registered secondary has applied it, up to a limit
+(default 7 days or 10 GB). A secondary further behind is marked `stale` and needs a new snapshot.
+
+## Roles and the epoch
+
+```sql
+CREATE TABLE cluster_state (        -- local, one row
+    instance_id UUID NOT NULL,      -- made once, never changes
+    name        TEXT NOT NULL,      -- "n100", "pi"
+    role        TEXT NOT NULL CHECK (role IN ('standalone', 'primary', 'secondary')),
+    epoch       BIGINT NOT NULL,
+    primary_url TEXT,               -- for a secondary
+    applied_seq BIGINT              -- for a secondary
+);
+
+CREATE TABLE cluster_epochs (       -- replicated: the history of promotions
+    epoch      BIGINT PRIMARY KEY,
+    primary_id UUID NOT NULL,
+    first_seq  BIGINT NOT NULL,     -- where this epoch's log begins
+    started_at TIMESTAMPTZ NOT NULL
+);
+```
+
+- A server is `standalone` until a cluster is set up, which is today's behaviour exactly.
+- Every log entry carries the epoch it was written in. A secondary refuses entries from an epoch
+  lower than its own.
+- Promoting a node raises the epoch and records where it began. Any instance that contacts a peer
+  with a higher epoch, including an old primary that comes back after a failover, switches itself
+  to read-only and refuses writes. This is the fencing: an old primary cannot keep accepting
+  writes once it has seen the new one.
+- What a secondary does with client requests: everything answers
+  `503 Service Unavailable` with problem type `not_primary` and a `Retry-After`, except
+  `/health`, `/capabilities` and `/internal/cluster/*`. Clients already retry on 503; nothing
+  client-side changes.
+- Background jobs (pruning, change compaction, user deletion, search catch-up of the primary,
+  scheduled backups) run only on the primary. Their effects replicate as row changes.
+
+## Setting up a secondary
+
+```
+# on the N100 (standalone → primary)
+homespace-ctl cluster init --name n100
+homespace-ctl cluster add-secondary --name pi      # prints a one-time join token
+
+# on the Pi (fresh install, empty database and storage)
+homespace-ctl cluster join https://n100.lan:8443 --token … --name pi
+```
+
+`join`:
+
+1. Checks the secondary is empty, and that both run the **same server version** (the schema must
+   match; an upgrade upgrades the secondaries first, then the primary).
+2. Checks the shared configuration matches by comparing key checks, not the keys: the secrets key
+   (`HOMESPACE_SECRETS_KEY`), JWT secrets per tenant, OIDC settings, the public domain. A mismatch
+   would make replicated sessions or sealed secrets unusable after a failover.
+3. Takes a **snapshot**: the primary opens a repeatable-read transaction, notes the current seq
+   `S`, and streams every replicated table as JSONL. The secondary loads it through the same
+   codecs as the log.
+4. Fetches every blob (parallel, resumable, bandwidth limit).
+5. Tails the log from `S + 1` with a long poll, so lag is normally under a second.
+
+## Failover: the primary is gone
+
+1. The operator sees the N100 down (the Pi's admin page and `homespace-ctl cluster status` show
+   "primary unreachable since 14:02, last applied seq 81 233, 0 blobs pending").
+2. `homespace-ctl cluster promote` on the Pi: it raises the epoch, records `first_seq`, becomes
+   primary, starts the jobs, and starts accepting writes.
+3. nginx sends traffic to the Pi (by hand, or by itself, see [nginx](#nginx)). Clients reconnect;
+   their sessions and change cursors still work.
+
+The writes the N100 made after the Pi's last applied seq are not on the Pi. With asynchronous
+replication that is the last second or so before the failure; if the N100 died with its disk, they
+are gone either way.
+
+## The repaired server rejoins
+
+Two cases, detected from the epoch history:
+
+- **Empty disk** (the usual case after a disk failure): an ordinary `cluster join` against the Pi,
+  as above. Blobs come from the Pi.
+- **Old data still there** (the N100 only lost power or network): it finds the Pi's higher epoch,
+  stays read-only, and compares its own last seq with the new epoch's `first_seq`. Anything it
+  wrote after that point never reached the Pi and conflicts with what the Pi has done since.
+  `cluster rejoin` drops the database, keeps the blob files whose ids still exist (so only missing
+  content is copied), and re-runs the snapshot. What happens to its unreplicated writes is open
+  question 4; the plan exports the files among them into each owner's **Lost & Found** on the new
+  primary before resyncing, so no file a user uploaded is silently lost.
+
+## Switching back: planned, without loss
+
+```
+homespace-ctl cluster switchover --to n100
+```
+
+1. The current primary (the Pi) turns read-only: writes answer `503 not_primary` for a few seconds.
+2. It waits until `n100` has applied the last seq and has no pending blobs.
+3. It promotes `n100` (new epoch) and becomes a secondary of it.
+4. nginx follows.
+
+The same command makes any secondary the primary, so with three machines any of them can take
+the role. Nothing is tied to two.
+
+## nginx
+
+Two ways:
+
+- **By hand** (what the user described): change the upstream and reload nginx.
+- **By itself**: list both instances, and let the 503 of the secondary move traffic:
+
+  ```nginx
+  upstream homespace {
+      server n100.lan:8080 max_fails=1 fail_timeout=5s;
+      server pi.lan:8080   max_fails=1 fail_timeout=5s;
+  }
+  proxy_next_upstream error timeout http_503 non_idempotent;
+  ```
+
+  A secondary answers every client request with 503, so nginx always ends up at the primary.
+  Uploads need `non_idempotent` because the secondary never processes a request it answers with
+  503. `docs/nginx` gets this example. nginx itself must then not run on the N100, or it fails
+  with it (open question 5).
+
+## Why not automatic failover
+
+Automatic promotion needs a majority to agree the primary is gone. With two machines there is
+none: if the network between the N100 and the Pi breaks while both are up, each would think the
+other failed, and both would take writes (split brain). The plan keeps promotion manual. A third
+small witness (a container on the router, a VPS) could make automatic failover safe later
+(phase 5).
+
+## Admin and API
+
+- Admin page **Cluster** (web): this instance's role and epoch, the other instances with their
+  lag in seqs and seconds, pending blobs, last contact; buttons for switchover and, on a
+  secondary whose primary is unreachable, promote (with a strong confirmation and
+  re-authentication).
+- `features.rs` gains `CLUSTER` ("Primary and secondary instances") in `ALL`, since the admin
+  API and the `not_primary` problem type are new. No client `REQUIRES` it.
+- `docs/api-errors.md` gains `not_primary` and `content_unavailable`.
+- `/internal/cluster/*` (log, snapshot, blobs, epoch, handshake) is server to server, versioned
+  by the server version, and refused unless the cluster secret matches.
+
+## Testing
+
+- Two and three instances in one test process (two Postgres databases, or Postgres and SQLite):
+  writes on the primary appear on the secondaries, including `node_changes` seqs; blobs arrive and
+  verify; a secondary answers 503.
+- Cross-backend: Postgres primary to SQLite secondary and back after a switchover.
+- Failover: kill the primary mid-stream, promote, write, bring the old primary back with its data:
+  it fences itself, `rejoin` resyncs, and its unreplicated files end up in Lost & Found.
+- Switchover loses nothing under concurrent uploads.
+- `replication_tables` test: every table is replicated or explicitly local.
+- e2e: a desktop client keeps syncing across a switchover without a rescan.
+
+## Phases
+
+0. **Immutable blob ids** (from [object-storage.md](object-storage.md)).
+1. Replication log, triggers and codecs on Postgres; snapshot and tail to a secondary on
+   Postgres; read-only secondary; `cluster init`, `add-secondary`, `join`, `status`.
+2. SQLite secondaries (needs [sqlite.md](sqlite.md) phase 3).
+3. `promote`, epochs and fencing, `switchover`, `rejoin` with Lost & Found export.
+4. Admin Cluster page, nginx example, docs.
+5. Later: a witness for automatic failover; optional synchronous mode.
+
+## Open questions
+
+1. **Mechanism.** The plan builds its own replication log so Postgres and SQLite instances can
+   mix. The simpler alternative is Postgres streaming replication plus copying the blob folder
+   (rsync or a watcher), which is battle-tested but needs Postgres on every instance and makes the
+   SQLite story unnecessary for this. Which?
+2. **Failover.** Manual promote with one command (the plan), or automatic, which needs a third
+   witness machine to avoid split brain?
+3. **Lag.** Asynchronous (the primary never waits; a failover may lose the last second or so), or
+   synchronous (each write waits for at least one secondary, slower and blocked while the Pi is
+   down)?
+4. **Writes the old primary made after the failover point.** Export its files to Lost & Found
+   and drop the rest (the plan), drop everything, or try to merge?
+5. **nginx.** Where does it run? If it is on the N100, it fails with it; then either it moves to
+   the router or a third box, or both machines run one and DNS or a floating IP (keepalived)
+   switches between them.
+6. **Secondaries for reading.** Should a secondary serve read-only browsing and downloads (useful
+   for a remote site), or stay closed to clients (the plan)?
+7. **Login throttling.** Kept per instance (the plan), or replicated so a failover does not reset
+   the counters?
