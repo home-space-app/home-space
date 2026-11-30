@@ -4,8 +4,8 @@ use axum::{
     body::Body,
     http::{Method, StatusCode},
 };
+use db::Db;
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::{HOST_UNAVAILABLE, PASSWORD, TestApp, setup_two_tenants};
@@ -34,9 +34,9 @@ async fn refresh(app: &TestApp, refresh_token: &str) -> StatusCode {
     .status
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_host_no_tenant_answers_on_is_misdirected(pool: PgPool) {
-    let (a, _) = setup_two_tenants(pool).await;
+#[db::test]
+async fn a_host_no_tenant_answers_on_is_misdirected(db: Db) {
+    let (a, _) = setup_two_tenants(db).await;
     let unknown = a
         .send_with(
             Method::GET,
@@ -69,9 +69,9 @@ async fn a_host_no_tenant_answers_on_is_misdirected(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn health_answers_on_any_host(pool: PgPool) {
-    let (a, _) = setup_two_tenants(pool).await;
+#[db::test]
+async fn health_answers_on_any_host(db: Db) {
+    let (a, _) = setup_two_tenants(db).await;
     let response = a
         .send_with(
             Method::GET,
@@ -85,9 +85,9 @@ async fn health_answers_on_any_host(pool: PgPool) {
     assert_eq!(response.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn each_host_signs_in_only_its_own_users(pool: PgPool) {
-    let (a, b) = setup_two_tenants(pool).await;
+#[db::test]
+async fn each_host_signs_in_only_its_own_users(db: Db) {
+    let (a, b) = setup_two_tenants(db).await;
     a.auth.create_user("alice", PASSWORD).await.expect("alice");
     b.auth.create_user("bob", PASSWORD).await.expect("bob");
 
@@ -106,9 +106,9 @@ async fn each_host_signs_in_only_its_own_users(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn the_same_username_is_a_different_user_on_each_host(pool: PgPool) {
-    let (a, b) = setup_two_tenants(pool).await;
+#[db::test]
+async fn the_same_username_is_a_different_user_on_each_host(db: Db) {
+    let (a, b) = setup_two_tenants(db).await;
     let on_a = a.user_token("alice").await;
     let on_b = b.user_token("alice").await;
 
@@ -119,9 +119,9 @@ async fn the_same_username_is_a_different_user_on_each_host(pool: PgPool) {
     assert_ne!(me_a["id"], me_b["id"]);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_access_token_works_only_on_its_tenants_host(pool: PgPool) {
-    let (a, b) = setup_two_tenants(pool).await;
+#[db::test]
+async fn an_access_token_works_only_on_its_tenants_host(db: Db) {
+    let (a, b) = setup_two_tenants(db).await;
     let token = a.user_token("alice").await;
     b.user_token("alice").await;
 
@@ -132,9 +132,9 @@ async fn an_access_token_works_only_on_its_tenants_host(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_refresh_token_sent_to_another_host_is_refused_and_the_session_lives_on(pool: PgPool) {
-    let (a, b) = setup_two_tenants(pool).await;
+#[db::test]
+async fn a_refresh_token_sent_to_another_host_is_refused_and_the_session_lives_on(db: Db) {
+    let (a, b) = setup_two_tenants(db).await;
     a.auth.create_user("alice", PASSWORD).await.expect("alice");
     let pair = sign_in(&a, "alice").await;
     let refresh_token = pair["refresh_token"].as_str().expect("refresh token");
@@ -143,9 +143,9 @@ async fn a_refresh_token_sent_to_another_host_is_refused_and_the_session_lives_o
     assert_eq!(refresh(&a, refresh_token).await, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn signing_out_on_another_host_ends_nothing(pool: PgPool) {
-    let (a, b) = setup_two_tenants(pool).await;
+#[db::test]
+async fn signing_out_on_another_host_ends_nothing(db: Db) {
+    let (a, b) = setup_two_tenants(db).await;
     a.auth.create_user("alice", PASSWORD).await.expect("alice");
     let pair = sign_in(&a, "alice").await;
     let refresh_token = pair["refresh_token"].as_str().expect("refresh token");
@@ -163,9 +163,9 @@ async fn signing_out_on_another_host_ends_nothing(pool: PgPool) {
     assert_eq!(a.get("/api/v1/me", access).await.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_ticket_works_only_on_its_tenants_host(pool: PgPool) {
-    let (a, b) = setup_two_tenants(pool).await;
+#[db::test]
+async fn a_ticket_works_only_on_its_tenants_host(db: Db) {
+    let (a, b) = setup_two_tenants(db).await;
     let token = a.user_token("alice").await;
     let id = a.upload(&token, "name=a.txt", "hello").await.json()["id"]
         .as_str()
@@ -194,9 +194,9 @@ async fn a_ticket_works_only_on_its_tenants_host(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_browser_on_one_tenants_page_cannot_use_another_host(pool: PgPool) {
-    let (a, b) = setup_two_tenants(pool).await;
+#[db::test]
+async fn a_browser_on_one_tenants_page_cannot_use_another_host(db: Db) {
+    let (a, b) = setup_two_tenants(db).await;
     a.auth.create_user("alice", PASSWORD).await.expect("alice");
     b.auth.create_user("alice", PASSWORD).await.expect("alice");
     let from_page_of_a = |app: &TestApp| {
@@ -221,9 +221,9 @@ async fn a_browser_on_one_tenants_page_cannot_use_another_host(pool: PgPool) {
     assert_eq!(from_page_of_a(&b).await, StatusCode::FORBIDDEN);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn the_user_picker_lists_only_users_of_the_same_tenant(pool: PgPool) {
-    let (a, b) = setup_two_tenants(pool).await;
+#[db::test]
+async fn the_user_picker_lists_only_users_of_the_same_tenant(db: Db) {
+    let (a, b) = setup_two_tenants(db).await;
     let alice = a.user_token("alice").await;
     a.user_token("bob").await;
     b.user_token("mallory").await;
@@ -238,9 +238,9 @@ async fn the_user_picker_lists_only_users_of_the_same_tenant(pool: PgPool) {
     assert_eq!(names, ["bob"]);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_device_shown_to_everyone_is_hidden_from_other_tenants(pool: PgPool) {
-    let (a, b) = setup_two_tenants(pool).await;
+#[db::test]
+async fn a_device_shown_to_everyone_is_hidden_from_other_tenants(db: Db) {
+    let (a, b) = setup_two_tenants(db).await;
     let laptop = Uuid::now_v7();
     let alice = a.sign_in_from("alice", laptop, "Laptop").await;
     let mallory = b.sign_in_from("mallory", Uuid::now_v7(), "Phone").await;
@@ -278,9 +278,9 @@ async fn a_device_shown_to_everyone_is_hidden_from_other_tenants(pool: PgPool) {
     assert_eq!(sent.status, StatusCode::FORBIDDEN);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_device_cannot_be_shown_to_a_user_of_another_tenant(pool: PgPool) {
-    let (a, b) = setup_two_tenants(pool).await;
+#[db::test]
+async fn a_device_cannot_be_shown_to_a_user_of_another_tenant(db: Db) {
+    let (a, b) = setup_two_tenants(db).await;
     let laptop = Uuid::now_v7();
     let alice = a.sign_in_from("alice", laptop, "Laptop").await;
     b.user_token("mallory").await;
@@ -296,9 +296,9 @@ async fn a_device_cannot_be_shown_to_a_user_of_another_tenant(pool: PgPool) {
     assert_eq!(shown.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn files_cannot_be_shared_with_a_user_of_another_tenant(pool: PgPool) {
-    let (a, b) = setup_two_tenants(pool).await;
+#[db::test]
+async fn files_cannot_be_shared_with_a_user_of_another_tenant(db: Db) {
+    let (a, b) = setup_two_tenants(db).await;
     let alice = a.user_token("alice").await;
     let mallory = b.user_token("mallory").await;
     let report = a.upload(&alice, "name=report.pdf", "pdf").await.json()["id"].clone();
@@ -319,9 +319,9 @@ async fn files_cannot_be_shared_with_a_user_of_another_tenant(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_share_link_opens_only_on_its_tenants_host(pool: PgPool) {
-    let (a, b) = setup_two_tenants(pool).await;
+#[db::test]
+async fn a_share_link_opens_only_on_its_tenants_host(db: Db) {
+    let (a, b) = setup_two_tenants(db).await;
     let alice = a.user_token("alice").await;
     let report = a.upload(&alice, "name=report.pdf", "pdf").await.json()["id"].clone();
     let link = a
@@ -342,9 +342,9 @@ async fn a_share_link_opens_only_on_its_tenants_host(pool: PgPool) {
     assert_eq!(elsewhere.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_administrator_manages_only_the_accounts_of_their_own_tenant(pool: PgPool) {
-    let (a, b) = setup_two_tenants(pool).await;
+#[db::test]
+async fn an_administrator_manages_only_the_accounts_of_their_own_tenant(db: Db) {
+    let (a, b) = setup_two_tenants(db).await;
     a.user_token("alice").await;
     let alice = a.user_id("alice").await;
     let admin = b.user_token("bob").await;

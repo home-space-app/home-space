@@ -1,4 +1,7 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use db::testing::{
+    backdate_session_authentication, backdate_session_second_factor, remove_password,
+};
 use sha2::{Digest, Sha256};
 
 use db::{Confirmation, NewCredential};
@@ -27,15 +30,10 @@ async fn authentication(auth: &AuthService, grant: &Grant) -> db::Authentication
         .expect("authentication")
 }
 
-async fn age(pool: &PgPool, grant: &Grant, minutes: i32) {
-    sqlx::query(
-        "UPDATE sessions SET authenticated_at = now() - make_interval(mins => $2) WHERE id = $1",
-    )
-    .bind(grant.session_id)
-    .bind(minutes)
-    .execute(pool)
-    .await
-    .expect("age");
+async fn age(db: &Db, grant: &Grant, minutes: i64) {
+    backdate_session_authentication(db, grant.session_id, time::Duration::minutes(minutes))
+        .await
+        .expect("age");
 }
 
 fn methods(result: Result<(), AuthError>) -> Vec<&'static str> {
@@ -48,9 +46,9 @@ fn methods(result: Result<(), AuthError>) -> Vec<&'static str> {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_password_sign_in_is_remembered_as_one_just_now(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn a_password_sign_in_is_remembered_as_one_just_now(db: Db) {
+    let auth = service(db);
     let grant = signed_in(&auth, None).await;
     let authentication = authentication(&auth, &grant).await;
     assert_eq!(authentication.auth_methods, ["pwd"]);
@@ -58,16 +56,16 @@ async fn a_password_sign_in_is_remembered_as_one_just_now(pool: PgPool) {
     assert!(since < Duration::minutes(1), "{since}");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_sensitive_change_needs_a_recent_proof_which_the_password_gives(pool: PgPool) {
-    let auth = service(pool.clone());
+#[db::test]
+async fn a_sensitive_change_needs_a_recent_proof_which_the_password_gives(db: Db) {
+    let auth = service(db.clone());
     let grant = signed_in(&auth, None).await;
     let (user, session) = (grant.user_id, grant.session_id);
     auth.require_recent_sign_in(user, session)
         .await
         .expect("just signed in");
 
-    age(&pool, &grant, 11).await;
+    age(&db, &grant, 11).await;
     let refused = auth.require_recent_sign_in(user, session).await;
     assert_eq!(methods(refused), ["password"]);
 
@@ -86,9 +84,9 @@ async fn a_sensitive_change_needs_a_recent_proof_which_the_password_gives(pool: 
     assert_eq!(authentication(&auth, &grant).await.auth_methods, ["pwd"]);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn guessing_the_password_to_confirm_is_throttled_like_changing_it(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn guessing_the_password_to_confirm_is_throttled_like_changing_it(db: Db) {
+    let auth = service(db);
     let grant = signed_in(&auth, None).await;
     for _ in 0..3 {
         let wrong = auth
@@ -106,11 +104,11 @@ async fn guessing_the_password_to_confirm_is_throttled_like_changing_it(pool: Pg
     assert!(matches!(blocked, Err(AuthError::TooManyAttempts { .. })));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn changing_the_password_counts_as_confirming(pool: PgPool) {
-    let auth = service(pool.clone());
+#[db::test]
+async fn changing_the_password_counts_as_confirming(db: Db) {
+    let auth = service(db.clone());
     let grant = signed_in(&auth, None).await;
-    age(&pool, &grant, 30).await;
+    age(&db, &grant, 30).await;
     auth.change_password(grant.user_id, grant.session_id, "password-1", "password-2")
         .await
         .expect("changed");
@@ -119,16 +117,14 @@ async fn changing_the_password_counts_as_confirming(pool: PgPool) {
         .expect("recent");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_user_without_a_password_is_asked_to_sign_in_again(pool: PgPool) {
-    let auth = service(pool.clone());
+#[db::test]
+async fn a_user_without_a_password_is_asked_to_sign_in_again(db: Db) {
+    let auth = service(db.clone());
     let grant = signed_in(&auth, None).await;
-    sqlx::query("UPDATE users SET password_hash = NULL WHERE id = $1")
-        .bind(grant.user_id)
-        .execute(&pool)
+    remove_password(&db, grant.user_id)
         .await
         .expect("no password");
-    age(&pool, &grant, 11).await;
+    age(&db, &grant, 11).await;
     let refused = auth
         .require_recent_sign_in(grant.user_id, grant.session_id)
         .await;
@@ -143,11 +139,11 @@ async fn a_user_without_a_password_is_asked_to_sign_in_again(pool: PgPool) {
     assert!(matches!(confirm, Err(AuthError::NoPassword)), "{confirm:?}");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_extension_session_signed_in_as_its_app_did(pool: PgPool) {
-    let auth = service(pool.clone());
+#[db::test]
+async fn an_extension_session_signed_in_as_its_app_did(db: Db) {
+    let auth = service(db.clone());
     let app = signed_in(&auth, Some(&laptop())).await;
-    age(&pool, &app, 20).await;
+    age(&db, &app, 20).await;
     let pair = auth
         .start_device_session(app.user_id, app.session_id, "files")
         .await
@@ -160,11 +156,11 @@ async fn an_extension_session_signed_in_as_its_app_did(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_app_let_in_from_the_browser_signed_in_as_the_browser_did(pool: PgPool) {
-    let auth = service(pool.clone());
+#[db::test]
+async fn an_app_let_in_from_the_browser_signed_in_as_the_browser_did(db: Db) {
+    let auth = service(db.clone());
     let web = signed_in(&auth, None).await;
-    age(&pool, &web, 20).await;
+    age(&db, &web, 20).await;
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(VERIFIER.as_bytes()));
     let page = auth
         .browser_start(
@@ -225,26 +221,21 @@ async fn session_with(auth: &AuthService, user: UserId, methods: &[&str]) -> Gra
     grant_of(auth, &pair).await
 }
 
-async fn age_second_factor(pool: &PgPool, grant: &Grant, minutes: i32) {
-    sqlx::query(
-        "UPDATE sessions SET second_factor_at = now() - make_interval(mins => $2) WHERE id = $1",
-    )
-    .bind(grant.session_id)
-    .bind(minutes)
-    .execute(pool)
-    .await
-    .expect("age");
+async fn age_second_factor(db: &Db, grant: &Grant, minutes: i64) {
+    backdate_session_second_factor(db, grant.session_id, time::Duration::minutes(minutes))
+        .await
+        .expect("age");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn without_a_second_factor_the_password_confirms_changing_how_one_signs_in(pool: PgPool) {
-    let auth = service(pool.clone());
+#[db::test]
+async fn without_a_second_factor_the_password_confirms_changing_how_one_signs_in(db: Db) {
+    let auth = service(db.clone());
     let grant = signed_in(&auth, None).await;
     let (user, session) = (grant.user_id, grant.session_id);
     auth.require_recent_second_factor(user, session)
         .await
         .expect("just signed in");
-    age(&pool, &grant, 11).await;
+    age(&db, &grant, 11).await;
     assert_eq!(
         methods(auth.require_recent_second_factor(user, session).await),
         ["password"]
@@ -257,9 +248,9 @@ async fn without_a_second_factor_the_password_confirms_changing_how_one_signs_in
         .expect("recent again");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn with_a_second_factor_changing_how_one_signs_in_needs_it(pool: PgPool) {
-    let auth = service(pool.clone());
+#[db::test]
+async fn with_a_second_factor_changing_how_one_signs_in_needs_it(db: Db) {
+    let auth = service(db.clone());
     let grant = signed_in(&auth, None).await;
     let (user, session) = (grant.user_id, grant.session_id);
     add_key(&auth, user).await;
@@ -292,7 +283,7 @@ async fn with_a_second_factor_changing_how_one_signs_in_needs_it(pool: PgPool) {
     auth.change_password(user, session, "password-1", "password-2")
         .await
         .expect("changed");
-    age_second_factor(&pool, &grant, 11).await;
+    age_second_factor(&db, &grant, 11).await;
     assert!(
         auth.require_recent_second_factor(user, session)
             .await
@@ -300,9 +291,9 @@ async fn with_a_second_factor_changing_how_one_signs_in_needs_it(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_sign_in_with_the_second_factor_counts_for_ten_minutes(pool: PgPool) {
-    let auth = service(pool.clone());
+#[db::test]
+async fn a_sign_in_with_the_second_factor_counts_for_ten_minutes(db: Db) {
+    let auth = service(db.clone());
     let user = auth
         .create_user("alice", "password-1")
         .await
@@ -313,7 +304,7 @@ async fn a_sign_in_with_the_second_factor_counts_for_ten_minutes(pool: PgPool) {
     auth.require_recent_second_factor(user, grant.session_id)
         .await
         .expect("signed in with a code");
-    age_second_factor(&pool, &grant, 11).await;
+    age_second_factor(&db, &grant, 11).await;
     assert_eq!(
         methods(
             auth.require_recent_second_factor(user, grant.session_id)
@@ -323,9 +314,9 @@ async fn a_sign_in_with_the_second_factor_counts_for_ten_minutes(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn removing_a_key_ends_the_other_sessions(pool: PgPool) {
-    let auth = service(pool);
+#[db::test]
+async fn removing_a_key_ends_the_other_sessions(db: Db) {
+    let auth = service(db);
     let user = auth
         .create_user("alice", "password-1")
         .await

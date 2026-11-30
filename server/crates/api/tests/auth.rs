@@ -4,30 +4,30 @@ use axum::{
     body::Body,
     http::{Method, StatusCode},
 };
+use db::Db;
 use serde_json::json;
-use sqlx::PgPool;
 
 use common::{PASSWORD, setup};
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn requests_without_a_token_are_unauthorized(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn requests_without_a_token_are_unauthorized(db: Db) {
+    let app = setup(db).await;
     let response = app
         .send(Method::GET, "/api/v1/nodes", None, Default::default(), None)
         .await;
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn garbage_token_is_unauthorized(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn garbage_token_is_unauthorized(db: Db) {
+    let app = setup(db).await;
     let response = app.get("/api/v1/nodes", "garbage").await;
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn wrong_password_is_unauthorized(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn wrong_password_is_unauthorized(db: Db) {
+    let app = setup(db).await;
     app.user_token("alice").await;
     let response = app
         .json(
@@ -40,17 +40,17 @@ async fn wrong_password_is_unauthorized(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn me_returns_the_logged_in_user(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn me_returns_the_logged_in_user(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let response = app.get("/api/v1/me", &token).await;
     assert_eq!(response.json()["username"], "alice");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn me_reports_the_lost_and_found_folder(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn me_reports_the_lost_and_found_folder(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let me = app.get("/api/v1/me", &token).await.json();
     let listing = app.get("/api/v1/nodes", &token).await.json();
@@ -63,9 +63,9 @@ async fn me_reports_the_lost_and_found_folder(pool: PgPool) {
     assert_eq!(me["lost_and_found_id"], folder["id"]);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn refresh_issues_new_tokens_and_old_refresh_token_stops_working(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn refresh_issues_new_tokens_and_old_refresh_token_stops_working(db: Db) {
+    let app = setup(db).await;
     app.user_token("alice").await;
     let login = app
         .json(
@@ -101,9 +101,9 @@ async fn refresh_issues_new_tokens_and_old_refresh_token_stops_working(pool: PgP
     assert_eq!(reused.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn logout_revokes_the_refresh_token(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn logout_revokes_the_refresh_token(db: Db) {
+    let app = setup(db).await;
     app.user_token("alice").await;
     let login = app
         .json(
@@ -139,9 +139,9 @@ async fn logout_revokes_the_refresh_token(pool: PgPool) {
     assert_eq!(after.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_fourth_wrong_password_in_a_row_is_throttled(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_fourth_wrong_password_in_a_row_is_throttled(db: Db) {
+    let app = setup(db).await;
     app.user_token("alice").await;
     let login = |password: &'static str| {
         let app = &app;
@@ -174,9 +174,9 @@ async fn a_fourth_wrong_password_in_a_row_is_throttled(pool: PgPool) {
     assert!((29..=31).contains(&retry_after), "{retry_after}");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn parallel_wrong_passwords_get_three_checks_at_most(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn parallel_wrong_passwords_get_three_checks_at_most(db: Db) {
+    let app = setup(db).await;
     app.user_token("alice").await;
     let attempts = (0..10).map(|_| {
         app.json(
@@ -196,9 +196,9 @@ async fn parallel_wrong_passwords_get_three_checks_at_most(pool: PgPool) {
     assert_eq!(checked, 3);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn wrong_passwords_from_one_address_do_not_lock_out_another(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn wrong_passwords_from_one_address_do_not_lock_out_another(db: Db) {
+    let app = setup(db).await;
     app.user_token("alice").await;
     let login = |password: &'static str, forwarded_for: &'static str| {
         let app = &app;
@@ -233,9 +233,9 @@ async fn wrong_passwords_from_one_address_do_not_lock_out_another(pool: PgPool) 
     assert_eq!(login(PASSWORD, "192.0.2.1").await, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_refused_sign_in_says_why(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_refused_sign_in_says_why(db: Db) {
+    let app = setup(db).await;
     app.user_token("alice").await;
     let response = app
         .json(

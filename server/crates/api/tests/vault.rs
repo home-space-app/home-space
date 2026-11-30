@@ -8,8 +8,9 @@ use axum::{
     http::{Method, StatusCode},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use db::Db;
+use db::testing::{backdate_authentication, backdate_second_factor};
 use serde_json::{Value, json};
-use sqlx::PgPool;
 
 use authenticator::Authenticator;
 use common::{HOST_A, TestApp, setup};
@@ -155,16 +156,15 @@ async fn recovery_vault(app: &TestApp, token: &str) {
     assert_eq!(made.status, StatusCode::CREATED, "{}", made.json());
 }
 
-async fn sign_in_long_ago(pool: &PgPool) {
-    sqlx::query("UPDATE sessions SET authenticated_at = now() - interval '1 hour'")
-        .execute(pool)
+async fn sign_in_long_ago(db: &Db) {
+    backdate_authentication(db, time::Duration::hours(1))
         .await
         .expect("backdate");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_folder_key_unlocks_the_vault_and_locks_folders(pool: PgPool) {
-    let app = setup(pool.clone()).await;
+#[db::test]
+async fn a_folder_key_unlocks_the_vault_and_locks_folders(db: Db) {
+    let app = setup(db.clone()).await;
     let token = app.user_token("alice").await;
     assert_eq!(
         app.get("/api/v1/vault", &token).await.status,
@@ -235,8 +235,7 @@ async fn a_folder_key_unlocks_the_vault_and_locks_folders(pool: PgPool) {
 
     let mut passkey = Authenticator::new();
     let sign_in = add_key(&app, &token, &mut passkey).await;
-    sqlx::query("UPDATE sessions SET second_factor_at = now()")
-        .execute(&pool)
+    backdate_second_factor(&db, time::Duration::ZERO)
         .await
         .expect("confirmed with the key");
     let removed = delete(&app, &format!("/api/v1/me/webauthn/{sign_in}"), &token).await;
@@ -256,9 +255,9 @@ async fn a_folder_key_unlocks_the_vault_and_locks_folders(pool: PgPool) {
     assert_eq!(vault["unlockers"][0]["kind"], "recovery");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_administrators_reset_of_second_factors_keeps_the_vault(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn an_administrators_reset_of_second_factors_keeps_the_vault(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let mut yubikey = Authenticator::new();
     add_key(&app, &token, &mut yubikey).await;
@@ -297,9 +296,9 @@ async fn an_administrators_reset_of_second_factors_keeps_the_vault(pool: PgPool)
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn rotation_needs_the_current_epoch_and_every_folder(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn rotation_needs_the_current_epoch_and_every_folder(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let kept = enable(&app, &token, b"one", 1).await.json()["id"].clone();
     let lost = enable(&app, &token, b"two", 1).await.json()["id"].clone();
@@ -375,9 +374,9 @@ fn device(credential_id: &[u8], epoch: i32) -> Value {
     })
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_phone_opens_the_vault_beside_a_key_and_is_shown_only_to_who_asks(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_phone_opens_the_vault_beside_a_key_and_is_shown_only_to_who_asks(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let capabilities = app.get("/api/v1/capabilities", &token).await.json();
     assert!(
@@ -455,9 +454,9 @@ async fn a_phone_opens_the_vault_beside_a_key_and_is_shown_only_to_who_asks(pool
     assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.json());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_folder_needs_a_whole_lock_and_is_protected_once(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_folder_needs_a_whole_lock_and_is_protected_once(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let notes = folder(&app, &token, "Notes").await;
     let protect_with = |body: Value| send(&app, Method::POST, "/api/v1/protected", &token, body);
@@ -507,9 +506,9 @@ async fn a_folder_needs_a_whole_lock_and_is_protected_once(pool: PgPool) {
     assert_eq!(app.get("/api/v1/protected", &bob).await.json(), json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_folder_with_content_is_protecting_until_the_client_has_replaced_it(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_folder_with_content_is_protecting_until_the_client_has_replaced_it(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     recovery_vault(&app, &token).await;
     let papers = folder(&app, &token, "Papers").await;
@@ -536,11 +535,11 @@ async fn a_folder_with_content_is_protecting_until_the_client_has_replaced_it(po
     assert_eq!(app.get("/api/v1/protected", &token).await.json(), json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn protection_changes_are_announced_to_the_owner(pool: PgPool) {
+#[db::test]
+async fn protection_changes_are_announced_to_the_owner(db: Db) {
     use protocol::{Event, ProtectionState};
 
-    let app = setup(pool).await;
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let mut events = app.state.hub.subscribe(app.user_id("alice").await);
     recovery_vault(&app, &token).await;
@@ -572,12 +571,12 @@ async fn protection_changes_are_announced_to_the_owner(pool: PgPool) {
     assert_eq!(changes(), [None]);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn changing_what_unlocks_needs_a_recent_sign_in(pool: PgPool) {
-    let app = setup(pool.clone()).await;
+#[db::test]
+async fn changing_what_unlocks_needs_a_recent_sign_in(db: Db) {
+    let app = setup(db.clone()).await;
     let token = app.user_token("alice").await;
     let notes = folder(&app, &token, "Notes").await;
-    sign_in_long_ago(&pool).await;
+    sign_in_long_ago(&db).await;
 
     assert_eq!(
         problem(&enable(&app, &token, b"one", 1).await),
@@ -649,9 +648,9 @@ fn names_of(listing: &Value) -> Vec<&str> {
         .collect()
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_password_folder_keeps_only_what_the_client_wrapped(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_password_folder_keeps_only_what_the_client_wrapped(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let notes = folder(&app, &token, "Notes").await;
     let protected = protect_with_password(&app, &token, &notes).await;
@@ -688,9 +687,9 @@ async fn a_password_folder_keeps_only_what_the_client_wrapped(pool: PgPool) {
     assert_eq!(unlock.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_password_lock_needs_its_parameters_within_bounds(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_password_lock_needs_its_parameters_within_bounds(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let notes = folder(&app, &token, "Notes").await;
     let lock = |kdf: Value, recovery: Value| {
@@ -725,9 +724,9 @@ async fn a_password_lock_needs_its_parameters_within_bounds(pool: PgPool) {
     assert_eq!(app.get("/api/v1/protected", &token).await.json(), json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_password_folder_takes_a_new_wrap_and_keeps_its_recovery_key(pool: PgPool) {
-    let app = setup(pool.clone()).await;
+#[db::test]
+async fn a_password_folder_takes_a_new_wrap_and_keeps_its_recovery_key(db: Db) {
+    let app = setup(db.clone()).await;
     let token = app.user_token("alice").await;
     let notes = folder(&app, &token, "Notes").await;
     protect_with_password(&app, &token, &notes).await;
@@ -770,7 +769,7 @@ async fn a_password_folder_takes_a_new_wrap_and_keeps_its_recovery_key(pool: PgP
     .await;
     assert_eq!(refused.status, StatusCode::NOT_FOUND);
 
-    sign_in_long_ago(&pool).await;
+    sign_in_long_ago(&db).await;
     let stale = send(
         &app,
         Method::POST,
@@ -782,11 +781,9 @@ async fn a_password_folder_takes_a_new_wrap_and_keeps_its_recovery_key(pool: PgP
     assert_eq!(problem(&stale), "reauthentication-required");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_password_folder_with_content_is_protecting_until_the_client_has_replaced_it(
-    pool: PgPool,
-) {
-    let app = setup(pool).await;
+#[db::test]
+async fn a_password_folder_with_content_is_protecting_until_the_client_has_replaced_it(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let notes = folder(&app, &token, "Notes").await;
     upload_into(&app, &token, &notes, "plan.txt", "plain").await;
@@ -802,9 +799,9 @@ async fn a_password_folder_with_content_is_protecting_until_the_client_has_repla
     assert_eq!(app.get("/api/v1/protected", &token).await.json(), json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn nothing_moves_across_the_edge_of_a_protected_folder(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn nothing_moves_across_the_edge_of_a_protected_folder(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     recovery_vault(&app, &token).await;
     let docs = folder(&app, &token, "Docs").await;
@@ -842,9 +839,9 @@ async fn nothing_moves_across_the_edge_of_a_protected_folder(pool: PgPool) {
     assert_eq!(whole.status, StatusCode::OK, "{}", whole.json());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn nothing_lands_unencrypted_or_renumbered_in_a_protected_folder(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn nothing_lands_unencrypted_or_renumbered_in_a_protected_folder(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let notes = folder(&app, &token, "Notes").await;
     protect_with_password(&app, &token, &notes).await;
@@ -893,9 +890,9 @@ async fn id_in(app: &TestApp, token: &str, parent: &str, name: &str) -> String {
     made.json()["id"].as_str().expect("id").to_owned()
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn password_folders_stay_out_of_search_duplicates_shares_and_transfers(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn password_folders_stay_out_of_search_duplicates_shares_and_transfers(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let alice = app.user_id("alice").await;
     let docs = folder(&app, &token, "Docs").await;
@@ -966,9 +963,9 @@ async fn password_folders_stay_out_of_search_duplicates_shares_and_transfers(poo
     assert_eq!(problem(&sent), "protected", "{}", sent.json());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn deleting_in_a_password_folder_skips_the_recycle_bin(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn deleting_in_a_password_folder_skips_the_recycle_bin(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let alice = app.user_id("alice").await.to_string();
     let docs = folder(&app, &token, "Docs").await;
@@ -992,9 +989,9 @@ async fn deleting_in_a_password_folder_skips_the_recycle_bin(pool: PgPool) {
     assert_eq!(app.get("/api/v1/protected", &token).await.json(), json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn deleting_in_a_security_key_folder_skips_the_recycle_bin(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn deleting_in_a_security_key_folder_skips_the_recycle_bin(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let alice = app.user_id("alice").await.to_string();
     recovery_vault(&app, &token).await;
@@ -1064,11 +1061,11 @@ async fn upload_resumable(
     .await
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn only_a_protected_folder_holds_names_as_long_as_sealed_ones(pool: PgPool) {
+#[db::test]
+async fn only_a_protected_folder_holds_names_as_long_as_sealed_ones(db: Db) {
     use protocol::rules::{MAX_NODE_NAME_CHARS, MAX_SEALED_NODE_NAME_CHARS};
 
-    let app = setup(pool).await;
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let notes = folder(&app, &token, "Notes").await;
     let plain = folder(&app, &token, "Plain").await;

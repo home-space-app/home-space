@@ -32,6 +32,7 @@ uuid.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+db = { workspace = true, features = ["testing"] }
 rand.workspace = true
 p256 = { version = "0.14.0", features = ["ecdsa"] }
 data-encoding.workspace = true

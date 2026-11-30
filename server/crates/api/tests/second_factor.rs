@@ -2,10 +2,11 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use data_encoding::BASE32_NOPAD;
+use db::Db;
+use db::testing::{backdate_authentication, backdate_second_factor, session_auth_methods};
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sha1::Sha1;
-use sqlx::PgPool;
 
 use common::{PASSWORD, TestApp, setup, setup_two_tenants, setup_with};
 
@@ -102,9 +103,9 @@ fn problem(response: &common::Response) -> String {
         .to_owned()
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn with_an_app_signing_in_takes_a_code_or_a_recovery_code(pool: PgPool) {
-    let app = setup(pool.clone()).await;
+#[db::test]
+async fn with_an_app_signing_in_takes_a_code_or_a_recovery_code(db: Db) {
+    let app = setup(db.clone()).await;
     let token = app.user_token("alice").await;
     let step = fresh_step().await;
 
@@ -162,20 +163,16 @@ async fn with_an_app_signing_in_takes_a_code_or_a_recovery_code(pool: PgPool) {
     let again = verify(&app, &login_token, json!({ "recovery_code": recovery[0] })).await;
     assert_eq!(problem(&again), "invalid-code");
 
-    let methods: Vec<Vec<String>> =
-        sqlx::query_scalar("SELECT auth_methods FROM sessions ORDER BY created_at")
-            .fetch_all(&pool)
-            .await
-            .expect("sessions");
+    let methods = session_auth_methods(&db).await.expect("sessions");
     assert_eq!(
         methods,
         [vec!["pwd"], vec!["pwd", "otp"], vec!["pwd", "recovery"]]
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn wrong_codes_are_throttled_like_wrong_passwords(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn wrong_codes_are_throttled_like_wrong_passwords(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     add_app(&app, &token, fresh_step().await).await;
     let login_token = first_step(&app, "alice").await;
@@ -187,12 +184,11 @@ async fn wrong_codes_are_throttled_like_wrong_passwords(pool: PgPool) {
     assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn adding_an_app_needs_a_recent_sign_in_and_the_servers_key(pool: PgPool) {
-    let app = setup(pool.clone()).await;
+#[db::test]
+async fn adding_an_app_needs_a_recent_sign_in_and_the_servers_key(db: Db) {
+    let app = setup(db.clone()).await;
     let token = app.user_token("alice").await;
-    sqlx::query("UPDATE sessions SET authenticated_at = now() - interval '11 minutes'")
-        .execute(&pool)
+    backdate_authentication(&db, time::Duration::minutes(11))
         .await
         .expect("age");
     let refused = app
@@ -214,8 +210,7 @@ async fn adding_an_app_needs_a_recent_sign_in_and_the_servers_key(pool: PgPool) 
     let step = fresh_step().await;
     let (secret, _) = add_app(&app, &token, step).await;
 
-    sqlx::query("UPDATE sessions SET authenticated_at = now() - interval '11 minutes'")
-        .execute(&pool)
+    backdate_authentication(&db, time::Duration::minutes(11))
         .await
         .expect("age");
     let new_codes = || {
@@ -298,9 +293,9 @@ async fn remove_app(app: &TestApp, token: &str) -> common::Response {
     .await
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn removing_the_app_needs_a_second_factor_and_ends_the_other_sessions(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn removing_the_app_needs_a_second_factor_and_ends_the_other_sessions(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let step = fresh_step().await;
     let (secret, recovery) = add_app(&app, &token, step).await;
@@ -341,9 +336,9 @@ async fn removing_the_app_needs_a_second_factor_and_ends_the_other_sessions(pool
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_sign_in_with_the_second_factor_counts_for_changing_the_password(pool: PgPool) {
-    let app = setup(pool.clone()).await;
+#[db::test]
+async fn a_sign_in_with_the_second_factor_counts_for_changing_the_password(db: Db) {
+    let app = setup(db.clone()).await;
     let token = app.user_token("alice").await;
     let step = fresh_step().await;
     let (secret, recovery) = add_app(&app, &token, step).await;
@@ -367,8 +362,7 @@ async fn a_sign_in_with_the_second_factor_counts_for_changing_the_password(pool:
         .await;
     assert_eq!(new_codes.status, StatusCode::OK, "{}", new_codes.json());
 
-    sqlx::query("UPDATE sessions SET second_factor_at = now() - interval '11 minutes'")
-        .execute(&pool)
+    backdate_second_factor(&db, time::Duration::minutes(11))
         .await
         .expect("age");
     assert_eq!(
@@ -380,9 +374,9 @@ async fn a_sign_in_with_the_second_factor_counts_for_changing_the_password(pool:
     assert_eq!(changed.status, StatusCode::NO_CONTENT, "{}", changed.json());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn without_the_key_no_app_can_be_added(pool: PgPool) {
-    let app = setup_with(pool, |auth| auth.with_secrets_key(None)).await;
+#[db::test]
+async fn without_the_key_no_app_can_be_added(db: Db) {
+    let app = setup_with(db, |auth| auth.with_secrets_key(None)).await;
     let token = app.user_token("alice").await;
     let refused = app
         .json(Method::POST, "/api/v1/me/totp", Some(&token), json!({}))
@@ -391,11 +385,9 @@ async fn without_the_key_no_app_can_be_added(pool: PgPool) {
     assert_eq!(problem(&refused), "secrets-key-missing");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn removing_the_app_or_an_administrators_reset_signs_in_with_the_password_again(
-    pool: PgPool,
-) {
-    let app = setup(pool).await;
+#[db::test]
+async fn removing_the_app_or_an_administrators_reset_signs_in_with_the_password_again(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let step = fresh_step().await;
     let (secret, _) = add_app(&app, &token, step).await;
@@ -452,9 +444,9 @@ async fn removing_the_app_or_an_administrators_reset_signs_in_with_the_password_
     assert_eq!(listed(&accounts), json!(false));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_waiting_sign_in_finishes_only_on_its_own_site(pool: PgPool) {
-    let (a, b) = setup_two_tenants(pool).await;
+#[db::test]
+async fn a_waiting_sign_in_finishes_only_on_its_own_site(db: Db) {
+    let (a, b) = setup_two_tenants(db).await;
     let token = a.user_token("alice").await;
     let step = fresh_step().await;
     let (secret, _) = add_app(&a, &token, step).await;

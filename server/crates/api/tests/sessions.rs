@@ -2,10 +2,11 @@ mod common;
 
 use axum::{body::Body, http::Method, http::StatusCode};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use db::Db;
+use db::testing::expire_sessions;
 use jsonwebtoken::{EncodingKey, Header, encode};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::{PASSWORD, TestApp, setup};
@@ -76,9 +77,9 @@ async fn status_of(app: &TestApp, token: &str) -> StatusCode {
     app.get("/api/v1/me", token).await.status
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn token_signed_with_the_real_secret_but_no_session_is_rejected(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn token_signed_with_the_real_secret_but_no_session_is_rejected(db: Db) {
+    let app = setup(db).await;
     let alice = sign_in(&app, "alice").await;
 
     let forged = forge(access_claims(&alice.user_id, Some(Uuid::now_v7())));
@@ -86,9 +87,9 @@ async fn token_signed_with_the_real_secret_but_no_session_is_rejected(pool: PgPo
     assert_eq!(status_of(&app, &forged).await, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn token_without_a_session_claim_is_rejected(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn token_without_a_session_claim_is_rejected(db: Db) {
+    let app = setup(db).await;
     let alice = sign_in(&app, "alice").await;
 
     let forged = forge(access_claims(&alice.user_id, None));
@@ -96,9 +97,9 @@ async fn token_without_a_session_claim_is_rejected(pool: PgPool) {
     assert_eq!(status_of(&app, &forged).await, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn session_of_another_user_cannot_be_borrowed(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn session_of_another_user_cannot_be_borrowed(db: Db) {
+    let app = setup(db).await;
     let alice = sign_in(&app, "alice").await;
     let bob = sign_in(&app, "bob").await;
     let session = decode_session(&alice.access);
@@ -116,9 +117,9 @@ fn decode_session(token: &str) -> Uuid {
     claims["sid"].as_str().expect("sid").parse().expect("uuid")
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn logout_ends_the_access_token_at_once(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn logout_ends_the_access_token_at_once(db: Db) {
+    let app = setup(db).await;
     let alice = sign_in(&app, "alice").await;
     assert_eq!(status_of(&app, &alice.access).await, StatusCode::OK);
 
@@ -138,9 +139,9 @@ async fn logout_ends_the_access_token_at_once(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn refreshing_keeps_the_session(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn refreshing_keeps_the_session(db: Db) {
+    let app = setup(db).await;
     let alice = sign_in(&app, "alice").await;
 
     let refreshed = app
@@ -158,9 +159,9 @@ async fn refreshing_keeps_the_session(pool: PgPool) {
     assert_eq!(status_of(&app, access).await, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn reusing_a_refresh_token_ends_the_session(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn reusing_a_refresh_token_ends_the_session(db: Db) {
+    let app = setup(db).await;
     let alice = sign_in(&app, "alice").await;
     let refresh = |token: String| {
         let app = &app;
@@ -188,9 +189,9 @@ async fn reusing_a_refresh_token_ends_the_session(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn sessions_are_independent_and_a_password_change_ends_them_all(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn sessions_are_independent_and_a_password_change_ends_them_all(db: Db) {
+    let app = setup(db).await;
     let laptop = sign_in(&app, "alice").await;
     let phone = sign_in(&app, "alice").await;
     app.auth.create_user("bob", PASSWORD).await.expect("bob");
@@ -225,15 +226,12 @@ async fn sessions_are_independent_and_a_password_change_ends_them_all(pool: PgPo
     assert_eq!(status_of(&app, &bob.access).await, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn expired_session_is_rejected(pool: PgPool) {
-    let app = setup(pool.clone()).await;
+#[db::test]
+async fn expired_session_is_rejected(db: Db) {
+    let app = setup(db.clone()).await;
     let alice = sign_in(&app, "alice").await;
 
-    sqlx::query("UPDATE sessions SET expires_at = now() - interval '1 second'")
-        .execute(&pool)
-        .await
-        .expect("expire");
+    expire_sessions(&db).await.expect("expire");
 
     assert_eq!(
         status_of(&app, &alice.access).await,
@@ -242,9 +240,9 @@ async fn expired_session_is_rejected(pool: PgPool) {
     assert_eq!(app.db.prune_sessions().await.expect("prune"), 1);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn forged_ticket_for_an_unknown_session_is_rejected(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn forged_ticket_for_an_unknown_session_is_rejected(db: Db) {
+    let app = setup(db).await;
     let alice = sign_in(&app, "alice").await;
     let id = app
         .upload(&alice.access, "name=a.txt", "hello")
@@ -284,9 +282,9 @@ async fn download(app: &TestApp, id: &str, ticket: &str) -> StatusCode {
     .status
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn ticket_stops_working_when_its_session_ends(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn ticket_stops_working_when_its_session_ends(db: Db) {
+    let app = setup(db).await;
     let alice = sign_in(&app, "alice").await;
     let id = app
         .upload(&alice.access, "name=a.txt", "hello")

@@ -25,9 +25,9 @@ macro_rules! unprotected {
 
 #[macro_use]
 mod backend;
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 #[macro_use]
-mod testing;
+pub mod testing;
 mod accounts;
 mod browser_logins;
 mod changes;
@@ -60,6 +60,8 @@ mod webauthn;
 pub use accounts::{Account, DeletedAccount};
 pub use browser_logins::BrowserLogin;
 pub use changes::{ChangeBatch, ChangesSince, NodeChange};
+#[cfg(feature = "testing")]
+pub use db_macros::test;
 pub use devices::{Device, NewDevice, TargetDevice};
 pub use duplicates::OutdatedRow;
 pub use error::DbError;
@@ -76,7 +78,6 @@ pub use shares::{
     NewShareLink, NewUserShare, OwnedShare, ReceivedShare, ShareLink, ShareRecipient, ShareUpdate,
     SharedAccess, SharedRoot,
 };
-pub use sqlx::PgPool;
 pub use storage::{DatabaseInfo, QuotaUsage, StorageUsage, UserStorage};
 pub use tenants::{Tenant, TenantDomain, TenantId};
 pub use transfers::{
@@ -94,7 +95,7 @@ pub use webauthn::{
     Ceremony, CeremonyKind, MAX_WEBAUTHN_CREDENTIALS, NewCeremony, NewCredential, StoredCredential,
 };
 
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::backend::{Backend, DbTx};
@@ -122,7 +123,8 @@ impl Db {
         })
     }
 
-    pub fn from_pool(pool: PgPool) -> Self {
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn from_pool(pool: PgPool) -> Self {
         Self {
             backend: Backend::Postgres(pool),
             device: None,

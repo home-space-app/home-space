@@ -4,8 +4,8 @@ use axum::{
     body::Body,
     http::{Method, StatusCode},
 };
+use db::Db;
 use serde_json::Value;
-use sqlx::PgPool;
 
 use common::{TestApp, setup};
 
@@ -45,9 +45,9 @@ fn usage(value: &Value) -> (u64, u64, u64) {
     (part("files"), part("versions"), part("trash"))
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn storage_splits_files_versions_and_recycle_bin(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn storage_splits_files_versions_and_recycle_bin(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     store_some_files(&app, &token).await;
 
@@ -60,9 +60,9 @@ async fn storage_splits_files_versions_and_recycle_bin(pool: PgPool) {
     assert!(disk["total"].as_u64().expect("total") >= disk["available"].as_u64().expect("free"));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn storage_counts_only_the_callers_files(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn storage_counts_only_the_callers_files(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let bob = app.user_token("bob").await;
     store_some_files(&app, &alice).await;
@@ -72,9 +72,9 @@ async fn storage_counts_only_the_callers_files(pool: PgPool) {
     assert_eq!(usage(&response.json()["usage"]), (0, 0, 0));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn me_reports_the_administrator_role(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn me_reports_the_administrator_role(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     assert_eq!(app.get(ME, &token).await.json()["is_admin"], false);
 
@@ -85,9 +85,9 @@ async fn me_reports_the_administrator_role(pool: PgPool) {
     assert_eq!(me["external"], false);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn status_lists_every_users_storage(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn status_lists_every_users_storage(db: Db) {
+    let app = setup(db).await;
     let admin = app.user_token("alice").await;
     let bob = app.user_token("bob").await;
     make_admin(&app, "alice").await;
@@ -114,9 +114,9 @@ async fn status_lists_every_users_storage(pool: PgPool) {
     assert_eq!(body["config"]["password_login"], true);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn status_is_refused_to_regular_users(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn status_is_refused_to_regular_users(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("bob").await;
 
     let response = app.get(STATUS, &token).await;
@@ -125,9 +125,9 @@ async fn status_is_refused_to_regular_users(pool: PgPool) {
     assert_eq!(response.json()["error"], "forbidden");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn status_needs_a_session(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn status_needs_a_session(db: Db) {
+    let app = setup(db).await;
 
     let response = app
         .send(Method::GET, STATUS, None, Body::empty(), None)

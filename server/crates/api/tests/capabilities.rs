@@ -4,15 +4,15 @@ use axum::{
     body::Body,
     http::{Method, StatusCode},
 };
-use sqlx::PgPool;
+use db::Db;
 
 use common::{UPLOAD_CHUNK, setup};
 
 const CAPABILITIES: &str = "/api/v1/capabilities";
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn capabilities_report_the_upload_chunk_size(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn capabilities_report_the_upload_chunk_size(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
 
     let response = app.get(CAPABILITIES, &token).await;
@@ -22,9 +22,9 @@ async fn capabilities_report_the_upload_chunk_size(pool: PgPool) {
     assert_eq!(response.json()["stream_tickets"], true);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn capabilities_report_the_version_and_every_feature(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn capabilities_report_the_version_and_every_feature(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
 
     let capabilities: protocol::Capabilities =
@@ -37,9 +37,9 @@ async fn capabilities_report_the_version_and_every_feature(pool: PgPool) {
     assert_eq!(capabilities.features, protocol::features::ALL);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn capabilities_need_a_session(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn capabilities_need_a_session(db: Db) {
+    let app = setup(db).await;
 
     let response = app
         .send(Method::GET, CAPABILITIES, None, Body::empty(), None)

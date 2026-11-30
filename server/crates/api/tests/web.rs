@@ -1,7 +1,7 @@
 mod common;
 
 use axum::{body::Body, http::Method, http::StatusCode};
-use sqlx::PgPool;
+use db::Db;
 use tower::ServiceExt;
 
 use common::setup;
@@ -32,9 +32,9 @@ async fn status_and_body(router: axum::Router, uri: &str) -> (StatusCode, String
     (status, String::from_utf8_lossy(&bytes).into_owned())
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn unknown_client_routes_serve_the_index(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn unknown_client_routes_serve_the_index(db: Db) {
+    let app = setup(db).await;
     let dir = tempfile::tempdir().expect("tempdir");
 
     let (status, body) = status_and_body(web_router(&app, &dir), "/folder/some-id").await;
@@ -42,9 +42,9 @@ async fn unknown_client_routes_serve_the_index(pool: PgPool) {
     assert_eq!((status, body.as_str()), (StatusCode::OK, INDEX));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn unknown_api_routes_stay_json_not_found(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn unknown_api_routes_stay_json_not_found(db: Db) {
+    let app = setup(db).await;
     let dir = tempfile::tempdir().expect("tempdir");
 
     let (status, body) = status_and_body(web_router(&app, &dir), "/api/v1/nope").await;

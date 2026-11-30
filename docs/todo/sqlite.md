@@ -1,6 +1,7 @@
 # SQLite next to Postgres
 
-> **Status (2026-11-30):** phase 1 (spike) done, see [Phase 1 findings](#phase-1-findings). It is
+> **Status (2026-11-30):** phase 1 (spike) and phase 2 (split) done, see
+> [Phase 1 findings](#phase-1-findings) and [Phase 2 findings](#phase-2-findings). It is
 > the first of two connected stories; the second, primary and secondary instances that keep the
 > same data, is [replication.md](replication.md).
 
@@ -244,6 +245,31 @@ searching for those three. At the end of the spike there are 149, 9 and 19 of th
 - `unprotected!` (`in_protected_folder()`), search on FTS5 and the `TEXT[]` / JSON columns
   (`sessions.auth_methods`, `devices.client_requires`, WebAuthn state) are not touched yet.
 - `schema_parity` is not written yet.
+
+## Phase 2 findings
+
+**Done.** No crate outside `db` sees a `PgPool` any more:
+
+- `db` no longer re-exports `PgPool`, and `Db::from_pool` is crate-private (and only built for
+  tests).
+- Tests in `api`, `auth`, `files` and `search` are `#[db::test] async fn case(db: Db)`. The
+  attribute comes from the new `db-macros` proc-macro crate and is re-exported by `db` behind its
+  `testing` feature, which those crates enable in `[dev-dependencies]` only, so production builds
+  don't carry it. Today it expands to the same sqlx test harness as `#[sqlx::test]` (a fresh
+  Postgres database per test, migrated by `db`'s own `POSTGRES_MIGRATOR`).
+- The raw SQL those tests ran against the pool (backdating sessions, expiring shares and
+  transfers, counting rows, adding a tenant, refusing new devices, …) moved into
+  `db::testing` helpers. Each is one place to give a SQLite version in phase 3.
+- `db::testing::unreachable_db()` replaces the hand-built closed pool in the browser test.
+
+**Left for phase 3:**
+
+- `#[db::test]` runs each case on Postgres only. Phase 3 makes it also run on a fresh SQLite
+  file, once the queries a crate's tests touch are ported, and replaces `db`'s internal
+  `on_both_backends!`.
+- The `db` crate's own tests still use `#[sqlx::test]` and `PgPool`. They are inside the crate,
+  so they don't leak the pool, but they move to `#[db::test]` as their queries are ported.
+- The `db::testing` helpers are Postgres SQL behind `pg()?`.
 
 ## Open questions
 

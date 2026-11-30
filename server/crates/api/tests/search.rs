@@ -1,14 +1,14 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
+use db::Db;
 use serde_json::json;
-use sqlx::PgPool;
 
 use common::setup;
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn search_requires_authentication(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn search_requires_authentication(db: Db) {
+    let app = setup(db).await;
     let response = app
         .send(
             Method::GET,
@@ -21,9 +21,9 @@ async fn search_requires_authentication(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn uploaded_files_are_found_by_name_with_their_location(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn uploaded_files_are_found_by_name_with_their_location(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let folder = app
         .json(
@@ -49,9 +49,9 @@ async fn uploaded_files_are_found_by_name_with_their_location(pool: PgPool) {
     assert_eq!(hits[0]["location"], json!(["trips"]));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn renamed_nodes_are_found_under_the_new_name_only(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn renamed_nodes_are_found_under_the_new_name_only(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let file = app.upload(&alice, "name=draft.txt", "x").await;
     let id = file.json()["id"].as_str().expect("id").to_owned();
@@ -77,9 +77,9 @@ async fn renamed_nodes_are_found_under_the_new_name_only(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn deleted_nodes_disappear_from_results(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn deleted_nodes_disappear_from_results(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let file = app.upload(&alice, "name=gone.txt", "x").await;
     let id = file.json()["id"].as_str().expect("id").to_owned();
@@ -97,9 +97,9 @@ async fn deleted_nodes_disappear_from_results(pool: PgPool) {
     assert!(hits.as_array().expect("array").is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn users_never_see_each_others_results(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn users_never_see_each_others_results(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     let bob = app.user_token("bob").await;
     app.upload(&alice, "name=secret.txt", "x").await;
@@ -109,9 +109,9 @@ async fn users_never_see_each_others_results(pool: PgPool) {
     assert!(hits.as_array().expect("array").is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn blank_query_returns_an_empty_list(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn blank_query_returns_an_empty_list(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     app.upload(&alice, "name=a.txt", "x").await;
 
@@ -121,9 +121,9 @@ async fn blank_query_returns_an_empty_list(pool: PgPool) {
     assert_eq!(response.json(), json!([]));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn limit_caps_the_number_of_results(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn limit_caps_the_number_of_results(db: Db) {
+    let app = setup(db).await;
     let alice = app.user_token("alice").await;
     for name in ["a1.txt", "a2.txt", "a3.txt"] {
         app.upload(&alice, &format!("name={name}"), "x").await;

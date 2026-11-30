@@ -2,6 +2,7 @@ use std::{str::FromStr, time::Duration};
 
 use sqlx::{
     PgConnection, PgPool, Postgres, Sqlite, SqliteConnection, SqlitePool, Transaction,
+    migrate::Migrator,
     postgres::{PgConnectOptions, PgPoolOptions},
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
 };
@@ -13,6 +14,9 @@ const PG_MAX_CONNECTIONS: u32 = 10;
 const SQLITE_READERS: u32 = 8;
 const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const SQLITE_SCHEME: &str = "sqlite:";
+
+pub(crate) static POSTGRES_MIGRATOR: Migrator = sqlx::migrate!("../../migrations/postgres");
+static SQLITE_MIGRATOR: Migrator = sqlx::migrate!("../../migrations/sqlite");
 
 macro_rules! on_backend {
     ($target:expr, |$it:ident| $body:expr) => {
@@ -95,16 +99,8 @@ impl Backend {
 
     pub(crate) async fn migrate(&self) -> Result<(), DbError> {
         match self {
-            Self::Postgres(pool) => {
-                sqlx::migrate!("../../migrations/postgres")
-                    .run(pool)
-                    .await?
-            }
-            Self::Sqlite(pools) => {
-                sqlx::migrate!("../../migrations/sqlite")
-                    .run(&pools.writer)
-                    .await?;
-            }
+            Self::Postgres(pool) => POSTGRES_MIGRATOR.run(pool).await?,
+            Self::Sqlite(pools) => SQLITE_MIGRATOR.run(&pools.writer).await?,
         }
         Ok(())
     }

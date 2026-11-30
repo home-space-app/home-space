@@ -1,12 +1,13 @@
 mod common;
 
+use db::Db;
+use db::testing::{backdate_authentication, copy_password};
 use std::collections::HashMap;
 
 use axum::http::{Method, StatusCode};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
 use url::Url;
 
 use auth::{OidcConfig, OidcService};
@@ -37,7 +38,7 @@ const DEFAULTS: Options = Options {
     password_login: true,
 };
 
-async fn setup_oidc(pool: PgPool, idp: &FakeIdp, options: Options) -> TestApp {
+async fn setup_oidc(db: Db, idp: &FakeIdp, options: Options) -> TestApp {
     let oidc = OidcService::discover(OidcConfig {
         issuer: idp.issuer(),
         client_id: CLIENT_ID.to_owned(),
@@ -50,7 +51,7 @@ async fn setup_oidc(pool: PgPool, idp: &FakeIdp, options: Options) -> TestApp {
     })
     .await
     .expect("discover provider");
-    setup_with(pool, |auth| auth.with_oidc(oidc, options.password_login)).await
+    setup_with(db, |auth| auth.with_oidc(oidc, options.password_login)).await
 }
 
 struct Started {
@@ -154,9 +155,9 @@ async fn sign_in_and_get_me(
     me.json()
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn providers_lists_password_login_without_oidc(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn providers_lists_password_login_without_oidc(db: Db) {
+    let app = setup(db).await;
     let response = app
         .send(
             Method::GET,
@@ -173,11 +174,11 @@ async fn providers_lists_password_login_without_oidc(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn providers_lists_the_configured_provider(pool: PgPool) {
+#[db::test]
+async fn providers_lists_the_configured_provider(db: Db) {
     let idp = FakeIdp::start().await;
     let app = setup_oidc(
-        pool,
+        db,
         &idp,
         Options {
             password_login: false,
@@ -205,19 +206,19 @@ async fn providers_lists_the_configured_provider(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn oidc_endpoints_are_not_found_when_disabled(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn oidc_endpoints_are_not_found_when_disabled(db: Db) {
+    let app = setup(db).await;
     let response = request_start(&app, WEB_REDIRECT, &challenge()).await;
     assert_eq!(response.status, StatusCode::NOT_FOUND);
     let response = exchange(&app, "code", VERIFIER).await;
     assert_eq!(response.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn first_sign_in_creates_a_user_and_later_ones_reuse_it(pool: PgPool) {
+#[db::test]
+async fn first_sign_in_creates_a_user_and_later_ones_reuse_it(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     let token = |nonce: &str| {
         IdToken::new("subject-1", nonce).with(json!({
             "preferred_username": "alice",
@@ -240,10 +241,10 @@ async fn first_sign_in_creates_a_user_and_later_ones_reuse_it(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn desktop_clients_can_use_a_loopback_redirect(pool: PgPool) {
+#[db::test]
+async fn desktop_clients_can_use_a_loopback_redirect(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     let response = sign_in(&app, &idp, LOOPBACK_REDIRECT, |nonce| {
         IdToken::new("subject-1", nonce)
     })
@@ -253,10 +254,10 @@ async fn desktop_clients_can_use_a_loopback_redirect(pool: PgPool) {
     assert!(params.contains_key("code"));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn mobile_apps_can_use_their_redirect(pool: PgPool) {
+#[db::test]
+async fn mobile_apps_can_use_their_redirect(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     let response = sign_in(&app, &idp, protocol::paths::MOBILE_OIDC_REDIRECT, |nonce| {
         IdToken::new("subject-1", nonce)
     })
@@ -268,19 +269,19 @@ async fn mobile_apps_can_use_their_redirect(pool: PgPool) {
     assert_eq!(exchanged.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn callback_keeps_the_code_out_of_caches_and_referrers(pool: PgPool) {
+#[db::test]
+async fn callback_keeps_the_code_out_of_caches_and_referrers(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     let response = sign_in(&app, &idp, WEB_REDIRECT, |nonce| IdToken::new("s", nonce)).await;
     assert_eq!(response.headers["referrer-policy"], "no-referrer");
     assert_eq!(response.headers["cache-control"], "no-store");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_taken_username_gets_a_numbered_suffix(pool: PgPool) {
+#[db::test]
+async fn a_taken_username_gets_a_numbered_suffix(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     app.auth
         .create_user("alice", PASSWORD)
         .await
@@ -294,10 +295,10 @@ async fn a_taken_username_gets_a_numbered_suffix(pool: PgPool) {
     assert_eq!(me["username"], "alice-2");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn the_username_falls_back_to_the_email_then_the_subject(pool: PgPool) {
+#[db::test]
+async fn the_username_falls_back_to_the_email_then_the_subject(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
 
     let by_email = sign_in_and_get_me(&app, &idp, |nonce| {
         IdToken::new("subject-1", nonce).with(json!({ "email": "bob@example.com" }))
@@ -309,10 +310,10 @@ async fn the_username_falls_back_to_the_email_then_the_subject(pool: PgPool) {
     assert_eq!(by_subject["username"], "subject-2");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn users_are_matched_on_the_subject_not_the_email(pool: PgPool) {
+#[db::test]
+async fn users_are_matched_on_the_subject_not_the_email(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     let alice = sign_in_and_get_me(&app, &idp, |nonce| {
         IdToken::new("subject-1", nonce)
             .with(json!({ "preferred_username": "alice", "email": "shared@example.com" }))
@@ -326,10 +327,10 @@ async fn users_are_matched_on_the_subject_not_the_email(pool: PgPool) {
     assert_ne!(alice["id"], other["id"]);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_wrong_nonce_is_rejected(pool: PgPool) {
+#[db::test]
+async fn a_wrong_nonce_is_rejected(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     let response = sign_in(&app, &idp, WEB_REDIRECT, |_| {
         IdToken::new("s", "someone-elses")
     })
@@ -339,10 +340,10 @@ async fn a_wrong_nonce_is_rejected(pool: PgPool) {
     assert!(!params.contains_key("code"));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_token_for_another_audience_is_rejected(pool: PgPool) {
+#[db::test]
+async fn a_token_for_another_audience_is_rejected(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     let response = sign_in(&app, &idp, WEB_REDIRECT, |nonce| IdToken {
         audience: "another-client",
         ..IdToken::new("s", nonce)
@@ -359,10 +360,10 @@ async fn a_token_for_another_audience_is_rejected(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_expired_token_is_rejected(pool: PgPool) {
+#[db::test]
+async fn an_expired_token_is_rejected(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     let response = sign_in(&app, &idp, WEB_REDIRECT, |nonce| IdToken {
         expires_in: -3600,
         ..IdToken::new("s", nonce)
@@ -372,10 +373,10 @@ async fn an_expired_token_is_rejected(pool: PgPool) {
     assert_eq!(params["error"], "login_failed");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_rejected_provider_code_fails_the_sign_in(pool: PgPool) {
+#[db::test]
+async fn a_rejected_provider_code_fails_the_sign_in(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     let started = start(&app, WEB_REDIRECT).await;
     idp.reject_codes().await;
     let response = callback(&app, &[("state", &started.state), ("code", "bad")]).await;
@@ -383,10 +384,10 @@ async fn a_rejected_provider_code_fails_the_sign_in(pool: PgPool) {
     assert_eq!(params["error"], "login_failed");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_provider_error_is_passed_to_the_client(pool: PgPool) {
+#[db::test]
+async fn a_provider_error_is_passed_to_the_client(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     let started = start(&app, WEB_REDIRECT).await;
     let response = callback(
         &app,
@@ -398,14 +399,14 @@ async fn a_provider_error_is_passed_to_the_client(pool: PgPool) {
     assert_eq!(params["error"], "access_denied");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn only_members_of_the_required_group_may_sign_in(pool: PgPool) {
+#[db::test]
+async fn only_members_of_the_required_group_may_sign_in(db: Db) {
     let idp = FakeIdp::start().await;
     let options = Options {
         required_group: Some("family"),
         ..DEFAULTS
     };
-    let app = setup_oidc(pool, &idp, options).await;
+    let app = setup_oidc(db, &idp, options).await;
 
     let outsider = sign_in(&app, &idp, WEB_REDIRECT, |nonce| {
         IdToken::new("outsider", nonce).with(json!({ "groups": ["friends"] }))
@@ -432,10 +433,10 @@ async fn only_members_of_the_required_group_may_sign_in(pool: PgPool) {
     assert_eq!(member["username"], "member");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_login_code_works_only_once(pool: PgPool) {
+#[db::test]
+async fn a_login_code_works_only_once(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     let response = sign_in(&app, &idp, WEB_REDIRECT, |nonce| IdToken::new("s", nonce)).await;
     let code = client_redirect(&response).1["code"].clone();
 
@@ -446,10 +447,10 @@ async fn a_login_code_works_only_once(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_login_code_needs_the_matching_verifier(pool: PgPool) {
+#[db::test]
+async fn a_login_code_needs_the_matching_verifier(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     let response = sign_in(&app, &idp, WEB_REDIRECT, |nonce| IdToken::new("s", nonce)).await;
     let code = client_redirect(&response).1["code"].clone();
 
@@ -464,20 +465,20 @@ async fn a_login_code_needs_the_matching_verifier(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_unknown_login_code_is_unauthorized(pool: PgPool) {
+#[db::test]
+async fn an_unknown_login_code_is_unauthorized(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     assert_eq!(
         exchange(&app, "made-up", VERIFIER).await.status,
         StatusCode::UNAUTHORIZED
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_state_works_only_once(pool: PgPool) {
+#[db::test]
+async fn a_state_works_only_once(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     let started = start(&app, WEB_REDIRECT).await;
     idp.respond_with(IdToken::new("s", &started.nonce)).await;
     let params = [("state", started.state.as_str()), ("code", PROVIDER_CODE)];
@@ -496,10 +497,10 @@ async fn a_state_works_only_once(pool: PgPool) {
     assert!(!again.contains_key("code"));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_unknown_state_sends_the_browser_to_the_web_client(pool: PgPool) {
+#[db::test]
+async fn an_unknown_state_sends_the_browser_to_the_web_client(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     let forged = callback(&app, &[("state", "forged"), ("code", PROVIDER_CODE)]).await;
     let missing = callback(&app, &[("error", "access_denied")]).await;
     for response in [forged, missing] {
@@ -510,10 +511,10 @@ async fn an_unknown_state_sends_the_browser_to_the_web_client(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn redirects_to_other_sites_are_rejected(pool: PgPool) {
+#[db::test]
+async fn redirects_to_other_sites_are_rejected(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     for redirect in [
         "https://evil.example.com/login/callback",
         "https://files.example.com/somewhere-else",
@@ -529,22 +530,22 @@ async fn redirects_to_other_sites_are_rejected(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_malformed_challenge_is_rejected(pool: PgPool) {
+#[db::test]
+async fn a_malformed_challenge_is_rejected(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     let response = request_start(&app, WEB_REDIRECT, "too-short").await;
     assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn password_login_can_be_turned_off(pool: PgPool) {
+#[db::test]
+async fn password_login_can_be_turned_off(db: Db) {
     let idp = FakeIdp::start().await;
     let options = Options {
         password_login: false,
         ..DEFAULTS
     };
-    let app = setup_oidc(pool, &idp, options).await;
+    let app = setup_oidc(db, &idp, options).await;
     app.auth.create_user("alice", PASSWORD).await.expect("user");
     let response = app
         .json(
@@ -557,17 +558,17 @@ async fn password_login_can_be_turned_off(pool: PgPool) {
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn password_login_still_works_alongside_oidc(pool: PgPool) {
+#[db::test]
+async fn password_login_still_works_alongside_oidc(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     assert!(!app.user_token("alice").await.is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn oidc_users_cannot_log_in_with_a_password(pool: PgPool) {
+#[db::test]
+async fn oidc_users_cannot_log_in_with_a_password(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     sign_in_and_get_me(&app, &idp, |nonce| {
         IdToken::new("subject-1", nonce).with(json!({ "preferred_username": "alice" }))
     })
@@ -597,10 +598,10 @@ fn alice(nonce: &str) -> IdToken {
     IdToken::new("subject-1", nonce).with(json!({ "preferred_username": "alice" }))
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn provider_users_get_no_local_factors_and_confirm_at_the_provider(pool: PgPool) {
+#[db::test]
+async fn provider_users_get_no_local_factors_and_confirm_at_the_provider(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool.clone(), &idp, DEFAULTS).await;
+    let app = setup_oidc(db.clone(), &idp, DEFAULTS).await;
     let access = sign_in_for_access(&app, &idp, alice).await;
     assert_eq!(
         app.get("/api/v1/me", &access).await.json()["external"],
@@ -635,13 +636,9 @@ async fn provider_users_get_no_local_factors_and_confirm_at_the_provider(pool: P
     assert_eq!(problem(&key), "external-account", "{}", key.json());
 
     app.auth.create_user("bob", PASSWORD).await.expect("bob");
-    sqlx::query(
-        "UPDATE users SET password_hash = \
-         (SELECT password_hash FROM users WHERE username = 'bob') WHERE username = 'alice'",
-    )
-    .execute(&pool)
-    .await
-    .expect("password");
+    copy_password(&db, app.user_id("bob").await, app.user_id("alice").await)
+        .await
+        .expect("password");
     let login = app
         .json(
             Method::POST,
@@ -652,8 +649,7 @@ async fn provider_users_get_no_local_factors_and_confirm_at_the_provider(pool: P
         .await;
     assert_eq!(problem(&login), "external-account");
 
-    sqlx::query("UPDATE sessions SET authenticated_at = now() - interval '1 hour'")
-        .execute(&pool)
+    backdate_authentication(&db, time::Duration::hours(1))
         .await
         .expect("backdate");
     let stale = app
@@ -677,10 +673,10 @@ async fn provider_users_get_no_local_factors_and_confirm_at_the_provider(pool: P
     assert_eq!(problem(&after), "external-account");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_provider_user_given_a_password_is_a_new_user_to_the_provider(pool: PgPool) {
+#[db::test]
+async fn a_provider_user_given_a_password_is_a_new_user_to_the_provider(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     let before = sign_in_and_get_me(&app, &idp, alice).await;
     let admin = app.user_token("sam").await;
     app.db
@@ -724,10 +720,10 @@ async fn a_provider_user_given_a_password_is_a_new_user_to_the_provider(pool: Pg
     assert_eq!(after["external"], true);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn oidc_sessions_can_be_refreshed_and_logged_out(pool: PgPool) {
+#[db::test]
+async fn oidc_sessions_can_be_refreshed_and_logged_out(db: Db) {
     let idp = FakeIdp::start().await;
-    let app = setup_oidc(pool, &idp, DEFAULTS).await;
+    let app = setup_oidc(db, &idp, DEFAULTS).await;
     let response = sign_in(&app, &idp, WEB_REDIRECT, |nonce| IdToken::new("s", nonce)).await;
     let code = client_redirect(&response).1["code"].clone();
     let tokens = exchange(&app, &code, VERIFIER).await.json();
@@ -758,15 +754,15 @@ async fn oidc_sessions_can_be_refreshed_and_logged_out(pool: PgPool) {
     assert_eq!(logout.status, StatusCode::NO_CONTENT);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_provider_only_tenant_sends_app_browser_sign_ins_to_the_provider(pool: PgPool) {
+#[db::test]
+async fn a_provider_only_tenant_sends_app_browser_sign_ins_to_the_provider(db: Db) {
     let idp = FakeIdp::start().await;
     let web = tempfile::tempdir().expect("tempdir");
     let options = Options {
         password_login: false,
         ..DEFAULTS
     };
-    let app = setup_oidc(pool, &idp, options).await.with_web(&web);
+    let app = setup_oidc(db, &idp, options).await.with_web(&web);
     let providers = app
         .send(
             Method::GET,
@@ -812,15 +808,15 @@ async fn a_provider_only_tenant_sends_app_browser_sign_ins_to_the_provider(pool:
     assert_eq!(tokens.status, StatusCode::OK, "{:?}", tokens.json());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_provider_only_tenant_keeps_its_page_where_a_local_passkey_works(pool: PgPool) {
+#[db::test]
+async fn a_provider_only_tenant_keeps_its_page_where_a_local_passkey_works(db: Db) {
     let idp = FakeIdp::start().await;
     let web = tempfile::tempdir().expect("tempdir");
     let options = Options {
         password_login: false,
         ..DEFAULTS
     };
-    let app = setup_oidc(pool, &idp, options).await.with_web(&web);
+    let app = setup_oidc(db, &idp, options).await.with_web(&web);
     let alice = app.auth.create_user("alice", PASSWORD).await.expect("user");
     app.db
         .add_webauthn_credential(

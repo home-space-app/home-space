@@ -1,7 +1,7 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
-use sqlx::PgPool;
+use db::Db;
 
 use common::setup;
 
@@ -9,9 +9,9 @@ fn cursor_of(response: &common::Response) -> i64 {
     response.json()["cursor"].as_i64().expect("cursor")
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn changes_since_a_cursor_list_uploads_and_deletes(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn changes_since_a_cursor_list_uploads_and_deletes(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let start = cursor_of(&app.get("/api/v1/changes", &token).await);
     let kept = app.upload(&token, "name=kept.txt", "a").await.json();
@@ -43,9 +43,9 @@ async fn changes_since_a_cursor_list_uploads_and_deletes(pool: PgPool) {
     assert_eq!(body["cursor"], changes[1]["seq"]);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn changes_before_the_pruned_journal_are_gone(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn changes_before_the_pruned_journal_are_gone(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let start = cursor_of(&app.get("/api/v1/changes", &token).await);
     app.upload(&token, "name=a.txt", "a").await;
@@ -61,9 +61,9 @@ async fn changes_before_the_pruned_journal_are_gone(pool: PgPool) {
     assert_eq!(response.json()["error"], "gone");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn upload_with_an_older_modification_time_keeps_the_current_content(pool: PgPool) {
-    let app = setup(pool).await;
+#[db::test]
+async fn upload_with_an_older_modification_time_keeps_the_current_content(db: Db) {
+    let app = setup(db).await;
     let token = app.user_token("alice").await;
     let file = app
         .upload(&token, "name=a.txt&modified_at=2026-01-02T00:00:00Z", "new")
