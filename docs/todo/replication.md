@@ -3,6 +3,9 @@
 > **Status (2026-11-30):** plan only. Second of two connected stories; the first is
 > [sqlite.md](sqlite.md), so a small secondary such as a Raspberry Pi can run without Postgres.
 > The open questions at the end need answers before phase 1.
+>
+> **Decided (2026-11-30):** the instances sync through Home Space's **own replication log**, not
+> Postgres streaming replication, so Postgres and SQLite instances can mix.
 
 ## Problem
 
@@ -266,10 +269,7 @@ small witness (a container on the router, a VPS) could make automatic failover s
 
 ## Open questions
 
-1. **Mechanism.** The plan builds its own replication log so Postgres and SQLite instances can
-   mix. The simpler alternative is Postgres streaming replication plus copying the blob folder
-   (rsync or a watcher), which is battle-tested but needs Postgres on every instance and makes the
-   SQLite story unnecessary for this. Which?
+1. ~~**Mechanism.**~~ Decided: own replication log.
 2. **Failover.** Manual promote with one command (the plan), or automatic, which needs a third
    witness machine to avoid split brain?
 3. **Lag.** Asynchronous (the primary never waits; a failover may lose the last second or so), or
