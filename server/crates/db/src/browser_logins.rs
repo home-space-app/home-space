@@ -1,7 +1,7 @@
 use sqlx::FromRow;
 use time::OffsetDateTime;
 
-use crate::{Db, DbError, TenantId};
+use crate::{Db, DbError, TenantId, params::DbTime};
 
 #[derive(Clone, Debug, FromRow)]
 pub struct BrowserLogin {
@@ -19,23 +19,25 @@ impl Db {
         expires_at: OffsetDateTime,
         max_pending: u32,
     ) -> Result<bool, DbError> {
-        let inserted = sqlx::query(
+        let inserted = on_backend!(self.backend.writer(), |pool| sqlx::query(
             "INSERT INTO browser_logins \
              (tenant_id, flow_hash, client_redirect, client_challenge, device_name, expires_at) \
              SELECT $1, $2, $3, $4, $5, $6 \
              WHERE (SELECT count(*) FROM browser_logins \
-                    WHERE tenant_id = $1 AND expires_at > now()) < $7",
+                    WHERE tenant_id = $1 AND expires_at > $8) < $7",
         )
         .bind(tenant)
         .bind(flow_hash)
         .bind(&login.client_redirect)
         .bind(&login.client_challenge)
         .bind(login.device_name.as_deref())
-        .bind(expires_at)
+        .bind(DbTime(expires_at))
         .bind(i64::from(max_pending))
-        .execute(self.pg()?)
-        .await?;
-        Ok(inserted.rows_affected() == 1)
+        .bind(DbTime::now())
+        .execute(pool)
+        .await
+        .map(|done| done.rows_affected()))?;
+        Ok(inserted == 1)
     }
 
     pub async fn browser_login(
@@ -43,14 +45,18 @@ impl Db {
         tenant: TenantId,
         flow_hash: &[u8],
     ) -> Result<Option<BrowserLogin>, DbError> {
-        let login = sqlx::query_as::<_, BrowserLogin>(
+        let login = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<
+            _,
+            BrowserLogin,
+        >(
             "SELECT client_redirect, client_challenge, device_name FROM browser_logins \
-             WHERE tenant_id = $1 AND flow_hash = $2 AND expires_at > now()",
+             WHERE tenant_id = $1 AND flow_hash = $2 AND expires_at > $3",
         )
         .bind(tenant)
         .bind(flow_hash)
-        .fetch_optional(self.pg()?)
-        .await?;
+        .bind(DbTime::now())
+        .fetch_optional(pool)
+        .await)?;
         Ok(login)
     }
 
@@ -59,22 +65,25 @@ impl Db {
         tenant: TenantId,
         flow_hash: &[u8],
     ) -> Result<Option<BrowserLogin>, DbError> {
-        let login = sqlx::query_as::<_, BrowserLogin>(
+        let login = on_backend!(self.backend.writer(), |pool| sqlx::query_as::<
+            _,
+            BrowserLogin,
+        >(
             "DELETE FROM browser_logins \
-             WHERE tenant_id = $1 AND flow_hash = $2 AND expires_at > now() \
+             WHERE tenant_id = $1 AND flow_hash = $2 AND expires_at > $3 \
              RETURNING client_redirect, client_challenge, device_name",
         )
         .bind(tenant)
         .bind(flow_hash)
-        .fetch_optional(self.pg()?)
-        .await?;
+        .bind(DbTime::now())
+        .fetch_optional(pool)
+        .await)?;
         Ok(login)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use sqlx::PgPool;
     use time::Duration;
 
     use super::*;
@@ -87,9 +96,8 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn a_browser_login_is_answered_once_and_only_on_its_tenant(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn a_browser_login_is_answered_once_and_only_on_its_tenant(db: Db) {
         let other = crate::tenants::add_test_tenant(&db).await;
         let expires_at = OffsetDateTime::now_utc() + Duration::minutes(10);
         db.insert_browser_login(other, b"flow", &login(), expires_at, 10)
@@ -124,9 +132,8 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn an_expired_browser_login_is_gone_and_pruned(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn an_expired_browser_login_is_gone_and_pruned(db: Db) {
         let past = OffsetDateTime::now_utc() - Duration::seconds(1);
         db.insert_browser_login(TenantId::DEFAULT, b"old", &login(), past, 10)
             .await
@@ -140,9 +147,8 @@ mod tests {
         assert_eq!(db.prune_sign_ins().await.expect("prune"), 1);
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn a_tenant_has_only_so_many_browser_logins_waiting(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn a_tenant_has_only_so_many_browser_logins_waiting(db: Db) {
         let other = crate::tenants::add_test_tenant(&db).await;
         let soon = OffsetDateTime::now_utc() + Duration::minutes(10);
         let past = OffsetDateTime::now_utc() - Duration::seconds(1);
@@ -167,9 +173,8 @@ mod tests {
         assert!(insert(TenantId::DEFAULT, b"four", soon).await);
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn a_long_redirect_is_not_stored(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn a_long_redirect_is_not_stored(db: Db) {
         let soon = OffsetDateTime::now_utc() + Duration::minutes(10);
         let long = BrowserLogin {
             client_redirect: format!("http://127.0.0.1:1/{}", "x".repeat(200)),

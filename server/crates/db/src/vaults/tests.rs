@@ -1,5 +1,4 @@
 use protocol::ProtectionState;
-use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::*;
@@ -108,9 +107,8 @@ async fn vault(db: &Db, user: UserId) {
         .expect("vault");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn the_first_unlocker_makes_the_vault_and_the_rest_need_its_epoch(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn the_first_unlocker_makes_the_vault_and_the_rest_need_its_epoch(db: Db) {
     let alice = user(&db, "alice").await;
     let yubikey: &[u8] = b"one";
     assert!(db.vault(alice, true).await.expect("vault").is_none());
@@ -147,9 +145,8 @@ async fn the_first_unlocker_makes_the_vault_and_the_rest_need_its_epoch(pool: Pg
     assert_eq!(vault.unlockers[1].id, replacing.id);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn folder_keys_are_apart_from_sign_in_credentials(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn folder_keys_are_apart_from_sign_in_credentials(db: Db) {
     let alice = user(&db, "alice").await;
     let bob = user(&db, "bob").await;
     let sign_in = key(&db, alice, b"one").await;
@@ -169,9 +166,8 @@ async fn folder_keys_are_apart_from_sign_in_credentials(pool: PgPool) {
     assert_eq!(vault.unlockers.len(), 1);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn the_last_unlocker_of_locked_folders_stays(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn the_last_unlocker_of_locked_folders_stays(db: Db) {
     let alice = user(&db, "alice").await;
     let first = security_key(b"one", 1);
     db.add_vault_unlocker(alice, first).await.expect("first");
@@ -194,9 +190,8 @@ async fn the_last_unlocker_of_locked_folders_stays(pool: PgPool) {
     assert_eq!(vault.unlockers[0].id, second.id);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_vault_without_folders_goes_with_its_last_unlocker(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_vault_without_folders_goes_with_its_last_unlocker(db: Db) {
     let alice = user(&db, "alice").await;
     let only = security_key(b"one", 1);
     db.add_vault_unlocker(alice, only).await.expect("first");
@@ -206,9 +201,8 @@ async fn a_vault_without_folders_goes_with_its_last_unlocker(pool: PgPool) {
     assert!(db.vault(alice, true).await.expect("vault").is_none());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn rotation_rewraps_everything_or_nothing(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn rotation_rewraps_everything_or_nothing(db: Db) {
     let alice = user(&db, "alice").await;
     let kept = security_key(b"one", 1);
     let lost = security_key(b"two", 1);
@@ -282,9 +276,8 @@ async fn rotation_rewraps_everything_or_nothing(pool: PgPool) {
     assert_eq!(protected.wrapped_secret, vec![9; 73]);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn protection_never_overlaps_or_takes_special_folders(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn protection_never_overlaps_or_takes_special_folders(db: Db) {
     let alice = user(&db, "alice").await;
     let outer = folder(&db, alice, None, "Outer").await;
     let inner = folder(&db, alice, Some(outer), "Inner").await;
@@ -339,9 +332,8 @@ async fn protection_never_overlaps_or_takes_special_folders(pool: PgPool) {
     assert_eq!(db.protected_folders(alice).await.expect("list").len(), 2);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_conversion_finishes_or_is_cancelled_but_a_protected_folder_stays(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_conversion_finishes_or_is_cancelled_but_a_protected_folder_stays(db: Db) {
     let alice = user(&db, "alice").await;
     vault(&db, alice).await;
     let papers = folder(&db, alice, None, "Papers").await;
@@ -402,9 +394,8 @@ async fn a_conversion_finishes_or_is_cancelled_but_a_protected_folder_stays(pool
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_password_folder_keeps_its_parameters_and_takes_a_new_password(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_password_folder_keeps_its_parameters_and_takes_a_new_password(db: Db) {
     let alice = user(&db, "alice").await;
     let notes = folder(&db, alice, None, "Notes").await;
     password_folder(&db, alice, notes).await;
@@ -439,9 +430,8 @@ async fn a_password_folder_keeps_its_parameters_and_takes_a_new_password(pool: P
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn only_a_password_folder_takes_a_new_password(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn only_a_password_folder_takes_a_new_password(db: Db) {
     let alice = user(&db, "alice").await;
     vault(&db, alice).await;
     let papers = folder(&db, alice, None, "Papers").await;
@@ -460,9 +450,8 @@ async fn only_a_password_folder_takes_a_new_password(pool: PgPool) {
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn protecting_waits_for_a_store_in_progress_and_sees_what_it_stored(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn protecting_waits_for_a_store_in_progress_and_sees_what_it_stored(db: Db) {
     let alice = user(&db, "alice").await;
     let docs = folder(&db, alice, None, "docs").await;
     let mut store = db.transaction(alice).await.expect("tx");
@@ -504,9 +493,8 @@ async fn protecting_waits_for_a_store_in_progress_and_sees_what_it_stored(pool: 
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_store_after_protecting_sees_the_protected_folder(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_store_after_protecting_sees_the_protected_folder(db: Db) {
     let alice = user(&db, "alice").await;
     let docs = folder(&db, alice, None, "docs").await;
     let inner = folder(&db, alice, Some(docs), "inner").await;

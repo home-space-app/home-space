@@ -2,7 +2,7 @@ use sqlx::FromRow;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{Db, DbError, NodeId, UserId, accounts::lock_active_users};
+use crate::{Db, DbError, NodeId, UserId, accounts::lock_active_users, params::DbTime};
 
 #[derive(Clone, Debug, PartialEq, FromRow)]
 pub struct Upload {
@@ -48,21 +48,22 @@ macro_rules! upload_columns {
 
 impl Db {
     pub async fn create_upload(&self, owner: UserId, new: NewUpload) -> Result<Upload, DbError> {
-        let mut tx = self.pg()?.begin().await?;
+        let mut tx = self.begin().await?;
         let mut users = vec![owner];
         if let Some(item) = new.transfer_item_id {
-            users.extend(
-                sqlx::query_scalar::<_, UserId>(
-                    "SELECT t.recipient_id FROM transfer_items i \
+            users.extend(on_backend!(tx.conn(), |conn| sqlx::query_scalar::<
+                _,
+                UserId,
+            >(
+                "SELECT t.recipient_id FROM transfer_items i \
                      JOIN transfers t ON t.id = i.transfer_id WHERE i.id = $1",
-                )
-                .bind(item)
-                .fetch_optional(&mut *tx)
-                .await?,
-            );
+            )
+            .bind(item)
+            .fetch_optional(conn)
+            .await)?);
         }
-        lock_active_users(&mut tx, &users).await?;
-        let upload = sqlx::query_as::<_, Upload>(concat!(
+        lock_active_users(tx.conn(), &users).await?;
+        let upload = on_backend!(tx.conn(), |conn| sqlx::query_as::<_, Upload>(concat!(
             "INSERT INTO uploads \
              (id, owner_id, parent_id, node_id, name, size, mime, modified_at, device_id, \
               keep_both, version_of, auto_upload, transfer_item_id) \
@@ -76,28 +77,30 @@ impl Db {
         .bind(new.name)
         .bind(new.size)
         .bind(new.mime)
-        .bind(new.modified_at)
+        .bind(new.modified_at.map(DbTime))
         .bind(new.device_id)
         .bind(new.keep_both)
         .bind(new.version_of)
         .bind(new.auto_upload)
         .bind(new.transfer_item_id)
-        .fetch_one(&mut *tx)
-        .await?;
+        .fetch_one(conn)
+        .await)?;
         tx.commit().await?;
         Ok(upload)
     }
 
     pub async fn get_upload(&self, owner: UserId, id: Uuid) -> Result<Upload, DbError> {
-        let upload = sqlx::query_as::<_, Upload>(concat!(
-            "SELECT ",
-            upload_columns!(),
-            " FROM uploads WHERE id = $1 AND owner_id = $2"
-        ))
+        let upload = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<_, Upload>(
+            concat!(
+                "SELECT ",
+                upload_columns!(),
+                " FROM uploads WHERE id = $1 AND owner_id = $2"
+            )
+        )
         .bind(id)
         .bind(owner)
-        .fetch_one(self.pg()?)
-        .await?;
+        .fetch_one(pool)
+        .await)?;
         Ok(upload)
     }
 
@@ -106,48 +109,60 @@ impl Db {
         owner: UserId,
         device: Option<Uuid>,
     ) -> Result<Vec<Upload>, DbError> {
-        let uploads = sqlx::query_as::<_, Upload>(concat!(
-            "SELECT ",
-            upload_columns!(),
-            " FROM uploads WHERE owner_id = $1 AND ($2::uuid IS NULL OR device_id = $2) \
+        let uploads = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<_, Upload>(
+            concat!(
+                "SELECT ",
+                upload_columns!(),
+                " FROM uploads WHERE owner_id = $1 AND ($2 IS NULL OR device_id = $2) \
              ORDER BY created_at, id"
-        ))
+            )
+        )
         .bind(owner)
         .bind(device)
-        .fetch_all(self.pg()?)
-        .await?;
+        .fetch_all(pool)
+        .await)?;
         Ok(uploads)
     }
 
     pub async fn touch_upload(&self, id: Uuid) -> Result<(), DbError> {
-        sqlx::query("UPDATE uploads SET updated_at = now() WHERE id = $1")
-            .bind(id)
-            .execute(self.pg()?)
-            .await?;
+        on_backend!(self.backend.writer(), |pool| sqlx::query(
+            "UPDATE uploads SET updated_at = $2 WHERE id = $1"
+        )
+        .bind(id)
+        .bind(DbTime::now())
+        .execute(pool)
+        .await
+        .map(drop))?;
         Ok(())
     }
 
     pub async fn delete_upload(&self, id: Uuid) -> Result<(), DbError> {
-        sqlx::query("DELETE FROM uploads WHERE id = $1")
-            .bind(id)
-            .execute(self.pg()?)
-            .await?;
+        on_backend!(self.backend.writer(), |pool| sqlx::query(
+            "DELETE FROM uploads WHERE id = $1"
+        )
+        .bind(id)
+        .execute(pool)
+        .await
+        .map(drop))?;
         Ok(())
     }
 
     pub async fn upload_ids(&self) -> Result<Vec<Uuid>, DbError> {
-        let ids = sqlx::query_scalar::<_, Uuid>("SELECT id FROM uploads")
-            .fetch_all(self.pg()?)
-            .await?;
+        let ids = on_backend!(self.backend.reader(), |pool| sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM uploads"
+        )
+        .fetch_all(pool)
+        .await)?;
         Ok(ids)
     }
 
     pub async fn expire_uploads(&self, before: OffsetDateTime) -> Result<Vec<Uuid>, DbError> {
-        let ids =
-            sqlx::query_scalar::<_, Uuid>("DELETE FROM uploads WHERE updated_at < $1 RETURNING id")
-                .bind(before)
-                .fetch_all(self.pg()?)
-                .await?;
+        let ids = on_backend!(self.backend.writer(), |pool| sqlx::query_scalar::<_, Uuid>(
+            "DELETE FROM uploads WHERE updated_at < $1 RETURNING id"
+        )
+        .bind(DbTime(before))
+        .fetch_all(pool)
+        .await)?;
         Ok(ids)
     }
 }
@@ -173,9 +188,8 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn uploads_are_scoped_to_their_owner(pool: sqlx::PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn uploads_are_scoped_to_their_owner(db: Db) {
         let alice = db
             .create_user(crate::TenantId::DEFAULT, "alice", "x")
             .await
@@ -197,9 +211,8 @@ mod tests {
         ));
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn uploads_can_be_listed_by_device(pool: sqlx::PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn uploads_can_be_listed_by_device(db: Db) {
         let alice = db
             .create_user(crate::TenantId::DEFAULT, "alice", "x")
             .await
@@ -240,9 +253,8 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn invalid_names_are_rejected(pool: sqlx::PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn invalid_names_are_rejected(db: Db) {
         let alice = db
             .create_user(crate::TenantId::DEFAULT, "alice", "x")
             .await
@@ -254,9 +266,8 @@ mod tests {
         ));
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn only_stale_uploads_expire(pool: sqlx::PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn only_stale_uploads_expire(db: Db) {
         let alice = db
             .create_user(crate::TenantId::DEFAULT, "alice", "x")
             .await

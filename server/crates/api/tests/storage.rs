@@ -104,11 +104,12 @@ async fn status_lists_every_users_storage(db: Db) {
     assert_eq!(usage(&users[0]["usage"]), (0, 0, 0));
     assert_eq!(usage(&users[1]["usage"]), (4, 3, 5));
     assert!(body["disk"]["space"]["total"].as_u64().is_some());
+    let database = body["database"]["version"].as_str().expect("version");
     assert!(
-        body["database"]["version"]
-            .as_str()
-            .expect("version")
-            .starts_with("PostgreSQL ")
+        ["PostgreSQL ", "SQLite "]
+            .iter()
+            .any(|engine| database.starts_with(engine)),
+        "{database}"
     );
     assert!(body["database"]["migrations"].as_i64().expect("migrations") > 0);
     assert_eq!(body["config"]["password_login"], true);

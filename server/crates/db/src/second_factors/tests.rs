@@ -1,8 +1,8 @@
-use sqlx::PgPool;
 use time::Duration;
 use uuid::Uuid;
 
 use super::*;
+use crate::testing::{CountedTable, count_rows};
 
 async fn user(db: &Db, tenant: TenantId, name: &str) -> UserId {
     db.create_user(tenant, name, "hash").await.expect("user").id
@@ -12,9 +12,8 @@ fn codes(names: &[&str]) -> Vec<Vec<u8>> {
     names.iter().map(|name| name.as_bytes().to_vec()).collect()
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_app_counts_once_it_is_confirmed_and_then_cannot_be_replaced(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn an_app_counts_once_it_is_confirmed_and_then_cannot_be_replaced(db: Db) {
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
     db.start_totp(TenantId::DEFAULT, alice, b"first")
         .await
@@ -43,9 +42,8 @@ async fn an_app_counts_once_it_is_confirmed_and_then_cannot_be_replaced(pool: Pg
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_time_step_is_accepted_once_and_never_an_earlier_one(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_time_step_is_accepted_once_and_never_an_earlier_one(db: Db) {
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
     db.start_totp(TenantId::DEFAULT, alice, b"secret")
         .await
@@ -59,9 +57,8 @@ async fn a_time_step_is_accepted_once_and_never_an_earlier_one(pool: PgPool) {
     assert!(!db.accept_totp_step(alice, 9).await.expect("db"));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_recovery_code_works_once_and_a_new_set_voids_the_old(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_recovery_code_works_once_and_a_new_set_voids_the_old(db: Db) {
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
     let bob = user(&db, TenantId::DEFAULT, "bob").await;
     db.replace_recovery_codes(TenantId::DEFAULT, alice, &codes(&["a", "b"]))
@@ -84,9 +81,8 @@ async fn a_recovery_code_works_once_and_a_new_set_voids_the_old(pool: PgPool) {
     assert!(db.use_recovery_code(alice, b"c").await.expect("db"));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_waiting_sign_in_is_found_only_by_its_tenant_and_finishes_once(pool: PgPool) {
-    let db = Db::from_pool(pool.clone());
+#[db::test]
+async fn a_waiting_sign_in_is_found_only_by_its_tenant_and_finishes_once(db: Db) {
     let other = crate::tenants::add_test_tenant(&db).await;
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
     let later = OffsetDateTime::now_utc() + Duration::minutes(5);
@@ -135,16 +131,14 @@ async fn a_waiting_sign_in_is_found_only_by_its_tenant_and_finishes_once(pool: P
     assert!(!db.take_pending_login(b"token").await.expect("db"));
 
     db.prune_sign_ins().await.expect("prune");
-    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pending_logins")
-        .fetch_one(&pool)
+    let left = count_rows(&db, CountedTable::PendingLogins)
         .await
         .expect("count");
     assert_eq!(left, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_administrators_reset_removes_the_factors_and_ends_the_sessions(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn an_administrators_reset_removes_the_factors_and_ends_the_sessions(db: Db) {
     let other = crate::tenants::add_test_tenant(&db).await;
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
     db.start_totp(TenantId::DEFAULT, alice, b"secret")

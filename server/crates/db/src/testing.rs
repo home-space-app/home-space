@@ -42,35 +42,25 @@ pub async fn unreachable_db() -> Result<Db, DbError> {
     Ok(Db::from_pool(pool))
 }
 
-#[cfg(test)]
+#[doc(hidden)]
+pub fn run_on_sqlite<Fut>(test: fn(Db) -> Fut) -> Fut::Output
+where
+    Fut: Future,
+{
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime")
+        .block_on(async {
+            let (db, _dir) = sqlite_db().await;
+            test(db).await
+        })
+}
+
 pub(crate) async fn sqlite_db() -> (Db, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("temp dir");
     let url = format!("sqlite://{}", dir.path().join("homespace.db").display());
     let db = Db::connect(&url).await.expect("sqlite");
     db.migrate().await.expect("migrate");
     (db, dir)
-}
-
-#[cfg(test)]
-macro_rules! on_both_backends {
-    ($($case:ident),+ $(,)?) => {
-        mod postgres {
-            $(
-                #[sqlx::test(migrations = "../../migrations/postgres")]
-                async fn $case(pool: sqlx::PgPool) {
-                    super::$case($crate::Db::from_pool(pool)).await;
-                }
-            )+
-        }
-
-        mod sqlite {
-            $(
-                #[tokio::test]
-                async fn $case() {
-                    let (db, _dir) = $crate::testing::sqlite_db().await;
-                    super::$case(db).await;
-                }
-            )+
-        }
-    };
 }

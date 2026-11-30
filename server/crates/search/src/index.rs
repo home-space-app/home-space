@@ -5,14 +5,14 @@ use tokio::{
     task::{self, JoinHandle},
 };
 
-use db::{ContentState, Db, Node, NodeId, NodeKind, UserId};
+use db::{ContentState, Db, IndexedContent, Node, NodeId, NodeKind, UserId};
 use files::BlobStore;
 use protocol::SearchHit;
 
 use crate::{
     SearchError,
     provider::{ContentProvider, tag},
-    terms::{index_terms, tsquery},
+    terms::{index_terms, prefix_query},
 };
 
 mod catch_up;
@@ -60,7 +60,7 @@ impl Inner {
         match self.provider_for(&node) {
             None => {
                 self.db
-                    .set_content_entry(job.owner, job.node, None, None, None)
+                    .set_content_entry(job.owner, job.node, IndexedContent::default())
                     .await?;
             }
             Some(provider) => {
@@ -74,14 +74,13 @@ impl Inner {
                 let text =
                     task::spawn_blocking(move || extractor.extract(&mut reader, MAX_CONTENT_BYTES))
                         .await??;
+                let content = IndexedContent {
+                    terms: Some(&index_terms(&text, MAX_CONTENT_TERMS)),
+                    provider: Some(&tag(provider.as_ref())),
+                    sha256: node.sha256.as_deref(),
+                };
                 self.db
-                    .set_content_entry(
-                        job.owner,
-                        job.node,
-                        Some(&index_terms(&text, MAX_CONTENT_TERMS)),
-                        Some(&tag(provider.as_ref())),
-                        node.sha256.as_deref(),
-                    )
+                    .set_content_entry(job.owner, job.node, content)
                     .await?;
             }
         }
@@ -91,7 +90,7 @@ impl Inner {
     async fn clear_content(&self, job: Job) {
         if let Err(err) = self
             .db
-            .set_content_entry(job.owner, job.node, None, None, None)
+            .set_content_entry(job.owner, job.node, IndexedContent::default())
             .await
         {
             tracing::warn!(node_id = %job.node, error = %err, "clearing stale content failed");
@@ -171,9 +170,10 @@ impl SearchIndex {
         input: &str,
         limit: Option<u32>,
     ) -> Result<Vec<SearchHit>, SearchError> {
-        let Some(query) = tsquery(input) else {
+        let query = prefix_query(input);
+        if query.is_empty() {
             return Ok(Vec::new());
-        };
+        }
         let limit = limit.unwrap_or(DEFAULT_RESULTS).clamp(1, MAX_RESULTS);
         let ranked = self
             .inner

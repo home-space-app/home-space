@@ -17,17 +17,46 @@ macro_rules! node_columns {
     };
 }
 
-macro_rules! unprotected {
-    ($alias:literal) => {
-        concat!("NOT in_protected_folder(", $alias, ".id)")
+macro_rules! in_texts {
+    (postgres, $param:literal) => {
+        concat!("= ANY(", $param, ")")
+    };
+    (sqlite, $param:literal) => {
+        concat!("IN (SELECT value FROM json_each(", $param, "))")
     };
 }
 
+macro_rules! in_protected_folder {
+    (postgres, $alias:literal) => {
+        concat!("in_protected_folder(", $alias, ".id)")
+    };
+    (sqlite, $alias:literal) => {
+        concat!(
+            "EXISTS (WITH RECURSIVE protected_up(id) AS ( \
+                 SELECT start.parent_id FROM nodes start WHERE start.id = ",
+            $alias,
+            ".id \
+                 UNION ALL \
+                 SELECT above.parent_id FROM nodes above \
+                 JOIN protected_up ON above.id = protected_up.id \
+                 WHERE above.parent_id IS NOT NULL \
+             ) SELECT 1 FROM protected_up \
+             JOIN protected_folders protected ON protected.node_id = protected_up.id)"
+        )
+    };
+}
+
+macro_rules! unprotected {
+    ($backend:ident, $alias:literal) => {
+        concat!("NOT ", in_protected_folder!($backend, $alias))
+    };
+}
+
+#[cfg(test)]
+extern crate self as db;
+
 #[macro_use]
 mod backend;
-#[cfg(any(test, feature = "testing"))]
-#[macro_use]
-pub mod testing;
 mod accounts;
 mod browser_logins;
 mod changes;
@@ -41,6 +70,8 @@ mod nodes;
 mod oidc;
 mod params;
 mod refresh_tokens;
+#[cfg(test)]
+mod schema_parity;
 mod search;
 mod second_factors;
 mod secrets_keys;
@@ -48,6 +79,8 @@ mod sessions;
 mod shares;
 mod storage;
 mod tenants;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 mod transfers;
 mod trash;
 mod tx;
@@ -60,7 +93,7 @@ mod webauthn;
 pub use accounts::{Account, DeletedAccount};
 pub use browser_logins::BrowserLogin;
 pub use changes::{ChangeBatch, ChangesSince, NodeChange};
-#[cfg(feature = "testing")]
+#[cfg(any(test, feature = "testing"))]
 pub use db_macros::test;
 pub use devices::{Device, NewDevice, TargetDevice};
 pub use duplicates::OutdatedRow;
@@ -70,7 +103,7 @@ pub use models::{FileVersion, Node, PasswordSet, RefreshToken, User};
 pub use nodes::{DeletedNodes, FOLDER_MIME, FileState, NewContent, NewNode, NodeProperties};
 pub use oidc::OidcPending;
 pub use protocol::{NodeId, NodeKind, OnConflict, Patch, SharePermission, UserId};
-pub use search::{ContentState, RankedNode};
+pub use search::{ContentState, IndexedContent, PrefixQuery, RankedNode};
 pub use second_factors::{PendingLogin, SecondFactorState, StoredTotp};
 pub use secrets_keys::{SealedSecrets, SealedTotp, SecretsRotation};
 pub use sessions::{Authentication, Confirmation, LiveSession};
@@ -95,7 +128,7 @@ pub use webauthn::{
     Ceremony, CeremonyKind, MAX_WEBAUTHN_CREDENTIALS, NewCeremony, NewCredential, StoredCredential,
 };
 
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::backend::{Backend, DbTx};
@@ -143,11 +176,6 @@ impl Db {
         DbTx::begin(&self.backend, self.device).await
     }
 
-    pub(crate) async fn begin_pg(&self) -> Result<Transaction<'static, Postgres>, DbError> {
-        self.pg()?;
-        self.begin().await?.into_postgres()
-    }
-
     pub async fn migrate(&self) -> Result<(), DbError> {
         self.backend.migrate().await
     }
@@ -158,9 +186,5 @@ impl Db {
             .await
             .map(drop))?;
         Ok(())
-    }
-
-    pub(crate) fn pg(&self) -> Result<&PgPool, DbError> {
-        self.backend.postgres()
     }
 }

@@ -28,9 +28,8 @@ async fn session(db: &Db, user: UserId, device: Option<Uuid>) -> Uuid {
     id
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn signing_in_again_keeps_the_name_the_user_chose(pool: sqlx::PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn signing_in_again_keeps_the_name_the_user_chose(db: Db) {
     let alice = db
         .create_user(crate::TenantId::DEFAULT, "alice", "x")
         .await
@@ -49,9 +48,8 @@ async fn signing_in_again_keeps_the_name_the_user_chose(pool: sqlx::PgPool) {
     assert_eq!(devices[0].name, "Work");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn users_of_one_install_each_get_their_own_device(pool: sqlx::PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn users_of_one_install_each_get_their_own_device(db: Db) {
     let alice = db
         .create_user(crate::TenantId::DEFAULT, "alice", "x")
         .await
@@ -74,9 +72,8 @@ async fn users_of_one_install_each_get_their_own_device(pool: sqlx::PgPool) {
     assert_eq!(db.devices(alice).await.expect("alice")[0].name, LAPTOP);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn signing_out_a_device_ends_only_its_sessions(pool: sqlx::PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn signing_out_a_device_ends_only_its_sessions(db: Db) {
     let alice = db
         .create_user(crate::TenantId::DEFAULT, "alice", "x")
         .await
@@ -126,15 +123,16 @@ async fn signing_out_a_device_ends_only_its_sessions(pool: sqlx::PgPool) {
 }
 
 async fn last_seen(db: &Db, user: UserId, id: Uuid, days_ago: i64) {
-    sqlx::query(
-        "UPDATE devices SET last_seen_at = now() - make_interval(days => $3) \
-         WHERE user_id = $1 AND id = $2",
+    let seen_at = DbTime(OffsetDateTime::now_utc() - time::Duration::days(days_ago));
+    on_backend!(db.backend.writer(), |pool| sqlx::query(
+        "UPDATE devices SET last_seen_at = $3 WHERE user_id = $1 AND id = $2"
     )
     .bind(user)
     .bind(id)
-    .bind(i32::try_from(days_ago).expect("days"))
-    .execute(db.pg().expect("postgres"))
+    .bind(seen_at)
+    .execute(pool)
     .await
+    .map(drop))
     .expect("last seen");
 }
 
@@ -142,9 +140,8 @@ fn days_ago(days: i64) -> OffsetDateTime {
     OffsetDateTime::now_utc() - time::Duration::days(days)
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_device_signed_out_for_long_is_forgotten(pool: sqlx::PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_device_signed_out_for_long_is_forgotten(db: Db) {
     let alice = db
         .create_user(crate::TenantId::DEFAULT, "alice", "x")
         .await
@@ -160,9 +157,8 @@ async fn a_device_signed_out_for_long_is_forgotten(pool: sqlx::PgPool) {
     assert!(db.devices(alice).await.expect("devices").is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_device_signed_out_recently_is_kept(pool: sqlx::PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_device_signed_out_recently_is_kept(db: Db) {
     let alice = db
         .create_user(crate::TenantId::DEFAULT, "alice", "x")
         .await
@@ -178,9 +174,8 @@ async fn a_device_signed_out_recently_is_kept(pool: sqlx::PgPool) {
     assert_eq!(db.devices(alice).await.expect("devices").len(), 1);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_signed_in_device_is_kept(pool: sqlx::PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_signed_in_device_is_kept(db: Db) {
     let alice = db
         .create_user(crate::TenantId::DEFAULT, "alice", "x")
         .await
@@ -196,9 +191,8 @@ async fn a_signed_in_device_is_kept(pool: sqlx::PgPool) {
     assert_eq!(db.prune_devices(days_ago(30)).await.expect("prune"), 0);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn touching_a_device_marks_it_seen(pool: sqlx::PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn touching_a_device_marks_it_seen(db: Db) {
     let alice = db
         .create_user(crate::TenantId::DEFAULT, "alice", "x")
         .await
@@ -216,9 +210,8 @@ async fn touching_a_device_marks_it_seen(pool: sqlx::PgPool) {
     assert!(seen > days_ago(1));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_session_without_a_device_takes_the_one_attached(pool: sqlx::PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_session_without_a_device_takes_the_one_attached(db: Db) {
     let alice = db
         .create_user(crate::TenantId::DEFAULT, "alice", "x")
         .await
@@ -239,9 +232,8 @@ async fn a_session_without_a_device_takes_the_one_attached(pool: sqlx::PgPool) {
     assert_eq!(live.map(|live| live.device_id), Some(Some(id)));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_session_keeps_the_device_it_has(pool: sqlx::PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_session_keeps_the_device_it_has(db: Db) {
     let alice = db
         .create_user(crate::TenantId::DEFAULT, "alice", "x")
         .await
@@ -267,9 +259,8 @@ async fn a_session_keeps_the_device_it_has(pool: sqlx::PgPool) {
     assert_eq!(live.map(|live| live.device_id), Some(Some(laptop)));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn another_users_device_cannot_be_signed_out(pool: sqlx::PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn another_users_device_cannot_be_signed_out(db: Db) {
     let alice = db
         .create_user(crate::TenantId::DEFAULT, "alice", "x")
         .await
@@ -298,9 +289,8 @@ async fn another_users_device_cannot_be_signed_out(pool: sqlx::PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn visibility_decides_who_can_send_to_a_device(pool: sqlx::PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn visibility_decides_who_can_send_to_a_device(db: Db) {
     let alice = db
         .create_user(crate::TenantId::DEFAULT, "alice", "x")
         .await
@@ -356,9 +346,8 @@ async fn visibility_decides_who_can_send_to_a_device(pool: sqlx::PgPool) {
     assert_eq!(targets[0].owner_name, "alice");
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_device_cannot_be_shown_to_its_owner_or_unknown_users(pool: sqlx::PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_device_cannot_be_shown_to_its_owner_or_unknown_users(db: Db) {
     let alice = db
         .create_user(crate::TenantId::DEFAULT, "alice", "x")
         .await
@@ -392,9 +381,8 @@ async fn a_device_cannot_be_shown_to_its_owner_or_unknown_users(pool: sqlx::PgPo
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn devices_are_seen_and_shown_only_within_their_tenant(pool: sqlx::PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn devices_are_seen_and_shown_only_within_their_tenant(db: Db) {
     let other = crate::tenants::add_test_tenant(&db).await;
     let alice = db
         .create_user(crate::TenantId::DEFAULT, "alice", "x")
@@ -438,9 +426,8 @@ async fn devices_are_seen_and_shown_only_within_their_tenant(pool: sqlx::PgPool)
     assert!(db.device_viewers(alice).await.expect("viewers").is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn removing_a_device_forgets_it_and_its_sessions(pool: sqlx::PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn removing_a_device_forgets_it_and_its_sessions(db: Db) {
     let alice = db
         .create_user(crate::TenantId::DEFAULT, "alice", "x")
         .await
@@ -480,9 +467,8 @@ async fn removing_a_device_forgets_it_and_its_sessions(pool: sqlx::PgPool) {
     assert!(db.device_viewers(alice).await.expect("viewers").is_empty());
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn only_the_owner_can_remove_a_device(pool: sqlx::PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn only_the_owner_can_remove_a_device(db: Db) {
     let alice = db
         .create_user(crate::TenantId::DEFAULT, "alice", "x")
         .await

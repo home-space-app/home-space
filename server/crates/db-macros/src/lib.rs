@@ -12,7 +12,7 @@ pub fn test(args: TokenStream, item: TokenStream) -> TokenStream {
             .into();
     }
     match check_takes_only_a_db(&case) {
-        Ok(()) => run_on_postgres(case).into(),
+        Ok(()) => run_on_both_backends(case).into(),
         Err(error) => error.to_compile_error().into(),
     }
 }
@@ -30,7 +30,7 @@ fn check_takes_only_a_db(case: &ItemFn) -> Result<(), Error> {
     Ok(())
 }
 
-fn run_on_postgres(case: ItemFn) -> Tokens {
+fn run_on_both_backends(case: ItemFn) -> Tokens {
     let ItemFn {
         attrs, sig, block, ..
     } = case;
@@ -38,14 +38,25 @@ fn run_on_postgres(case: ItemFn) -> Tokens {
     let db = &sig.inputs;
     let output = &sig.output;
     quote! {
-        #(#attrs)*
-        #[::core::prelude::v1::test]
-        fn #name() #output {
-            async fn #name(#db) #output #block
-            ::db::testing::run_on_postgres(
-                concat!(module_path!(), "::", stringify!(#name)),
-                |pool| #name(::db::testing::postgres_db(pool)),
-            )
+        async fn #name(#db) #output #block
+
+        mod #name {
+            #[allow(unused_imports)]
+            use super::*;
+
+            #(#attrs)*
+            #[::core::prelude::v1::test]
+            fn postgres() #output {
+                ::db::testing::run_on_postgres(module_path!(), |pool| {
+                    super::#name(::db::testing::postgres_db(pool))
+                })
+            }
+
+            #(#attrs)*
+            #[::core::prelude::v1::test]
+            fn sqlite() #output {
+                ::db::testing::run_on_sqlite(super::#name)
+            }
         }
     }
 }

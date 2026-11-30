@@ -47,32 +47,39 @@ pub struct DatabaseInfo {
 
 macro_rules! usage_select {
     () => {
-        "COALESCE((SELECT SUM(n.size) FROM nodes n \
-            WHERE n.owner_id = u.id AND n.kind = 'file' AND n.trashed_at IS NULL), 0)::BIGINT AS files, \
-         COALESCE((SELECT SUM(v.size) FROM file_versions v WHERE v.owner_id = u.id), 0)::BIGINT AS versions, \
-         COALESCE((SELECT SUM(n.size) FROM nodes n \
-            WHERE n.owner_id = u.id AND n.kind = 'file' AND n.trashed_at IS NOT NULL), 0)::BIGINT AS trash"
+        "CAST(COALESCE((SELECT SUM(n.size) FROM nodes n \
+            WHERE n.owner_id = u.id AND n.kind = 'file' AND n.trashed_at IS NULL), 0) AS BIGINT) \
+            AS files, \
+         CAST(COALESCE((SELECT SUM(v.size) FROM file_versions v WHERE v.owner_id = u.id), 0) \
+            AS BIGINT) AS versions, \
+         CAST(COALESCE((SELECT SUM(n.size) FROM nodes n \
+            WHERE n.owner_id = u.id AND n.kind = 'file' AND n.trashed_at IS NOT NULL), 0) \
+            AS BIGINT) AS trash"
     };
 }
 
 macro_rules! stored_select {
     () => {
-        "COALESCE((SELECT SUM(n.size) FROM nodes n \
-            WHERE n.owner_id = u.id AND n.kind = 'file'), 0)::BIGINT \
-         + COALESCE((SELECT SUM(v.size) FROM file_versions v WHERE v.owner_id = u.id), 0)::BIGINT"
+        "CAST(COALESCE((SELECT SUM(n.size) FROM nodes n \
+            WHERE n.owner_id = u.id AND n.kind = 'file'), 0) AS BIGINT) \
+         + CAST(COALESCE((SELECT SUM(v.size) FROM file_versions v WHERE v.owner_id = u.id), 0) \
+            AS BIGINT)"
     };
 }
 
 impl Db {
     pub async fn storage_usage(&self, user: UserId) -> Result<StorageUsage, DbError> {
-        let usage = sqlx::query_as::<_, StorageUsage>(concat!(
+        let usage = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<
+            _,
+            StorageUsage,
+        >(concat!(
             "SELECT ",
             usage_select!(),
             " FROM users u WHERE u.id = $1"
         ))
         .bind(user)
-        .fetch_optional(self.pg()?)
-        .await?;
+        .fetch_optional(pool)
+        .await)?;
         Ok(usage.unwrap_or_default())
     }
 
@@ -81,46 +88,53 @@ impl Db {
         user: UserId,
         except: Option<Uuid>,
     ) -> Result<Option<QuotaUsage>, DbError> {
-        let usage = sqlx::query_as::<_, QuotaUsage>(concat!(
-            "SELECT u.quota_bytes AS quota, (",
-            stored_select!(),
-            ") AS stored, \
-             COALESCE((SELECT SUM(up.size) FROM uploads up \
+        let usage = on_backend!(self.backend.reader(), |pool| {
+            sqlx::query_as::<_, QuotaUsage>(concat!(
+                "SELECT u.quota_bytes AS quota, (",
+                stored_select!(),
+                ") AS stored, \
+             CAST(COALESCE((SELECT SUM(up.size) FROM uploads up \
                 WHERE up.owner_id = u.id AND up.transfer_item_id IS NULL \
-                AND ($2::uuid IS NULL OR up.id <> $2)), 0)::BIGINT AS reserved \
+                AND ($2 IS NULL OR up.id <> $2)), 0) AS BIGINT) AS reserved \
              FROM users u WHERE u.id = $1 AND u.quota_bytes IS NOT NULL"
-        ))
-        .bind(user)
-        .bind(except)
-        .fetch_optional(self.pg()?)
-        .await?;
+            ))
+            .bind(user)
+            .bind(except)
+            .fetch_optional(pool)
+            .await
+        })?;
         Ok(usage)
     }
 
     pub async fn storage_by_user(&self, tenant: TenantId) -> Result<Vec<UserStorage>, DbError> {
-        let users = sqlx::query_as::<_, UserStorage>(concat!(
-            "SELECT u.id, u.username, u.is_admin, \
+        let users = on_backend!(self.backend.reader(), |pool| {
+            sqlx::query_as::<_, UserStorage>(concat!(
+                "SELECT u.id, u.username, u.is_admin, \
              EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id = u.id) AS external, ",
-            usage_select!(),
-            " FROM users u WHERE u.tenant_id = $1 ORDER BY u.username"
-        ))
-        .bind(tenant)
-        .fetch_all(self.pg()?)
-        .await?;
+                usage_select!(),
+                " FROM users u WHERE u.tenant_id = $1 ORDER BY u.username"
+            ))
+            .bind(tenant)
+            .fetch_all(pool)
+            .await
+        })?;
         Ok(users)
     }
 
     pub async fn database_info(&self) -> Result<DatabaseInfo, DbError> {
-        let version: String = sqlx::query_scalar("SHOW server_version")
-            .fetch_one(self.pg()?)
-            .await?;
-        let migrations: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations WHERE success")
-                .fetch_one(self.pg()?)
-                .await?;
-        let version = version.split_whitespace().next().unwrap_or_default();
+        let version = on_backend!(
+            self.backend.reader(),
+            postgres: "SELECT 'PostgreSQL ' || split_part(current_setting('server_version'), ' ', 1)",
+            sqlite: "SELECT 'SQLite ' || sqlite_version()",
+            |pool, sql| sqlx::query_scalar::<_, String>(sql).fetch_one(pool).await
+        )?;
+        let migrations = on_backend!(self.backend.reader(), |pool| sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM _sqlx_migrations WHERE success"
+        )
+        .fetch_one(pool)
+        .await)?;
         Ok(DatabaseInfo {
-            version: format!("PostgreSQL {version}"),
+            version,
             migrations,
         })
     }

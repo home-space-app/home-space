@@ -2,7 +2,11 @@ use sqlx::FromRow;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{Db, DbError, StorageUsage, TenantId, UserId};
+use crate::{
+    Db, DbError, StorageUsage, TenantId, UserId,
+    backend::{Conn, Either},
+    params::DbTime,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, FromRow)]
 pub struct Account {
@@ -36,11 +40,14 @@ macro_rules! account_select {
             WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL) AS authenticator_app, \
          EXISTS (SELECT 1 FROM user_webauthn w WHERE w.user_id = u.id) AS webauthn, \
          u.created_at, u.disabled_at, u.quota_bytes, u.delete_at, \
-         COALESCE((SELECT SUM(n.size) FROM nodes n \
-            WHERE n.owner_id = u.id AND n.kind = 'file' AND n.trashed_at IS NULL), 0)::BIGINT AS files, \
-         COALESCE((SELECT SUM(v.size) FROM file_versions v WHERE v.owner_id = u.id), 0)::BIGINT AS versions, \
-         COALESCE((SELECT SUM(n.size) FROM nodes n \
-            WHERE n.owner_id = u.id AND n.kind = 'file' AND n.trashed_at IS NOT NULL), 0)::BIGINT AS trash, \
+         CAST(COALESCE((SELECT SUM(n.size) FROM nodes n \
+            WHERE n.owner_id = u.id AND n.kind = 'file' AND n.trashed_at IS NULL), 0) AS BIGINT) \
+            AS files, \
+         CAST(COALESCE((SELECT SUM(v.size) FROM file_versions v WHERE v.owner_id = u.id), 0) \
+            AS BIGINT) AS versions, \
+         CAST(COALESCE((SELECT SUM(n.size) FROM nodes n \
+            WHERE n.owner_id = u.id AND n.kind = 'file' AND n.trashed_at IS NOT NULL), 0) \
+            AS BIGINT) AS trash, \
          (SELECT COUNT(*) FROM devices d WHERE d.user_id = u.id) AS devices, \
          (SELECT MAX(d.last_seen_at) FROM devices d WHERE d.user_id = u.id) AS last_seen_at \
          FROM users u"
@@ -49,57 +56,62 @@ macro_rules! account_select {
 
 impl Db {
     pub async fn accounts(&self, tenant: TenantId) -> Result<Vec<Account>, DbError> {
-        let accounts = sqlx::query_as::<_, Account>(concat!(
-            account_select!(),
-            " WHERE u.tenant_id = $1 ORDER BY u.username"
-        ))
+        let accounts = on_backend!(self.backend.writer(), |pool| sqlx::query_as::<_, Account>(
+            concat!(
+                account_select!(),
+                " WHERE u.tenant_id = $1 ORDER BY u.username"
+            )
+        )
         .bind(tenant)
-        .fetch_all(self.pg()?)
-        .await?;
+        .fetch_all(pool)
+        .await)?;
         Ok(accounts)
     }
 
     pub async fn account(&self, tenant: TenantId, id: UserId) -> Result<Account, DbError> {
-        sqlx::query_as::<_, Account>(concat!(
-            account_select!(),
-            " WHERE u.id = $1 AND u.tenant_id = $2"
-        ))
+        on_backend!(self.backend.writer(), |pool| sqlx::query_as::<_, Account>(
+            concat!(account_select!(), " WHERE u.id = $1 AND u.tenant_id = $2")
+        )
         .bind(id)
         .bind(tenant)
-        .fetch_optional(self.pg()?)
-        .await?
+        .fetch_optional(pool)
+        .await)?
         .ok_or(DbError::NotFound)
     }
 
     pub async fn set_quota(&self, id: UserId, quota_bytes: Option<i64>) -> Result<(), DbError> {
-        let updated = sqlx::query("UPDATE users SET quota_bytes = $2 WHERE id = $1")
-            .bind(id)
-            .bind(quota_bytes)
-            .execute(self.pg()?)
-            .await?;
-        if updated.rows_affected() == 0 {
+        let updated = on_backend!(self.backend.writer(), |pool| sqlx::query(
+            "UPDATE users SET quota_bytes = $2 WHERE id = $1"
+        )
+        .bind(id)
+        .bind(quota_bytes)
+        .execute(pool)
+        .await
+        .map(|done| done.rows_affected()))?;
+        if updated == 0 {
             return Err(DbError::NotFound);
         }
         Ok(())
     }
 
     pub async fn set_disabled(&self, id: UserId, disabled: bool) -> Result<(), DbError> {
-        let mut tx = self.pg()?.begin().await?;
-        let marked = sqlx::query_scalar::<_, bool>(
+        let mut tx = self.begin().await?;
+        let marked = on_backend!(tx.conn(), |conn| sqlx::query_scalar::<_, bool>(
             "UPDATE users SET disabled_at = CASE \
-                 WHEN $2 OR delete_at IS NOT NULL THEN COALESCE(disabled_at, now()) END \
+                 WHEN $2 OR delete_at IS NOT NULL THEN COALESCE(disabled_at, $3) END \
              WHERE id = $1 RETURNING delete_at IS NOT NULL",
         )
         .bind(id)
         .bind(disabled)
-        .fetch_optional(&mut *tx)
-        .await?
+        .bind(DbTime::now())
+        .fetch_optional(conn)
+        .await)?
         .ok_or(DbError::NotFound)?;
         if marked && !disabled {
             return Err(DbError::Conflict);
         }
         if disabled {
-            end_sessions(&mut tx, id).await?;
+            end_sessions(tx.conn(), id).await?;
         }
         tx.commit().await?;
         Ok(())
@@ -110,127 +122,154 @@ impl Db {
         id: UserId,
         delete_at: OffsetDateTime,
     ) -> Result<OffsetDateTime, DbError> {
-        let mut tx = self.pg()?.begin().await?;
-        let due = sqlx::query_scalar::<_, OffsetDateTime>(
+        let mut tx = self.begin().await?;
+        let due = on_backend!(tx.conn(), |conn| sqlx::query_scalar::<_, OffsetDateTime>(
             "UPDATE users SET delete_at = COALESCE(delete_at, $2), \
-             disabled_at = COALESCE(disabled_at, now()) WHERE id = $1 RETURNING delete_at",
+             disabled_at = COALESCE(disabled_at, $3) WHERE id = $1 RETURNING delete_at",
         )
         .bind(id)
-        .bind(delete_at)
-        .fetch_optional(&mut *tx)
-        .await?
+        .bind(DbTime(delete_at))
+        .bind(DbTime::now())
+        .fetch_optional(conn)
+        .await)?
         .ok_or(DbError::NotFound)?;
-        end_sessions(&mut tx, id).await?;
+        end_sessions(tx.conn(), id).await?;
         tx.commit().await?;
         Ok(due)
     }
 
     pub async fn cancel_deletion(&self, id: UserId) -> Result<(), DbError> {
-        let updated = sqlx::query(
+        let updated = on_backend!(self.backend.writer(), |pool| sqlx::query(
             "UPDATE users SET delete_at = NULL, \
              disabled_at = CASE WHEN delete_at IS NULL THEN disabled_at END WHERE id = $1",
         )
         .bind(id)
-        .execute(self.pg()?)
-        .await?;
-        if updated.rows_affected() == 0 {
+        .execute(pool)
+        .await
+        .map(|done| done.rows_affected()))?;
+        if updated == 0 {
             return Err(DbError::NotFound);
         }
         Ok(())
     }
 
     pub async fn due_deletions(&self) -> Result<Vec<UserId>, DbError> {
-        let users = sqlx::query_scalar::<_, UserId>(
-            "SELECT id FROM users WHERE delete_at <= now() ORDER BY delete_at",
-        )
-        .fetch_all(self.pg()?)
-        .await?;
+        let users = on_backend!(self.backend.reader(), |pool| {
+            sqlx::query_scalar::<_, UserId>(
+                "SELECT id FROM users WHERE delete_at <= $1 ORDER BY delete_at",
+            )
+            .bind(DbTime::now())
+            .fetch_all(pool)
+            .await
+        })?;
         Ok(users)
     }
 
     pub async fn due_user_leftovers(&self, id: UserId) -> Result<Option<DeletedAccount>, DbError> {
-        let due = sqlx::query_scalar::<_, UserId>(
-            "SELECT id FROM users WHERE id = $1 AND delete_at <= now()",
-        )
-        .bind(id)
-        .fetch_optional(self.pg()?)
-        .await?;
+        let due = on_backend!(self.backend.reader(), |pool| {
+            sqlx::query_scalar::<_, UserId>(
+                "SELECT id FROM users WHERE id = $1 AND delete_at <= $2",
+            )
+            .bind(id)
+            .bind(DbTime::now())
+            .fetch_optional(pool)
+            .await
+        })?;
         if due.is_none() {
             return Ok(None);
         }
-        let transfers = sqlx::query_scalar::<_, Uuid>(
+        let transfers = on_backend!(self.backend.reader(), |pool| sqlx::query_scalar::<_, Uuid>(
             "SELECT id FROM transfers WHERE sender_id = $1 OR recipient_id = $1",
         )
         .bind(id)
-        .fetch_all(self.pg()?)
-        .await?;
-        let uploads = sqlx::query_scalar::<_, Uuid>("SELECT id FROM uploads WHERE owner_id = $1")
-            .bind(id)
-            .fetch_all(self.pg()?)
-            .await?;
+        .fetch_all(pool)
+        .await)?;
+        let uploads = on_backend!(self.backend.reader(), |pool| sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM uploads WHERE owner_id = $1"
+        )
+        .bind(id)
+        .fetch_all(pool)
+        .await)?;
         Ok(Some(DeletedAccount { transfers, uploads }))
     }
 
     pub async fn delete_due_user(&self, id: UserId) -> Result<bool, DbError> {
-        let mut tx = self.pg()?.begin().await?;
-        let deleted = sqlx::query("DELETE FROM users WHERE id = $1 AND delete_at <= now()")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        if deleted.rows_affected() == 0 {
+        let mut tx = self.begin().await?;
+        let deleted = on_backend!(tx.conn(), |conn| sqlx::query(
+            "DELETE FROM users WHERE id = $1 AND delete_at <= $2"
+        )
+        .bind(id)
+        .bind(DbTime::now())
+        .execute(conn)
+        .await
+        .map(|done| done.rows_affected()))?;
+        if deleted == 0 {
             return Ok(false);
         }
-        sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
-            .execute(&mut *tx)
-            .await?;
+        if let Either::Postgres(conn) = tx.conn() {
+            sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
+                .execute(conn)
+                .await?;
+        }
         for statement in [
             "DELETE FROM node_changes WHERE owner_id = $1",
             "DELETE FROM node_changes_pruned WHERE owner_id = $1",
         ] {
-            sqlx::query(statement).bind(id).execute(&mut *tx).await?;
+            on_backend!(tx.conn(), |conn| sqlx::query(statement)
+                .bind(id)
+                .execute(conn)
+                .await
+                .map(drop))?;
         }
         tx.commit().await?;
         Ok(true)
     }
 }
 
-pub(crate) async fn lock_active_users(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    users: &[UserId],
-) -> Result<(), DbError> {
+macro_rules! active_user {
+    (postgres) => {
+        concat!(active_user!(sqlite), " FOR SHARE")
+    };
+    (sqlite) => {
+        "SELECT id FROM users WHERE id = $1 AND disabled_at IS NULL"
+    };
+}
+
+pub(crate) async fn lock_active_users(mut conn: Conn<'_>, users: &[UserId]) -> Result<(), DbError> {
     for user in users {
-        sqlx::query_scalar::<_, UserId>(
-            "SELECT id FROM users WHERE id = $1 AND disabled_at IS NULL FOR SHARE",
-        )
-        .bind(user)
-        .fetch_optional(&mut **tx)
-        .await?
+        on_backend!(
+            conn.reborrow(),
+            postgres: active_user!(postgres),
+            sqlite: active_user!(sqlite),
+            |conn, sql| sqlx::query_scalar::<_, UserId>(sql)
+                .bind(user)
+                .fetch_optional(conn)
+                .await
+        )?
         .ok_or(DbError::NotFound)?;
     }
     Ok(())
 }
 
-async fn end_sessions(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    id: UserId,
-) -> Result<(), DbError> {
-    sqlx::query("DELETE FROM sessions WHERE user_id = $1")
-        .bind(id)
-        .execute(&mut **tx)
-        .await?;
+async fn end_sessions(conn: Conn<'_>, id: UserId) -> Result<(), DbError> {
+    on_backend!(conn, |conn| sqlx::query(
+        "DELETE FROM sessions WHERE user_id = $1"
+    )
+    .bind(id)
+    .execute(conn)
+    .await
+    .map(drop))?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use sqlx::PgPool;
     use time::Duration;
 
     use super::*;
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn a_marked_user_is_deleted_only_once_due(pool: PgPool) {
-        let db = Db::from_pool(pool.clone());
+    #[db::test]
+    async fn a_marked_user_is_deleted_only_once_due(db: Db) {
         let user = db
             .create_user(TenantId::DEFAULT, "doomed", "hash")
             .await
@@ -264,20 +303,19 @@ mod tests {
         );
         assert!(db.delete_due_user(user.id).await.expect("delete"));
         assert!(db.find_user(user.id).await.expect("find").is_none());
-        let journal: i64 = sqlx::query_scalar(
+        let journal = on_backend!(db.backend.reader(), |pool| sqlx::query_scalar::<_, i64>(
             "SELECT (SELECT count(*) FROM node_changes WHERE owner_id = $1)
                   + (SELECT count(*) FROM node_changes_pruned WHERE owner_id = $1)",
         )
         .bind(user.id)
-        .fetch_one(&pool)
-        .await
+        .fetch_one(pool)
+        .await)
         .expect("journal");
         assert_eq!(journal, 0);
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn a_disabled_user_or_one_marked_for_deletion_gets_no_new_uploads(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn a_disabled_user_or_one_marked_for_deletion_gets_no_new_uploads(db: Db) {
         let user = db
             .create_user(TenantId::DEFAULT, "doomed", "hash")
             .await
@@ -312,9 +350,8 @@ mod tests {
         db.create_upload(user.id, new).await.expect("upload");
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn disabling_keeps_the_first_time_and_enabling_clears_it(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn disabling_keeps_the_first_time_and_enabling_clears_it(db: Db) {
         let user = db
             .create_user(TenantId::DEFAULT, "guest", "hash")
             .await

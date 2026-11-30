@@ -1,5 +1,3 @@
-use sqlx::PgPool;
-
 use super::*;
 use crate::{NewNode, NodeKind, TenantId};
 
@@ -27,9 +25,8 @@ async fn file(db: &Db, owner: UserId, name: &str, size: i64, sha256: &[u8]) -> N
     .expect("file")
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn lists_files_sharing_content_oldest_first(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn lists_files_sharing_content_oldest_first(db: Db) {
     let alice = user(&db, "alice").await;
     let bob = user(&db, "bob").await;
     let first = file(&db, alice, "a.txt", 3, b"x").await;
@@ -50,9 +47,8 @@ async fn lists_files_sharing_content_oldest_first(pool: PgPool) {
     assert_eq!(ids, vec![first.id, second.id]);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn nodes_by_ids_stays_within_the_owner(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn nodes_by_ids_stays_within_the_owner(db: Db) {
     let alice = user(&db, "alice").await;
     let bob = user(&db, "bob").await;
     let mine = file(&db, alice, "a.txt", 1, b"x").await;

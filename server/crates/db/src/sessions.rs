@@ -1,11 +1,32 @@
 use sqlx::FromRow;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::{Db, DbError, TenantId, UserId};
+use crate::{
+    Db, DbError, TenantId, UserId,
+    backend::Conn,
+    params::{DbTime, TextList},
+};
+
+const DEVICE_SEEN_EVERY: Duration = Duration::hours(1);
+
+const END_OTHER_SESSIONS: &str = "DELETE FROM sessions WHERE user_id = $1 AND id <> $2 \
+     AND parent_session_id IS DISTINCT FROM $2 \
+     AND id IS DISTINCT FROM (SELECT parent_session_id FROM sessions WHERE id = $2)";
+
+macro_rules! live_parent_device {
+    (postgres) => {
+        concat!(live_parent_device!(sqlite), " FOR UPDATE")
+    };
+    (sqlite) => {
+        "SELECT device_id FROM sessions \
+         WHERE id = $1 AND user_id = $2 AND label IS NULL AND expires_at > $3"
+    };
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, FromRow)]
 pub struct Authentication {
+    #[sqlx(try_from = "TextList")]
     pub auth_methods: Vec<String>,
     pub authenticated_at: OffsetDateTime,
     pub second_factor_at: Option<OffsetDateTime>,
@@ -32,8 +53,10 @@ impl Db {
         token_hash: &[u8],
         expires_at: OffsetDateTime,
     ) -> Result<(), DbError> {
-        let mut tx = self.pg()?.begin().await?;
-        sqlx::query(
+        let auth_methods = TextList::from(authentication.auth_methods.clone());
+        let mut tx = self.begin().await?;
+        on_backend!(tx.conn(), |conn| {
+            sqlx::query(
             "INSERT INTO sessions \
              (id, user_id, device_id, auth_methods, authenticated_at, second_factor_at, expires_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7)",
@@ -41,13 +64,15 @@ impl Db {
         .bind(session_id)
         .bind(user_id)
         .bind(device_id)
-        .bind(&authentication.auth_methods)
-        .bind(authentication.authenticated_at)
-        .bind(authentication.second_factor_at)
-        .bind(expires_at)
-        .execute(&mut *tx)
-        .await?;
-        insert_token(&mut tx, session_id, user_id, token_hash, expires_at).await?;
+        .bind(&auth_methods)
+        .bind(DbTime(authentication.authenticated_at))
+        .bind(authentication.second_factor_at.map(DbTime))
+        .bind(DbTime(expires_at))
+        .execute(conn)
+        .await
+        .map(drop)
+        })?;
+        insert_token(tx.conn(), session_id, user_id, token_hash, expires_at).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -59,27 +84,35 @@ impl Db {
         token_hash: &[u8],
         expires_at: OffsetDateTime,
     ) -> Result<bool, DbError> {
-        let mut tx = self.pg()?.begin().await?;
-        let extended = sqlx::query(
-            "UPDATE sessions SET expires_at = $3 WHERE id = $1 AND user_id = $2 AND expires_at > now()",
+        let now = DbTime::now();
+        let mut tx = self.begin().await?;
+        let extended = on_backend!(tx.conn(), |conn| {
+            sqlx::query(
+            "UPDATE sessions SET expires_at = $3 WHERE id = $1 AND user_id = $2 AND expires_at > $4",
         )
         .bind(session_id)
         .bind(user_id)
-        .bind(expires_at)
-        .execute(&mut *tx)
-        .await?;
-        if extended.rows_affected() == 0 {
+        .bind(DbTime(expires_at))
+        .bind(now)
+        .execute(conn)
+        .await
+        .map(|done| done.rows_affected())
+        })?;
+        if extended == 0 {
             return Ok(false);
         }
-        insert_token(&mut tx, session_id, user_id, token_hash, expires_at).await?;
-        sqlx::query(
-            "UPDATE devices d SET last_seen_at = now() FROM sessions s \
-             WHERE s.id = $1 AND d.user_id = s.user_id AND d.id = s.device_id \
-             AND d.last_seen_at < now() - interval '1 hour'",
+        insert_token(tx.conn(), session_id, user_id, token_hash, expires_at).await?;
+        on_backend!(tx.conn(), |conn| sqlx::query(
+            "UPDATE devices SET last_seen_at = $2 \
+             WHERE last_seen_at < $3 AND EXISTS (SELECT 1 FROM sessions s \
+                 WHERE s.id = $1 AND s.user_id = devices.user_id AND s.device_id = devices.id)",
         )
         .bind(session_id)
-        .execute(&mut *tx)
-        .await?;
+        .bind(now)
+        .bind(DbTime(now.0 - DEVICE_SEEN_EVERY))
+        .execute(conn)
+        .await
+        .map(drop))?;
         tx.commit().await?;
         Ok(true)
     }
@@ -90,15 +123,19 @@ impl Db {
         session_id: Uuid,
         user_id: UserId,
     ) -> Result<Option<LiveSession>, DbError> {
-        let device = sqlx::query_scalar::<_, Option<Uuid>>(
+        let device = on_backend!(self.backend.reader(), |pool| sqlx::query_scalar::<
+            _,
+            Option<Uuid>,
+        >(
             "SELECT s.device_id FROM sessions s JOIN users u ON u.id = s.user_id \
-             WHERE s.id = $1 AND s.user_id = $2 AND s.expires_at > now() AND u.tenant_id = $3",
+             WHERE s.id = $1 AND s.user_id = $2 AND s.expires_at > $4 AND u.tenant_id = $3",
         )
         .bind(session_id)
         .bind(user_id)
         .bind(tenant)
-        .fetch_optional(self.pg()?)
-        .await?;
+        .bind(DbTime::now())
+        .fetch_optional(pool)
+        .await)?;
         Ok(device.map(|device_id| LiveSession { device_id }))
     }
 
@@ -108,16 +145,20 @@ impl Db {
         session_id: Uuid,
         user_id: UserId,
     ) -> Result<Option<Authentication>, DbError> {
-        let authentication = sqlx::query_as::<_, Authentication>(
+        let authentication = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<
+            _,
+            Authentication,
+        >(
             "SELECT s.auth_methods, s.authenticated_at, s.second_factor_at FROM sessions s \
              JOIN users u ON u.id = s.user_id \
-             WHERE s.id = $1 AND s.user_id = $2 AND s.expires_at > now() AND u.tenant_id = $3",
+             WHERE s.id = $1 AND s.user_id = $2 AND s.expires_at > $4 AND u.tenant_id = $3",
         )
         .bind(session_id)
         .bind(user_id)
         .bind(tenant)
-        .fetch_optional(self.pg()?)
-        .await?;
+        .bind(DbTime::now())
+        .fetch_optional(pool)
+        .await)?;
         Ok(authentication)
     }
 
@@ -128,17 +169,19 @@ impl Db {
         with: Confirmation,
     ) -> Result<bool, DbError> {
         let second_factor = with == Confirmation::SecondFactor;
-        let confirmed = sqlx::query(
-            "UPDATE sessions SET authenticated_at = now(), \
-             second_factor_at = CASE WHEN $3 THEN now() ELSE second_factor_at END \
-             WHERE id = $1 AND user_id = $2 AND expires_at > now()",
+        let confirmed = on_backend!(self.backend.writer(), |pool| sqlx::query(
+            "UPDATE sessions SET authenticated_at = $4, \
+             second_factor_at = CASE WHEN $3 THEN $4 ELSE second_factor_at END \
+             WHERE id = $1 AND user_id = $2 AND expires_at > $4",
         )
         .bind(session_id)
         .bind(user_id)
         .bind(second_factor)
-        .execute(self.pg()?)
-        .await?;
-        Ok(confirmed.rows_affected() == 1)
+        .bind(DbTime::now())
+        .execute(pool)
+        .await
+        .map(|done| done.rows_affected()))?;
+        Ok(confirmed == 1)
     }
 
     pub async fn attach_device(
@@ -147,15 +190,16 @@ impl Db {
         user_id: UserId,
         device_id: Uuid,
     ) -> Result<(), DbError> {
-        sqlx::query(
+        on_backend!(self.backend.writer(), |pool| sqlx::query(
             "UPDATE sessions SET device_id = $3 \
              WHERE id = $1 AND user_id = $2 AND device_id IS NULL",
         )
         .bind(session_id)
         .bind(user_id)
         .bind(device_id)
-        .execute(self.pg()?)
-        .await?;
+        .execute(pool)
+        .await
+        .map(drop))?;
         Ok(())
     }
 
@@ -169,26 +213,31 @@ impl Db {
         token_hash: &[u8],
         expires_at: OffsetDateTime,
     ) -> Result<Option<Uuid>, DbError> {
-        let mut tx = self.pg()?.begin().await?;
-        let device = sqlx::query_scalar::<_, Option<Uuid>>(
-            "SELECT device_id FROM sessions \
-             WHERE id = $1 AND user_id = $2 AND label IS NULL AND expires_at > now() \
-             FOR UPDATE",
-        )
-        .bind(parent)
-        .bind(user_id)
-        .fetch_optional(&mut *tx)
-        .await?
+        let mut tx = self.begin().await?;
+        let device = on_backend!(
+            tx.conn(),
+            postgres: live_parent_device!(postgres),
+            sqlite: live_parent_device!(sqlite),
+            |conn, sql| sqlx::query_scalar::<_, Option<Uuid>>(sql)
+                .bind(parent)
+                .bind(user_id)
+                .bind(DbTime::now())
+                .fetch_optional(conn)
+                .await
+        )?
         .flatten();
         let Some(device) = device else {
             return Ok(None);
         };
-        sqlx::query("DELETE FROM sessions WHERE parent_session_id = $1 AND label = $2")
-            .bind(parent)
-            .bind(label)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query(
+        on_backend!(tx.conn(), |conn| sqlx::query(
+            "DELETE FROM sessions WHERE parent_session_id = $1 AND label = $2"
+        )
+        .bind(parent)
+        .bind(label)
+        .execute(conn)
+        .await
+        .map(drop))?;
+        on_backend!(tx.conn(), |conn| sqlx::query(
             "INSERT INTO sessions \
              (id, user_id, device_id, label, parent_session_id, auth_methods, authenticated_at, \
               second_factor_at, expires_at) \
@@ -199,68 +248,84 @@ impl Db {
         .bind(user_id)
         .bind(device)
         .bind(label)
-        .bind(expires_at)
+        .bind(DbTime(expires_at))
         .bind(parent)
-        .execute(&mut *tx)
-        .await?;
-        insert_token(&mut tx, session_id, user_id, token_hash, expires_at).await?;
+        .execute(conn)
+        .await
+        .map(drop))?;
+        insert_token(tx.conn(), session_id, user_id, token_hash, expires_at).await?;
         tx.commit().await?;
         Ok(Some(device))
     }
 
     pub async fn end_session(&self, session_id: Uuid) -> Result<(), DbError> {
-        sqlx::query("DELETE FROM sessions WHERE id = $1")
-            .bind(session_id)
-            .execute(self.pg()?)
-            .await?;
+        on_backend!(self.backend.writer(), |pool| sqlx::query(
+            "DELETE FROM sessions WHERE id = $1"
+        )
+        .bind(session_id)
+        .execute(pool)
+        .await
+        .map(drop))?;
         Ok(())
     }
 
     pub async fn end_other_sessions(&self, user_id: UserId, keep: Uuid) -> Result<u64, DbError> {
-        end_others(self.pg()?, user_id, keep).await
+        let ended = on_backend!(self.backend.writer(), |pool| sqlx::query(
+            END_OTHER_SESSIONS
+        )
+        .bind(user_id)
+        .bind(keep)
+        .execute(pool)
+        .await
+        .map(|done| done.rows_affected()))?;
+        Ok(ended)
     }
 
     pub async fn end_user_sessions(&self, user_id: UserId) -> Result<(), DbError> {
-        sqlx::query("DELETE FROM sessions WHERE user_id = $1")
-            .bind(user_id)
-            .execute(self.pg()?)
-            .await?;
+        on_backend!(self.backend.writer(), |pool| sqlx::query(
+            "DELETE FROM sessions WHERE user_id = $1"
+        )
+        .bind(user_id)
+        .execute(pool)
+        .await
+        .map(drop))?;
         Ok(())
     }
 
     pub async fn prune_sessions(&self) -> Result<u64, DbError> {
-        let pruned = sqlx::query("DELETE FROM sessions WHERE expires_at <= now()")
-            .execute(self.pg()?)
-            .await?;
-        Ok(pruned.rows_affected())
+        let pruned = on_backend!(self.backend.writer(), |pool| sqlx::query(
+            "DELETE FROM sessions WHERE expires_at <= $1"
+        )
+        .bind(DbTime::now())
+        .execute(pool)
+        .await
+        .map(|done| done.rows_affected()))?;
+        Ok(pruned)
     }
 }
 
-pub(crate) async fn end_others<'e>(
-    executor: impl sqlx::PgExecutor<'e>,
+pub(crate) async fn end_others(
+    conn: Conn<'_>,
     user_id: UserId,
     keep: Uuid,
 ) -> Result<u64, DbError> {
-    let ended = sqlx::query(
-        "DELETE FROM sessions s WHERE s.user_id = $1 AND s.id <> $2 \
-         AND s.parent_session_id IS DISTINCT FROM $2 \
-         AND s.id IS DISTINCT FROM (SELECT parent_session_id FROM sessions WHERE id = $2)",
-    )
-    .bind(user_id)
-    .bind(keep)
-    .execute(executor)
-    .await?;
-    Ok(ended.rows_affected())
+    let ended = on_backend!(conn, |conn| sqlx::query(END_OTHER_SESSIONS)
+        .bind(user_id)
+        .bind(keep)
+        .execute(conn)
+        .await
+        .map(|done| done.rows_affected()))?;
+    Ok(ended)
 }
 
 async fn insert_token(
-    tx: &mut sqlx::PgConnection,
+    conn: Conn<'_>,
     session_id: Uuid,
     user_id: UserId,
     token_hash: &[u8],
     expires_at: OffsetDateTime,
 ) -> Result<(), DbError> {
-    sqlx::query(
+    on_backend!(conn, |conn| sqlx::query(
         "INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, expires_at) \
          VALUES ($1, $2, $3, $4, $5)",
     )
@@ -268,9 +333,10 @@ async fn insert_token(
     .bind(user_id)
     .bind(session_id)
     .bind(token_hash)
-    .bind(expires_at)
-    .execute(tx)
-    .await?;
+    .bind(DbTime(expires_at))
+    .execute(conn)
+    .await
+    .map(drop))?;
     Ok(())
 }
 
@@ -288,6 +354,10 @@ mod tests {
     use sqlx::PgPool;
 
     use super::*;
+    use crate::{
+        params::DbTime,
+        testing::{CountedTable, count_rows},
+    };
 
     const BEFORE_SESSIONS: [&str; 6] = [
         include_str!("../../../migrations/postgres/0001_init.sql"),
@@ -318,6 +388,7 @@ mod tests {
 
     #[sqlx::test(migrations = false)]
     async fn upgrade_says_how_existing_sessions_signed_in(pool: PgPool) {
+        let db = Db::from_pool(pool.clone());
         let mut before = sqlx::migrate!("../../migrations/postgres");
         let upto = before
             .migrations
@@ -357,7 +428,6 @@ mod tests {
         .await
         .expect("upgrade");
 
-        let db = Db::from_pool(pool);
         for (session, user, method, days) in
             [(password, local, "pwd", 3), (sso, provider, "oidc", 1)]
         {
@@ -414,105 +484,94 @@ mod tests {
         assert!(unexpired);
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn an_expired_app_session_takes_its_extensions_with_it(pool: PgPool) {
-        let user = Uuid::now_v7();
-        sqlx::query("INSERT INTO users (id, tenant_id, username, password_hash) VALUES ($1, 1, 'alice', 'x')")
-            .bind(user)
-            .execute(&pool)
+    #[db::test]
+    async fn an_expired_app_session_takes_its_extensions_with_it(db: Db) {
+        let user = db
+            .create_user(TenantId::DEFAULT, "alice", "x")
             .await
-            .expect("user");
+            .expect("user")
+            .id;
         let device = Uuid::now_v7();
-        sqlx::query(
+        on_backend!(db.backend.writer(), |pool| sqlx::query(
             "INSERT INTO devices (id, user_id, name, platform) VALUES ($1, $2, 'Phone', 'ios')",
         )
         .bind(device)
         .bind(user)
-        .execute(&pool)
+        .execute(pool)
         .await
+        .map(drop))
         .expect("device");
-        let db = Db::from_pool(pool.clone());
         let (app, files) = (Uuid::now_v7(), Uuid::now_v7());
         let expires = OffsetDateTime::now_utc() + time::Duration::days(30);
-        db.start_session(
-            app,
-            UserId::from(user),
-            Some(device),
-            &signed_in_now(),
-            b"app",
-            expires,
-        )
-        .await
-        .expect("start");
-        db.start_device_session(app, UserId::from(user), "files", files, b"files", expires)
+        db.start_session(app, user, Some(device), &signed_in_now(), b"app", expires)
+            .await
+            .expect("start");
+        db.start_device_session(app, user, "files", files, b"files", expires)
             .await
             .expect("extension")
             .expect("started");
-        sqlx::query("UPDATE sessions SET expires_at = now() - interval '1 second' WHERE id = $1")
-            .bind(app)
-            .execute(&pool)
-            .await
-            .expect("expire");
+        let a_second_ago = DbTime(OffsetDateTime::now_utc() - time::Duration::seconds(1));
+        on_backend!(db.backend.writer(), |pool| sqlx::query(
+            "UPDATE sessions SET expires_at = $2 WHERE id = $1"
+        )
+        .bind(app)
+        .bind(a_second_ago)
+        .execute(pool)
+        .await
+        .map(drop))
+        .expect("expire");
 
         db.prune_sessions().await.expect("prune");
 
-        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
-            .fetch_one(&pool)
-            .await
-            .expect("count");
-        assert_eq!(left, 0);
+        assert_eq!(
+            count_rows(&db, CountedTable::Sessions)
+                .await
+                .expect("count"),
+            0
+        );
         assert!(
-            db.live_session(TenantId::DEFAULT, files, UserId::from(user))
+            db.live_session(TenantId::DEFAULT, files, user)
                 .await
                 .expect("live")
                 .is_none()
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn ending_a_session_removes_its_refresh_tokens(pool: PgPool) {
-        let user = Uuid::now_v7();
-        sqlx::query("INSERT INTO users (id, tenant_id, username, password_hash) VALUES ($1, 1, 'alice', 'x')")
-            .bind(user)
-            .execute(&pool)
+    #[db::test]
+    async fn ending_a_session_removes_its_refresh_tokens(db: Db) {
+        let user = db
+            .create_user(TenantId::DEFAULT, "alice", "x")
             .await
-            .expect("user");
-        let db = Db::from_pool(pool.clone());
+            .expect("user")
+            .id;
         let session = Uuid::now_v7();
         let expires = OffsetDateTime::now_utc() + time::Duration::days(1);
-        db.start_session(
-            session,
-            UserId::from(user),
-            None,
-            &signed_in_now(),
-            b"one",
-            expires,
-        )
-        .await
-        .expect("start");
+        db.start_session(session, user, None, &signed_in_now(), b"one", expires)
+            .await
+            .expect("start");
         assert!(
-            db.continue_session(session, UserId::from(user), b"two", expires)
+            db.continue_session(session, user, b"two", expires)
                 .await
                 .expect("continue")
         );
 
         db.end_session(session).await.expect("end");
 
-        let tokens: i64 = sqlx::query_scalar("SELECT count(*) FROM refresh_tokens")
-            .fetch_one(&pool)
-            .await
-            .expect("count");
-        assert_eq!(tokens, 0);
+        assert_eq!(
+            count_rows(&db, CountedTable::RefreshTokens)
+                .await
+                .expect("count"),
+            0
+        );
         assert!(
-            !db.continue_session(session, UserId::from(user), b"three", expires)
+            !db.continue_session(session, user, b"three", expires)
                 .await
                 .expect("continue")
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn a_session_and_its_refresh_token_are_found_only_in_their_tenant(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn a_session_and_its_refresh_token_are_found_only_in_their_tenant(db: Db) {
         let other = crate::tenants::add_test_tenant(&db).await;
         let alice = db.create_user(other, "alice", "x").await.expect("alice").id;
         let session = Uuid::now_v7();

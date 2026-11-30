@@ -1,7 +1,7 @@
 use sqlx::FromRow;
 use time::OffsetDateTime;
 
-use crate::{Db, DbError, TenantId};
+use crate::{Db, DbError, TenantId, params::DbTime};
 
 #[derive(Clone, Debug, FromRow)]
 pub struct OidcPending {
@@ -19,7 +19,7 @@ impl Db {
         pending: &OidcPending,
         expires_at: OffsetDateTime,
     ) -> Result<(), DbError> {
-        sqlx::query(
+        on_backend!(self.backend.writer(), |pool| sqlx::query(
             "INSERT INTO oidc_pending \
              (tenant_id, state_hash, nonce, idp_pkce_verifier, client_redirect, client_challenge, \
              expires_at) \
@@ -31,9 +31,10 @@ impl Db {
         .bind(&pending.idp_pkce_verifier)
         .bind(&pending.client_redirect)
         .bind(&pending.client_challenge)
-        .bind(expires_at)
-        .execute(self.pg()?)
-        .await?;
+        .bind(DbTime(expires_at))
+        .execute(pool)
+        .await
+        .map(drop))?;
         Ok(())
     }
 
@@ -42,31 +43,36 @@ impl Db {
         tenant: TenantId,
         state_hash: &[u8],
     ) -> Result<Option<OidcPending>, DbError> {
-        let pending = sqlx::query_as::<_, OidcPending>(
-            "DELETE FROM oidc_pending \
-             WHERE tenant_id = $1 AND state_hash = $2 AND expires_at > now() \
+        let pending = on_backend!(self.backend.writer(), |pool| {
+            sqlx::query_as::<_, OidcPending>(
+                "DELETE FROM oidc_pending \
+             WHERE tenant_id = $1 AND state_hash = $2 AND expires_at > $3 \
              RETURNING nonce, idp_pkce_verifier, client_redirect, client_challenge",
-        )
-        .bind(tenant)
-        .bind(state_hash)
-        .fetch_optional(self.pg()?)
-        .await?;
+            )
+            .bind(tenant)
+            .bind(state_hash)
+            .bind(DbTime::now())
+            .fetch_optional(pool)
+            .await
+        })?;
         Ok(pending)
     }
 
     pub async fn prune_sign_ins(&self) -> Result<u64, DbError> {
+        let now = DbTime::now();
         let mut removed = 0;
         for query in [
-            "DELETE FROM oidc_pending WHERE expires_at <= now()",
-            "DELETE FROM browser_logins WHERE expires_at <= now()",
-            "DELETE FROM login_codes WHERE expires_at <= now()",
-            "DELETE FROM pending_logins WHERE expires_at <= now()",
-            "DELETE FROM webauthn_ceremonies WHERE expires_at <= now()",
+            "DELETE FROM oidc_pending WHERE expires_at <= $1",
+            "DELETE FROM browser_logins WHERE expires_at <= $1",
+            "DELETE FROM login_codes WHERE expires_at <= $1",
+            "DELETE FROM pending_logins WHERE expires_at <= $1",
+            "DELETE FROM webauthn_ceremonies WHERE expires_at <= $1",
         ] {
-            removed += sqlx::query(query)
-                .execute(self.pg()?)
-                .await?
-                .rows_affected();
+            removed += on_backend!(self.backend.writer(), |pool| sqlx::query(query)
+                .bind(now)
+                .execute(pool)
+                .await
+                .map(|done| done.rows_affected()))?;
         }
         Ok(removed)
     }
@@ -74,14 +80,12 @@ impl Db {
 
 #[cfg(test)]
 mod tests {
-    use sqlx::PgPool;
     use time::Duration;
 
     use super::*;
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn a_pending_sign_in_comes_back_only_to_its_tenant(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn a_pending_sign_in_comes_back_only_to_its_tenant(db: Db) {
         let other = crate::tenants::add_test_tenant(&db).await;
         let pending = OidcPending {
             nonce: "nonce".to_owned(),

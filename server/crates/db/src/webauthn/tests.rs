@@ -1,7 +1,7 @@
-use sqlx::PgPool;
 use time::Duration;
 
 use super::*;
+use crate::testing::{CountedTable, count_rows};
 
 async fn user(db: &Db, tenant: TenantId, name: &str) -> UserId {
     db.create_user(tenant, name, "hash").await.expect("user").id
@@ -18,13 +18,18 @@ fn key(id: Uuid, credential_id: &[u8], kind: WebAuthnKind) -> NewCredential<'_> 
     }
 }
 
+fn counter_of(stored: &StoredCredential) -> u64 {
+    let credential: serde_json::Value =
+        serde_json::from_str(&stored.credential).expect("credential json");
+    credential["counter"].as_u64().expect("counter")
+}
+
 fn codes() -> Vec<Vec<u8>> {
     vec![b"a".to_vec(), b"b".to_vec()]
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn the_first_key_brings_recovery_codes_and_the_last_takes_them(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn the_first_key_brings_recovery_codes_and_the_last_takes_them(db: Db) {
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
     let first = Uuid::now_v7();
     let second = Uuid::now_v7();
@@ -59,7 +64,7 @@ async fn the_first_key_brings_recovery_codes_and_the_last_takes_them(pool: PgPoo
         .expect("rename");
     let stored = db.webauthn_credentials(alice).await.expect("db");
     assert_eq!(stored[0].name, "Phone");
-    assert_eq!(stored[0].credential, r#"{"counter": 0}"#);
+    assert_eq!(counter_of(&stored[0]), 0);
 
     db.remove_webauthn_credential(alice, first)
         .await
@@ -84,9 +89,8 @@ async fn the_first_key_brings_recovery_codes_and_the_last_takes_them(pool: PgPoo
     ));
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn removing_the_app_keeps_the_codes_while_a_key_remains(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn removing_the_app_keeps_the_codes_while_a_key_remains(db: Db) {
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
     db.add_webauthn_credential(
         TenantId::DEFAULT,
@@ -113,9 +117,8 @@ async fn removing_the_app_keeps_the_codes_while_a_key_remains(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_user_has_at_most_twenty_keys_each_registered_once_per_tenant(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_user_has_at_most_twenty_keys_each_registered_once_per_tenant(db: Db) {
     let other = crate::tenants::add_test_tenant(&db).await;
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
     let bob = user(&db, other, "bob").await;
@@ -163,9 +166,8 @@ async fn a_user_has_at_most_twenty_keys_each_registered_once_per_tenant(pool: Pg
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn the_handle_is_made_once_and_finds_the_user_only_in_their_tenant(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn the_handle_is_made_once_and_finds_the_user_only_in_their_tenant(db: Db) {
     let other = crate::tenants::add_test_tenant(&db).await;
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
     let handle = db
@@ -190,9 +192,8 @@ async fn the_handle_is_made_once_and_finds_the_user_only_in_their_tenant(pool: P
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_ceremony_is_answered_once_by_its_kind_and_tenant_before_it_expires(pool: PgPool) {
-    let db = Db::from_pool(pool.clone());
+#[db::test]
+async fn a_ceremony_is_answered_once_by_its_kind_and_tenant_before_it_expires(db: Db) {
     let other = crate::tenants::add_test_tenant(&db).await;
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
     let id = Uuid::now_v7();
@@ -249,16 +250,14 @@ async fn a_ceremony_is_answered_once_by_its_kind_and_tenant_before_it_expires(po
     );
 
     db.prune_sign_ins().await.expect("prune");
-    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM webauthn_ceremonies")
-        .fetch_one(&pool)
+    let left = count_rows(&db, CountedTable::WebauthnCeremonies)
         .await
         .expect("count");
     assert_eq!(left, 0);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn an_administrators_reset_removes_the_keys(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn an_administrators_reset_removes_the_keys(db: Db) {
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
     db.add_webauthn_credential(
         TenantId::DEFAULT,
@@ -278,9 +277,8 @@ async fn an_administrators_reset_removes_the_keys(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_tenant_has_passkeys_only_for_the_address_they_were_made_on(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_tenant_has_passkeys_only_for_the_address_they_were_made_on(db: Db) {
     let other = crate::tenants::add_test_tenant(&db).await;
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
     let has = |tenant, rp_id| {
@@ -310,9 +308,8 @@ async fn a_tenant_has_passkeys_only_for_the_address_they_were_made_on(pool: PgPo
     assert!(!has(other, "files.example.com").await);
 }
 
-#[sqlx::test(migrations = "../../migrations/postgres")]
-async fn a_use_is_recorded_only_while_the_counter_goes_up(pool: PgPool) {
-    let db = Db::from_pool(pool);
+#[db::test]
+async fn a_use_is_recorded_only_while_the_counter_goes_up(db: Db) {
     let alice = user(&db, TenantId::DEFAULT, "alice").await;
     let id = Uuid::now_v7();
     db.add_webauthn_credential(
@@ -340,6 +337,6 @@ async fn a_use_is_recorded_only_while_the_counter_goes_up(pool: PgPool) {
     assert!(!touch(None, 0).await);
     assert!(touch(Some(r#"{"counter":6}"#), 6).await);
     let stored = db.webauthn_credentials(alice).await.expect("db");
-    assert_eq!(stored[0].credential, r#"{"counter": 6}"#);
+    assert_eq!(counter_of(&stored[0]), 6);
     assert!(stored[0].last_used_at.is_some());
 }

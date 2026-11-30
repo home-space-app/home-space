@@ -1,7 +1,10 @@
 use sqlx::FromRow;
 use time::OffsetDateTime;
 
-use crate::{Authentication, Db, DbError, TenantId, UserId};
+use crate::{
+    Authentication, Db, DbError, TenantId, UserId,
+    params::{DbTime, TextList},
+};
 
 #[derive(Clone, Debug, FromRow)]
 pub struct LoginCode {
@@ -19,7 +22,8 @@ impl Db {
         code: &LoginCode,
         expires_at: OffsetDateTime,
     ) -> Result<(), DbError> {
-        sqlx::query(
+        let auth_methods = TextList::from(code.authentication.auth_methods.clone());
+        on_backend!(self.backend.writer(), |pool| sqlx::query(
             "INSERT INTO login_codes \
              (tenant_id, code_hash, user_id, client_challenge, auth_methods, authenticated_at, \
               second_factor_at, expires_at) \
@@ -29,12 +33,13 @@ impl Db {
         .bind(code_hash)
         .bind(code.user_id)
         .bind(&code.client_challenge)
-        .bind(&code.authentication.auth_methods)
-        .bind(code.authentication.authenticated_at)
-        .bind(code.authentication.second_factor_at)
-        .bind(expires_at)
-        .execute(self.pg()?)
-        .await?;
+        .bind(&auth_methods)
+        .bind(DbTime(code.authentication.authenticated_at))
+        .bind(code.authentication.second_factor_at.map(DbTime))
+        .bind(DbTime(expires_at))
+        .execute(pool)
+        .await
+        .map(drop))?;
         Ok(())
     }
 
@@ -43,23 +48,25 @@ impl Db {
         tenant: TenantId,
         code_hash: &[u8],
     ) -> Result<Option<LoginCode>, DbError> {
-        let code = sqlx::query_as::<_, LoginCode>(
-            "DELETE FROM login_codes \
-             WHERE tenant_id = $1 AND code_hash = $2 AND expires_at > now() \
+        let code = on_backend!(self.backend.writer(), |pool| {
+            sqlx::query_as::<_, LoginCode>(
+                "DELETE FROM login_codes \
+             WHERE tenant_id = $1 AND code_hash = $2 AND expires_at > $3 \
              RETURNING user_id, client_challenge, auth_methods, authenticated_at, \
              second_factor_at",
-        )
-        .bind(tenant)
-        .bind(code_hash)
-        .fetch_optional(self.pg()?)
-        .await?;
+            )
+            .bind(tenant)
+            .bind(code_hash)
+            .bind(DbTime::now())
+            .fetch_optional(pool)
+            .await
+        })?;
         Ok(code)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use sqlx::PgPool;
     use time::Duration;
 
     use super::*;
@@ -76,9 +83,8 @@ mod tests {
         }
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn a_login_code_is_taken_once_and_only_by_its_tenant(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn a_login_code_is_taken_once_and_only_by_its_tenant(db: Db) {
         let other = crate::tenants::add_test_tenant(&db).await;
         let alice = db.create_user(other, "alice", "x").await.expect("alice").id;
         let expires_at = OffsetDateTime::now_utc() + Duration::seconds(60);
@@ -107,9 +113,8 @@ mod tests {
         assert!(again.is_none(), "a code works only once");
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn an_expired_login_code_is_refused_and_pruned(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn an_expired_login_code_is_refused_and_pruned(db: Db) {
         let alice = db
             .create_user(TenantId::DEFAULT, "alice", "x")
             .await

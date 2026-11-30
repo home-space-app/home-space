@@ -1,7 +1,6 @@
-use sqlx::{PgConnection, SqliteConnection};
 use uuid::Uuid;
 
-use crate::{Db, DbError, Node, NodeId, UserId, backend::Either, params::IdList};
+use crate::{Db, DbError, Node, NodeId, UserId, backend::Conn, params::IdList};
 
 pub const FOLDER_MIME: &str = "inode/directory";
 
@@ -194,7 +193,7 @@ impl Db {
 }
 
 pub(crate) async fn require_folder(
-    conn: Either<&mut PgConnection, &mut SqliteConnection>,
+    conn: Conn<'_>,
     owner: UserId,
     id: Option<NodeId>,
 ) -> Result<(), DbError> {

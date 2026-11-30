@@ -1,7 +1,8 @@
 # SQLite next to Postgres
 
-> **Status (2026-11-30):** phase 1 (spike) and phase 2 (split) done, see
-> [Phase 1 findings](#phase-1-findings) and [Phase 2 findings](#phase-2-findings). It is
+> **Status (2026-11-30):** phases 1 (spike), 2 (split) and 3 (port) done, see
+> [Phase 1 findings](#phase-1-findings), [Phase 2 findings](#phase-2-findings) and
+> [Phase 3 findings](#phase-3-findings). Phase 4 (ship) is next. It is
 > the first of two connected stories; the second, primary and secondary instances that keep the
 > same data, is [replication.md](replication.md).
 
@@ -270,6 +271,56 @@ searching for those three. At the end of the spike there are 149, 9 and 19 of th
 - The `db` crate's own tests still use `#[sqlx::test]` and `PgPool`. They are inside the crate,
   so they don't leak the pool, but they move to `#[db::test]` as their queries are ported.
 - The `db::testing` helpers are Postgres SQL behind `pg()?`.
+
+## Phase 3 findings
+
+**Done.** Every query in `db` runs on both backends; `Db::pg()`, `Db::begin_pg()`,
+`DbTx::postgres()` and `DbError::Unsupported` are gone. About 240 queries are one SQL text for
+both, about 50 have a SQLite text next to the Postgres one (`on_backend!` with `postgres:` and
+`sqlite:`), and about 20 places branch on the backend because the steps differ.
+
+- **Tests.** `#[db::test]` turns `async fn case(db: Db)` into `case::postgres` and
+  `case::sqlite`; the SQLite run gets a fresh, migrated file in a temp directory. It replaced
+  `on_both_backends!` and `#[sqlx::test]` in `db` too, so the whole server suite (about 1,440
+  runs) passes on both. SQLite runs are fast: the `db` crate's 123 take under 2 s.
+- **`schema_parity`** (`db/src/schema_parity.rs`) migrates both and compares tables, columns
+  (name, nullability, storage), primary keys, foreign keys (with `ON DELETE`) and unique indexes.
+  A second test checks that every Postgres time column has the fixed-width `GLOB` check on
+  SQLite and every boolean the `IN (0, 1)` check. Known differences: the search tables,
+  `change_device`, and the root-name index (`ifnull(parent_id, x'')` on SQLite).
+- **Search** runs on FTS5. `db::PrefixQuery` replaces the `tsquery` string the `search` crate
+  built: it holds the prefix terms and writes `'term':* & …` for Postgres or `"term"* …` for
+  FTS5. SQLite ranks with `-bm25(search_fts, 10.0, 1.0)`, so name hits still come first.
+  `search_entries` on SQLite has an `INTEGER PRIMARY KEY` that is the FTS rowid (a table
+  without one may renumber rowids on `VACUUM`), and a trigger deletes the FTS row with it.
+- **New bind types** in `params.rs`: `TextList` (`TEXT[]` on Postgres, a JSON array on
+  SQLite; `sessions.auth_methods`, `login_codes.auth_methods`, `devices.client_requires`)
+  and `JsonText` (`JSONB` on Postgres, JSON text on SQLite; WebAuthn state and credentials).
+  Reads use `CAST(… AS TEXT)`, which both accept.
+- **Rewritten as shared SQL**, no worse on Postgres: `UPDATE … FROM` and `DELETE … USING` as
+  `EXISTS` / `IN` subqueries, `::BIGINT` as `CAST`, `strpos` as `NOT LIKE '%/%'`,
+  `$1::uuid IS NULL` as `$1 IS NULL`, `now()` and intervals bound from Rust.
+- **Postgres only, skipped on SQLite** (the single writer already serialises): `FOR UPDATE`,
+  `FOR SHARE`, `pg_advisory_xact_lock`, `LOCK TABLE`, `SET CONSTRAINTS ALL IMMEDIATE`.
+- **Steps instead of one statement on SQLite:** binning a subtree (Postgres uses a CTE that
+  writes), recovery codes (`UNNEST` of `BYTEA[]`), the FTS upserts.
+- **`edited_on` on new content** is written by the `UPDATE` itself
+  (`CASE WHEN sha256 IS DISTINCT FROM … THEN <device>`), like the `INSERT`s in phase 1; the
+  Postgres trigger stays and writes the same value.
+- **`in_protected_folder()`** is the `in_protected_folder!` macro: the SQL function on Postgres,
+  the same recursive CTE inline on SQLite.
+- `database_info` reports `SQLite 3.x` on SQLite.
+
+**Open for phase 4 and later:**
+
+- **Name order.** `ORDER BY name` is byte order on SQLite and the database collation on
+  Postgres. No test depends on mixed case; decide whether clients sort or SQLite gets a collation.
+- **Protected-folder checks on SQLite** run the recursive CTE once per row in search, duplicates,
+  shares and transfers. Fine at household scale; measure with a large tree before relying on it.
+- The single-writer risk from phase 1 did not show up: no test waits on the writer while holding a
+  transaction.
+- `homespace-ctl` install choice, docs, the admin card's size, the SD card warning, and the web
+  e2e suite against a SQLite server.
 
 ## Open questions
 

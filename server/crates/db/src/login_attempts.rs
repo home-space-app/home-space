@@ -1,7 +1,17 @@
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::{Db, DbError, TenantId};
+use crate::{Db, DbError, TenantId, params::DbTime};
+
+macro_rules! attempt_for_update {
+    (postgres) => {
+        concat!(attempt_for_update!(sqlite), " FOR UPDATE")
+    };
+    (sqlite) => {
+        "SELECT failures, blocked_until, last_failed_at FROM login_attempts \
+         WHERE tenant_id = $1 AND username = $2 AND source = $3"
+    };
+}
 
 impl Db {
     pub async fn begin_login_attempt(
@@ -12,26 +22,28 @@ impl Db {
         memory: Duration,
         block: impl FnOnce(u32) -> Option<Duration>,
     ) -> Result<Result<(), OffsetDateTime>, DbError> {
-        let mut tx = self.pg()?.begin().await?;
-        sqlx::query(
+        let mut tx = self.begin().await?;
+        on_backend!(tx.conn(), |conn| sqlx::query(
             "INSERT INTO login_attempts (tenant_id, username, source) VALUES ($1, $2, $3) \
              ON CONFLICT DO NOTHING",
         )
         .bind(tenant)
         .bind(username)
         .bind(source)
-        .execute(&mut *tx)
-        .await?;
-        let (failures, blocked_until, last_failed_at) =
-            sqlx::query_as::<_, (i32, Option<OffsetDateTime>, OffsetDateTime)>(
-                "SELECT failures, blocked_until, last_failed_at FROM login_attempts \
-                 WHERE tenant_id = $1 AND username = $2 AND source = $3 FOR UPDATE",
-            )
-            .bind(tenant)
-            .bind(username)
-            .bind(source)
-            .fetch_one(&mut *tx)
-            .await?;
+        .execute(conn)
+        .await
+        .map(drop))?;
+        let (failures, blocked_until, last_failed_at) = on_backend!(
+            tx.conn(),
+            postgres: attempt_for_update!(postgres),
+            sqlite: attempt_for_update!(sqlite),
+            |conn, sql| sqlx::query_as::<_, (i32, Option<OffsetDateTime>, OffsetDateTime)>(sql)
+                .bind(tenant)
+                .bind(username)
+                .bind(source)
+                .fetch_one(conn)
+                .await
+        )?;
         let now = OffsetDateTime::now_utc();
         if let Some(until) = blocked_until.filter(|until| *until > now) {
             tx.commit().await?;
@@ -44,7 +56,7 @@ impl Db {
         };
         let failures = remembered.saturating_add(1);
         let blocked_until = block(failures.unsigned_abs()).map(|wait| now + wait);
-        sqlx::query(
+        on_backend!(tx.conn(), |conn| sqlx::query(
             "UPDATE login_attempts SET failures = $4, blocked_until = $5, last_failed_at = $6 \
              WHERE tenant_id = $1 AND username = $2 AND source = $3",
         )
@@ -52,10 +64,11 @@ impl Db {
         .bind(username)
         .bind(source)
         .bind(failures)
-        .bind(blocked_until)
-        .bind(now)
-        .execute(&mut *tx)
-        .await?;
+        .bind(blocked_until.map(DbTime))
+        .bind(DbTime(now))
+        .execute(conn)
+        .await
+        .map(drop))?;
         tx.commit().await?;
         Ok(Ok(()))
     }
@@ -66,15 +79,15 @@ impl Db {
         username: &str,
         device_id: Uuid,
     ) -> Result<bool, DbError> {
-        let known = sqlx::query_scalar::<_, bool>(
+        let known = on_backend!(self.backend.reader(), |pool| sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM devices d JOIN users u ON u.id = d.user_id \
              WHERE u.tenant_id = $1 AND u.username = $2 AND d.id = $3)",
         )
         .bind(tenant)
         .bind(username)
         .bind(device_id)
-        .fetch_one(self.pg()?)
-        .await?;
+        .fetch_one(pool)
+        .await)?;
         Ok(known)
     }
 
@@ -84,14 +97,15 @@ impl Db {
         username: &str,
         source: &str,
     ) -> Result<(), DbError> {
-        sqlx::query(
+        on_backend!(self.backend.writer(), |pool| sqlx::query(
             "DELETE FROM login_attempts WHERE tenant_id = $1 AND username = $2 AND source = $3",
         )
         .bind(tenant)
         .bind(username)
         .bind(source)
-        .execute(self.pg()?)
-        .await?;
+        .execute(pool)
+        .await
+        .map(drop))?;
         Ok(())
     }
 
@@ -102,22 +116,24 @@ impl Db {
         source: &str,
         block: impl FnOnce(u32) -> Option<Duration>,
     ) -> Result<(), DbError> {
-        let mut tx = self.pg()?.begin().await?;
-        let row = sqlx::query_as::<_, (i32, Option<OffsetDateTime>, OffsetDateTime)>(
-            "SELECT failures, blocked_until, last_failed_at FROM login_attempts \
-             WHERE tenant_id = $1 AND username = $2 AND source = $3 FOR UPDATE",
-        )
-        .bind(tenant)
-        .bind(username)
-        .bind(source)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let mut tx = self.begin().await?;
+        let row = on_backend!(
+            tx.conn(),
+            postgres: attempt_for_update!(postgres),
+            sqlite: attempt_for_update!(sqlite),
+            |conn, sql| sqlx::query_as::<_, (i32, Option<OffsetDateTime>, OffsetDateTime)>(sql)
+                .bind(tenant)
+                .bind(username)
+                .bind(source)
+                .fetch_optional(conn)
+                .await
+        )?;
         if let Some((failures, blocked_until, last_failed_at)) = row {
             let failures = (failures - 1).max(0);
             let blocked_until = blocked_until
                 .zip(block(failures as u32))
                 .map(|(until, wait)| until.min(last_failed_at + wait));
-            sqlx::query(
+            on_backend!(tx.conn(), |conn| sqlx::query(
                 "UPDATE login_attempts SET failures = $4, blocked_until = $5 \
                  WHERE tenant_id = $1 AND username = $2 AND source = $3",
             )
@@ -125,31 +141,35 @@ impl Db {
             .bind(username)
             .bind(source)
             .bind(failures)
-            .bind(blocked_until)
-            .execute(&mut *tx)
-            .await?;
+            .bind(blocked_until.map(DbTime))
+            .execute(conn)
+            .await
+            .map(drop))?;
         }
         tx.commit().await?;
         Ok(())
     }
 
     pub async fn prune_login_attempts(&self, before: OffsetDateTime) -> Result<u64, DbError> {
-        let pruned = sqlx::query(
+        let pruned = on_backend!(self.backend.writer(), |pool| sqlx::query(
             "DELETE FROM login_attempts WHERE last_failed_at < $1 \
-             AND (blocked_until IS NULL OR blocked_until <= now())",
+             AND (blocked_until IS NULL OR blocked_until <= $2)",
         )
-        .bind(before)
-        .execute(self.pg()?)
-        .await?;
-        Ok(pruned.rows_affected())
+        .bind(DbTime(before))
+        .bind(DbTime::now())
+        .execute(pool)
+        .await
+        .map(|done| done.rows_affected()))?;
+        Ok(pruned)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use sqlx::PgPool;
+    use time::OffsetDateTime;
 
     use super::*;
+    use crate::params::DbTime;
 
     const T: TenantId = TenantId::DEFAULT;
     const HOME: &str = "192.0.2.1";
@@ -160,9 +180,8 @@ mod tests {
         (failures >= 2).then_some(Duration::minutes(1))
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn attempts_are_blocked_once_the_policy_says_so(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn attempts_are_blocked_once_the_policy_says_so(db: Db) {
         assert_eq!(
             db.begin_login_attempt(T, "alice", HOME, DAY, after_two)
                 .await
@@ -188,9 +207,8 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn tenants_count_the_same_username_apart(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn tenants_count_the_same_username_apart(db: Db) {
         let other = crate::tenants::add_test_tenant(&db).await;
         for _ in 0..2 {
             db.begin_login_attempt(T, "admin", HOME, DAY, after_two)
@@ -212,9 +230,8 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn clearing_starts_the_count_again(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn clearing_starts_the_count_again(db: Db) {
         db.begin_login_attempt(T, "alice", HOME, DAY, |_| None)
             .await
             .expect("db")
@@ -233,9 +250,8 @@ mod tests {
         assert_eq!(failures.get(), 1);
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn pruning_keeps_blocked_usernames(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn pruning_keeps_blocked_usernames(db: Db) {
         db.begin_login_attempt(T, "alice", HOME, DAY, |_| None)
             .await
             .expect("db")
@@ -254,9 +270,8 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn a_block_holds_only_for_the_source_that_earned_it(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn a_block_holds_only_for_the_source_that_earned_it(db: Db) {
         for _ in 0..2 {
             db.begin_login_attempt(T, "alice", ELSEWHERE, DAY, after_two)
                 .await
@@ -277,9 +292,8 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn clearing_one_source_keeps_the_block_of_another(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn clearing_one_source_keeps_the_block_of_another(db: Db) {
         db.begin_login_attempt(T, "alice", ELSEWHERE, DAY, |_| Some(Duration::hours(1)))
             .await
             .expect("db")
@@ -299,9 +313,8 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn taking_an_attempt_back_leaves_the_ones_before_it(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn taking_an_attempt_back_leaves_the_ones_before_it(db: Db) {
         for _ in 0..2 {
             db.begin_login_attempt(T, "alice", HOME, DAY, after_two)
                 .await
@@ -322,9 +335,8 @@ mod tests {
         assert_eq!(failures.get(), 2);
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn failures_older_than_the_memory_are_not_counted(pool: PgPool) {
-        let db = Db::from_pool(pool);
+    #[db::test]
+    async fn failures_older_than_the_memory_are_not_counted(db: Db) {
         db.begin_login_attempt(T, "alice", HOME, DAY, |_| None)
             .await
             .expect("db")
@@ -340,9 +352,8 @@ mod tests {
         assert_eq!(failures.get(), 1);
     }
 
-    #[sqlx::test(migrations = "../../migrations/postgres")]
-    async fn rollback_preserves_a_block_earned_by_overlapping_failures(pool: PgPool) {
-        let db = Db::from_pool(pool.clone());
+    #[db::test]
+    async fn rollback_preserves_a_block_earned_by_overlapping_failures(db: Db) {
         db.begin_login_attempt(T, "alice", HOME, DAY, after_two)
             .await
             .expect("db")
@@ -351,10 +362,15 @@ mod tests {
             .await
             .expect("db")
             .expect("second");
-        sqlx::query("UPDATE login_attempts SET blocked_until = now() - interval '1 second'")
-            .execute(&pool)
-            .await
-            .expect("expire initial block");
+        let a_second_ago = DbTime(OffsetDateTime::now_utc() - time::Duration::seconds(1));
+        on_backend!(db.backend.writer(), |pool| sqlx::query(
+            "UPDATE login_attempts SET blocked_until = $1"
+        )
+        .bind(a_second_ago)
+        .execute(pool)
+        .await
+        .map(drop))
+        .expect("expire initial block");
         db.begin_login_attempt(T, "alice", HOME, DAY, after_two)
             .await
             .expect("db")
@@ -368,11 +384,12 @@ mod tests {
                 .expect("db")
                 .is_err()
         );
-        let failures: i32 =
-            sqlx::query_scalar("SELECT failures FROM login_attempts WHERE username = 'alice'")
-                .fetch_one(&pool)
-                .await
-                .expect("count");
+        let failures = on_backend!(db.backend.reader(), |pool| sqlx::query_scalar::<_, i32>(
+            "SELECT failures FROM login_attempts WHERE username = 'alice'"
+        )
+        .fetch_one(pool)
+        .await)
+        .expect("count");
         assert_eq!(failures, 2);
     }
 }

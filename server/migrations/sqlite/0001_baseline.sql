@@ -99,7 +99,8 @@ CREATE INDEX file_versions_owner_idx ON file_versions (owner_id);
 CREATE INDEX file_versions_owner_sha256_idx ON file_versions (owner_id, sha256);
 
 CREATE TABLE search_entries (
-    node_id          BLOB PRIMARY KEY REFERENCES nodes (id) ON DELETE CASCADE,
+    id               INTEGER PRIMARY KEY,
+    node_id          BLOB NOT NULL UNIQUE REFERENCES nodes (id) ON DELETE CASCADE,
     owner_id         BLOB NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     content_provider TEXT,
     content_sha256   BLOB,
@@ -112,6 +113,11 @@ CREATE VIRTUAL TABLE search_fts USING fts5 (
     content,
     tokenize = 'unicode61 remove_diacritics 2'
 );
+
+CREATE TRIGGER search_entries_forget AFTER DELETE ON search_entries
+BEGIN
+    DELETE FROM search_fts WHERE rowid = OLD.id;
+END;
 
 CREATE TABLE node_changes (
     seq        INTEGER PRIMARY KEY AUTOINCREMENT,
