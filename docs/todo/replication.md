@@ -7,7 +7,9 @@
 > **Decided (2026-11-30):** the instances sync through Home Space's **own replication log**, not
 > Postgres streaming replication, so Postgres and SQLite instances can mix. Failover is
 > **manual**: `homespace-ctl cluster promote`; automatic failover with a witness stays a later idea.
-> Replication is **asynchronous**: the primary never waits for a secondary.
+> Replication is **asynchronous**: the primary never waits for a secondary. On rejoin, an old
+> primary's files written after the failover point go to each owner's **Lost & Found** on the new
+> primary; its other unreplicated changes are dropped.
 
 ## Problem
 
@@ -274,8 +276,8 @@ small witness (a container on the router, a VPS) could make automatic failover s
 1. ~~**Mechanism.**~~ Decided: own replication log.
 2. ~~**Failover.**~~ Decided: manual promote.
 3. ~~**Lag.**~~ Decided: asynchronous.
-4. **Writes the old primary made after the failover point.** Export its files to Lost & Found
-   and drop the rest (the plan), drop everything, or try to merge?
+4. ~~**Writes the old primary made after the failover point.**~~ Decided: files to Lost & Found,
+   the rest dropped.
 5. **nginx.** Where does it run? If it is on the N100, it fails with it; then either it moves to
    the router or a third box, or both machines run one and DNS or a floating IP (keepalived)
    switches between them.
