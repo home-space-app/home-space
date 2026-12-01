@@ -4800,7 +4800,7 @@ dependencies = [
  "hex",
  "jni",
  "protocol",
- "qrcode 0.14.1",
+ "qrcode 0.15.0",
  "rand 0.10.4",
  "reqwest",
  "rusqlite",
@@ -6062,12 +6062,6 @@ name = "qrcode"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "166f136dfdb199f98186f3649cf7a0536534a61417a1a30221b492b4fb60ce3f"
-
-[[package]]
-name = "qrcode"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "qrcode"
