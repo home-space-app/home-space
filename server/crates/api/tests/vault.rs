@@ -621,9 +621,8 @@ async fn upload_into(
 }
 
 fn stored_blobs(app: &TestApp, user: &str) -> Vec<Vec<u8>> {
-    ["blobs", "versions"]
-        .iter()
-        .filter_map(|dir| std::fs::read_dir(app.storage().join(dir).join(user)).ok())
+    std::fs::read_dir(app.storage().join("blobs").join(user))
+        .into_iter()
         .flatten()
         .map(|entry| std::fs::read(entry.expect("entry").path()).expect("blob"))
         .collect()

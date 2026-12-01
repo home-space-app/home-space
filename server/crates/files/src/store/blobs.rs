@@ -6,9 +6,9 @@ use sha2::{Digest, Sha256};
 use tokio::{fs, io::AsyncWriteExt};
 use uuid::Uuid;
 
-use db::{NodeId, UserId};
+use db::UserId;
 
-use super::{BLOBS_DIR, BlobStore, StagedBlob, TMP_DIR, VERSIONS_DIR, ignore_missing, rename_into};
+use super::{BLOBS_DIR, BlobStore, StagedBlob, TMP_DIR, ignore_missing, rename_into};
 use crate::{BodyError, FilesError};
 
 impl BlobStore {
@@ -16,10 +16,16 @@ impl BlobStore {
     where
         S: Stream<Item = Result<Bytes, BodyError>>,
     {
-        let path = self.root.join(TMP_DIR).join(NodeId::new().to_string());
+        let blob_id = Uuid::now_v7();
+        let path = self.root.join(TMP_DIR).join(blob_id.to_string());
         let staged = Self::write_stream(&path, body, max_bytes).await;
         match staged {
-            Ok((size, sha256)) => Ok(StagedBlob { path, size, sha256 }),
+            Ok((size, sha256)) => Ok(StagedBlob {
+                path,
+                blob_id,
+                size,
+                sha256,
+            }),
             Err(err) => {
                 let _ = fs::remove_file(&path).await;
                 Err(err)
@@ -27,71 +33,51 @@ impl BlobStore {
         }
     }
 
-    pub async fn commit(&self, staged: &StagedBlob, owner: UserId, node: NodeId) -> io::Result<()> {
-        rename_into(&staged.path, &self.blob_path(owner, node)).await
+    pub async fn commit(&self, staged: &StagedBlob, owner: UserId) -> io::Result<()> {
+        rename_into(&staged.path, &self.blob_path(owner, staged.blob_id)).await
     }
 
-    pub async fn commit_version(
-        &self,
-        staged: &StagedBlob,
-        owner: UserId,
-        version: Uuid,
-    ) -> io::Result<()> {
-        rename_into(&staged.path, &self.version_path(owner, version)).await
-    }
-
+    /// Stages a copy of an existing blob under a new id, as a hard link where the file system
+    /// allows it.
     pub async fn stage_copy(
         &self,
         owner: UserId,
-        node: NodeId,
+        blob: Uuid,
         size: u64,
         sha256: Vec<u8>,
     ) -> io::Result<StagedBlob> {
-        let path = self.root.join(TMP_DIR).join(NodeId::new().to_string());
-        let source = self.blob_path(owner, node);
+        let blob_id = Uuid::now_v7();
+        let path = self.root.join(TMP_DIR).join(blob_id.to_string());
+        let source = self.blob_path(owner, blob);
         if fs::hard_link(&source, &path).await.is_err() {
             fs::copy(&source, &path).await?;
         }
-        Ok(StagedBlob { path, size, sha256 })
+        Ok(StagedBlob {
+            path,
+            blob_id,
+            size,
+            sha256,
+        })
     }
 
     pub async fn discard(&self, staged: StagedBlob) {
         let _ = fs::remove_file(&staged.path).await;
     }
 
-    pub async fn open_blob(&self, owner: UserId, node: NodeId) -> io::Result<fs::File> {
-        fs::File::open(self.blob_path(owner, node)).await
+    pub async fn open_blob(&self, owner: UserId, blob: Uuid) -> io::Result<fs::File> {
+        fs::File::open(self.blob_path(owner, blob)).await
     }
 
-    pub async fn remove(&self, owner: UserId, node: NodeId) -> io::Result<()> {
-        ignore_missing(fs::remove_file(self.blob_path(owner, node)).await)
+    pub async fn has_blob(&self, owner: UserId, blob: Uuid) -> io::Result<bool> {
+        fs::try_exists(self.blob_path(owner, blob)).await
     }
 
-    pub async fn archive(&self, owner: UserId, node: NodeId, version: Uuid) -> io::Result<()> {
-        rename_into(
-            &self.blob_path(owner, node),
-            &self.version_path(owner, version),
-        )
-        .await
-    }
-
-    pub async fn promote(&self, owner: UserId, from: NodeId, to: NodeId) -> io::Result<()> {
-        fs::rename(self.blob_path(owner, from), self.blob_path(owner, to)).await
-    }
-
-    pub async fn open_version(&self, owner: UserId, version: Uuid) -> io::Result<fs::File> {
-        fs::File::open(self.version_path(owner, version)).await
-    }
-
-    pub async fn remove_version(&self, owner: UserId, version: Uuid) -> io::Result<()> {
-        ignore_missing(fs::remove_file(self.version_path(owner, version)).await)
+    pub async fn remove(&self, owner: UserId, blob: Uuid) -> io::Result<()> {
+        ignore_missing(fs::remove_file(self.blob_path(owner, blob)).await)
     }
 
     pub async fn remove_user(&self, owner: UserId) -> io::Result<()> {
-        for dir in [BLOBS_DIR, VERSIONS_DIR] {
-            ignore_missing(fs::remove_dir_all(self.root.join(dir).join(owner.to_string())).await)?;
-        }
-        Ok(())
+        ignore_missing(fs::remove_dir_all(self.root.join(BLOBS_DIR).join(owner.to_string())).await)
     }
 
     async fn write_stream<S>(

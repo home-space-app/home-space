@@ -33,6 +33,7 @@ async fn folder(
 
 fn content(modified_at: Option<time::OffsetDateTime>) -> NewContent {
     NewContent {
+        blob_id: uuid::Uuid::now_v7(),
         size: 1,
         sha256: vec![1],
         mime: "text/plain".to_owned(),

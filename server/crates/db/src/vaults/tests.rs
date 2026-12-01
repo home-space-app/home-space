@@ -464,6 +464,7 @@ async fn protecting_waits_for_a_store_in_progress_and_sees_what_it_stored(db: Db
             .is_none()
     );
     let content = NewContent {
+        blob_id: uuid::Uuid::now_v7(),
         size: 1,
         sha256: vec![1; 32],
         mime: "text/plain".to_owned(),

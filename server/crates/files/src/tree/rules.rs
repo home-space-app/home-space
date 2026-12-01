@@ -73,6 +73,7 @@ impl FileMerge {
             identical,
             version_offset,
             state: FileState {
+                blob_id: current.blob_id,
                 size: current.size,
                 sha256: current.sha256.clone(),
                 mime: current.mime.clone(),
@@ -105,11 +106,13 @@ mod tests {
             created_at: updated_at,
             updated_at,
             edited_on: None,
+            blob_id: None,
         }
     }
 
     fn content(sha: u8, modified_at: Option<OffsetDateTime>) -> NewContent {
         NewContent {
+            blob_id: uuid::Uuid::now_v7(),
             size: 1,
             sha256: vec![sha; 32],
             mime: "text/plain".to_owned(),

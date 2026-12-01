@@ -55,6 +55,7 @@ pub struct Node {
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
     pub edited_on: Option<Uuid>,
+    pub blob_id: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq, FromRow)]
@@ -69,6 +70,7 @@ pub struct FileVersion {
     pub modified_at: OffsetDateTime,
     pub archived_at: OffsetDateTime,
     pub edited_on: Option<Uuid>,
+    pub blob_id: Uuid,
 }
 
 impl From<FileVersion> for protocol::FileVersion {
@@ -122,6 +124,7 @@ mod tests {
             created_at: now,
             updated_at: now,
             edited_on: None,
+            blob_id: None,
         }
     }
 

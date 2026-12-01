@@ -4,7 +4,7 @@ use crate::{Db, DbError, FileVersion, NodeId, UserId};
 
 macro_rules! version_columns {
     () => {
-        "id, node_id, owner_id, version, size, sha256, mime, modified_at, archived_at, edited_on"
+        "id, node_id, owner_id, version, size, sha256, mime, modified_at, archived_at, edited_on, blob_id"
     };
 }
 
@@ -52,6 +52,7 @@ impl Db {
         Ok(version)
     }
 
+    /// Deletes a version and returns the blob it pointed at.
     pub async fn delete_version(
         &self,
         owner: UserId,
@@ -64,7 +65,7 @@ impl Db {
              WHERE fv.owner_id = $1 AND fv.node_id = $2 AND fv.version = $3 \
              AND EXISTS (SELECT 1 FROM nodes n WHERE n.id = fv.node_id AND ",
                 visible!("n"),
-                ") RETURNING id"
+                ") RETURNING blob_id"
             )
         )
         .bind(owner)

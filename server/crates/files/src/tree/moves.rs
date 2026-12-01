@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use db::{Db, DbError, Node, NodeId, NodeKind, OnConflict, Tx, UserId};
 
 use super::{
-    BlobOp, MoveBatch, MoveOutcome, NodeUpdate, conflicts::plan_conflicts, guard, rules::FileMerge,
+    MoveBatch, MoveOutcome, NodeUpdate, conflicts::plan_conflicts, guard, rules::FileMerge,
 };
 use crate::FilesError;
 
@@ -49,7 +49,7 @@ pub(crate) async fn update_node(
         updated: effects.updated,
         deleted: effects.deleted,
         content_changed: effects.content_changed,
-        blob_ops: effects.blob_ops,
+        released_blobs: effects.released_blobs,
     })
 }
 
@@ -122,7 +122,7 @@ pub(crate) async fn move_into(
     batch.updated = effects.updated;
     batch.deleted = effects.deleted;
     batch.content_changed = effects.content_changed;
-    batch.blob_ops = effects.blob_ops;
+    batch.released_blobs = effects.released_blobs;
     batch.binned = effects.binned;
     Ok(batch)
 }
@@ -159,7 +159,7 @@ struct Effects {
     updated: Vec<Node>,
     deleted: Vec<Node>,
     content_changed: Vec<NodeId>,
-    blob_ops: Vec<BlobOp>,
+    released_blobs: Vec<uuid::Uuid>,
     skipped: Vec<Node>,
     binned: bool,
 }
@@ -261,21 +261,9 @@ impl<'a> Placer<'a> {
     async fn merge_file(&mut self, source: Node, dest: &Node) -> Result<Node, FilesError> {
         let merge = FileMerge::of(&source, dest);
         if merge.identical {
-            self.effects
-                .blob_ops
-                .push(BlobOp::Remove { node: source.id });
+            self.effects.released_blobs.extend(source.blob_id);
         } else {
-            let version_id = self.tx.archive_current(dest).await?;
-            self.effects.blob_ops.extend([
-                BlobOp::Archive {
-                    node: dest.id,
-                    version_id,
-                },
-                BlobOp::Promote {
-                    from: source.id,
-                    to: dest.id,
-                },
-            ]);
+            self.tx.archive_current(dest).await?;
             self.effects.content_changed.push(dest.id);
         }
         let merged = self

@@ -326,6 +326,7 @@ async fn moving_checks_cycles_ownership_and_the_target(db: Db) {
 
 fn content(byte: u8) -> NewContent {
     NewContent {
+        blob_id: uuid::Uuid::now_v7(),
         size: 1,
         sha256: vec![byte; 32],
         mime: "text/plain".to_owned(),

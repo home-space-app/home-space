@@ -10,6 +10,34 @@
 > Replication is **asynchronous**: the primary never waits for a secondary. On rejoin, an old
 > primary's files written after the failover point go to each owner's **Lost & Found** on the new
 > primary; its other unreplicated changes are dropped.
+>
+> **Decided (2026-12-01):** secondaries stay **closed** to clients (`503 not_primary`), and login
+> throttling stays **per instance**. Work starts with phase 0 (immutable blob ids), then phases 1
+> and 2 together, since SQLite is done.
+>
+> **Status (2026-12-01):** phase 0 done, see [Phase 0 findings](#phase-0-findings).
+
+## Phase 0 findings
+
+**Done.** Content is stored at `blobs/<owner>/<blob_id>` and never renamed or overwritten.
+
+- `nodes.blob_id` (files only) and `file_versions.blob_id` (`NOT NULL`); migration
+  `postgres/0037_blob_ids.sql` and `sqlite/0002_blob_ids.sql` set `blob_id = id` for existing
+  rows, so existing files keep their path. `BlobStore::open` moves version files from
+  `versions/<owner>/<id>` into `blobs/<owner>/<id>` once and removes `versions/`.
+- A new upload gets a fresh blob id when it is staged. Overwriting a file means the new version
+  row takes the file's `blob_id` and the file gets the new one. A merge on move sets the
+  destination's `blob_id` to the source's. `BlobOp` (archive, promote and remove as renames
+  after the commit) is gone.
+- Deleting returns the blob ids of the deleted files and versions (`DeletedNodes::blobs`, or
+  `released_blobs` on a move). Their content is removed after the commit, but only for blobs
+  that no row points at any more (`Db::unreferenced_blobs`).
+- **Not done** from the object storage plan's step 1: the `blob_journal` table. A crash between
+  the commit and the removal still leaves an orphaned file, as before. Replication does not need
+  the journal: a secondary removes content when it applies the delete that drops the last
+  reference.
+- Transfer items (`transfers/<id>/<item>`) are not blobs yet. Send to device keeps working on
+  one instance; replicating transfers in flight is left for later (they expire within days).
 
 ## Problem
 
@@ -281,7 +309,5 @@ small witness (a container on the router, a VPS) could make automatic failover s
 5. **nginx.** Where does it run? If it is on the N100, it fails with it; then either it moves to
    the router or a third box, or both machines run one and DNS or a floating IP (keepalived)
    switches between them.
-6. **Secondaries for reading.** Should a secondary serve read-only browsing and downloads (useful
-   for a remote site), or stay closed to clients (the plan)?
-7. **Login throttling.** Kept per instance (the plan), or replicated so a failover does not reset
-   the counters?
+6. ~~**Secondaries for reading.**~~ Decided: closed to clients.
+7. ~~**Login throttling.**~~ Decided: per instance.

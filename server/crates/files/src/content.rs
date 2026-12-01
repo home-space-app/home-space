@@ -7,7 +7,7 @@ use db::{Db, DeletedNodes, NewContent, Node, NodeId, QuotaUsage, UserId};
 use events::Events;
 
 use crate::{
-    BlobOp, BlobStore, BodyError, FilesError, StoreOutcome, emitted,
+    BlobStore, BodyError, FilesError, StoreOutcome, emitted,
     store::StagedBlob,
     tree::{guard, rules::numbered_folder_name},
 };
@@ -120,20 +120,14 @@ impl ContentStore {
                 return Ok(outcome);
             }
             StoreOutcome::Created(node) => {
-                let committed = self.store.commit(&staged, owner, node.id).await;
+                let committed = self.store.commit(&staged, owner).await;
                 if committed.is_err() {
                     self.rollback_node(owner, node.id).await;
                 }
                 committed
             }
-            StoreOutcome::Versioned { node, archived } => {
-                match self.store.archive(owner, node.id, *archived).await {
-                    Ok(()) => self.store.commit(&staged, owner, node.id).await,
-                    Err(err) => Err(err),
-                }
-            }
-            StoreOutcome::Archived { archived, .. } => {
-                self.store.commit_version(&staged, owner, *archived).await
+            StoreOutcome::Versioned { .. } | StoreOutcome::Archived { .. } => {
+                self.store.commit(&staged, owner).await
             }
         };
         if let Err(err) = committed {
@@ -143,36 +137,25 @@ impl ContentStore {
         Ok(outcome)
     }
 
-    pub(crate) async fn apply_blob_ops(&self, owner: UserId, ops: &[BlobOp]) {
-        for op in ops {
-            let result = match *op {
-                BlobOp::Archive { node, version_id } => {
-                    self.store.archive(owner, node, version_id).await
-                }
-                BlobOp::Promote { from, to } => self.store.promote(owner, from, to).await,
-                BlobOp::Remove { node } => self.store.remove(owner, node).await,
-            };
-            if let Err(err) = result {
-                tracing::error!(?op, error = %err, "failed to apply blob operation");
+    /// Removes the content of the blobs that no file or version points at any more. Called
+    /// after the transaction that dropped the references has committed.
+    pub(crate) async fn release_blobs(&self, owner: UserId, blobs: &[Uuid]) {
+        let unreferenced = match self.db.unreferenced_blobs(blobs).await {
+            Ok(unreferenced) => unreferenced,
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to check blob references");
+                return;
+            }
+        };
+        for blob_id in unreferenced {
+            if let Err(err) = self.store.remove(owner, blob_id).await {
+                tracing::warn!(%blob_id, error = %err, "failed to remove blob");
             }
         }
     }
 
     pub(crate) async fn remove_content(&self, owner: UserId, deleted: DeletedNodes) {
-        for file_id in deleted.files {
-            if let Err(err) = self.store.remove(owner, file_id).await {
-                tracing::warn!(%file_id, error = %err, "failed to remove blob");
-            }
-        }
-        for version_id in deleted.versions {
-            self.remove_version_blob(owner, version_id).await;
-        }
-    }
-
-    pub(crate) async fn remove_version_blob(&self, owner: UserId, version_id: Uuid) {
-        if let Err(err) = self.store.remove_version(owner, version_id).await {
-            tracing::warn!(%version_id, error = %err, "failed to remove version blob");
-        }
+        self.release_blobs(owner, &deleted.blobs).await;
     }
 
     pub(crate) async fn rollback_node(&self, owner: UserId, id: NodeId) {
@@ -215,6 +198,7 @@ pub(crate) fn new_content(
     modified_at: Option<OffsetDateTime>,
 ) -> NewContent {
     NewContent {
+        blob_id: staged.blob_id,
         size: size_as_i64(staged),
         sha256: staged.sha256.clone(),
         mime: resolve_mime(content_type, name),

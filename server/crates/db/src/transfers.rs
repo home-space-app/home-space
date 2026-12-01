@@ -40,7 +40,7 @@ macro_rules! subtree {
         concat!(
             "WITH RECURSIVE tree AS ( \
                  SELECT id, owner_id, parent_id, kind, name, size, sha256, mime, version, \
-                 created_at, updated_at, edited_on, CAST('' AS TEXT) AS rel FROM nodes \
+                 created_at, updated_at, edited_on, blob_id, CAST('' AS TEXT) AS rel FROM nodes \
                  WHERE id = $1 AND owner_id = $2 AND ",
             visible!("nodes"),
             " AND ",
@@ -48,7 +48,7 @@ macro_rules! subtree {
             " AND NOT EXISTS (SELECT 1 FROM protected_folders p WHERE p.node_id = nodes.id) \
                  UNION ALL \
                  SELECT n.id, n.owner_id, n.parent_id, n.kind, n.name, n.size, n.sha256, \
-                 n.mime, n.version, n.created_at, n.updated_at, n.edited_on, \
+                 n.mime, n.version, n.created_at, n.updated_at, n.edited_on, n.blob_id, \
                  t.rel || '/' || n.name FROM nodes n \
                  JOIN tree t ON n.parent_id = t.id AND n.owner_id = $2 \
                  WHERE n.trashed_at IS NULL \

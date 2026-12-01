@@ -17,6 +17,7 @@ macro_rules! edited_on_new_content {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileState {
+    pub blob_id: Option<Uuid>,
     pub size: i64,
     pub sha256: Option<Vec<u8>>,
     pub mime: String,
@@ -55,10 +56,11 @@ impl Tx {
         name: &str,
         content: &NewContent,
     ) -> Result<Node, DbError> {
-        let node = on_backend!(self.conn.conn(), |conn| sqlx::query_as::<_, Node>(concat!(
+        let node = on_backend!(self.conn.conn(), |conn| {
+            sqlx::query_as::<_, Node>(concat!(
             "INSERT INTO nodes (id, owner_id, parent_id, kind, name, size, sha256, mime, \
-             created_at, updated_at, edited_on) \
-             VALUES ($1, $2, $3, 'file', $4, $5, $6, $7, $8, COALESCE($9, $8), $10) RETURNING ",
+             created_at, updated_at, edited_on, blob_id) \
+             VALUES ($1, $2, $3, 'file', $4, $5, $6, $7, $8, COALESCE($9, $8), $10, $11) RETURNING ",
             node_columns!(),
             ""
         ))
@@ -72,8 +74,10 @@ impl Tx {
         .bind(DbTime::now())
         .bind(content.modified_at.map(DbTime))
         .bind(self.device)
+        .bind(content.blob_id)
         .fetch_one(conn)
-        .await)?;
+        .await
+        })?;
         Ok(node)
     }
 
@@ -123,12 +127,15 @@ impl Tx {
         Ok(node)
     }
 
+    /// Turns the file's current content into a version: the version takes the file's blob.
     pub async fn archive_current(&mut self, file: &Node) -> Result<Uuid, DbError> {
         let id = Uuid::now_v7();
+        let blob_id = file.blob_id.ok_or(DbError::Invalid)?;
         on_backend!(self.conn.conn(), |conn| sqlx::query(
             "INSERT INTO file_versions \
-             (id, node_id, owner_id, version, size, sha256, mime, modified_at, edited_on) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+             (id, node_id, owner_id, version, size, sha256, mime, modified_at, edited_on, \
+             blob_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(id)
         .bind(file.id)
@@ -139,6 +146,7 @@ impl Tx {
         .bind(&file.mime)
         .bind(DbTime(file.updated_at))
         .bind(file.edited_on)
+        .bind(blob_id)
         .execute(conn)
         .await
         .map(drop))?;
@@ -155,8 +163,9 @@ impl Tx {
         let id = Uuid::now_v7();
         on_backend!(self.conn.conn(), |conn| sqlx::query(
             "INSERT INTO file_versions \
-             (id, node_id, owner_id, version, size, sha256, mime, modified_at, edited_on) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+             (id, node_id, owner_id, version, size, sha256, mime, modified_at, edited_on, \
+             blob_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(id)
         .bind(file)
@@ -167,6 +176,7 @@ impl Tx {
         .bind(&content.mime)
         .bind(DbTime(modified_at))
         .bind(self.device)
+        .bind(content.blob_id)
         .execute(conn)
         .await
         .map(drop))?;
@@ -193,7 +203,7 @@ impl Tx {
     ) -> Result<Node, DbError> {
         let node = on_backend!(self.conn.conn(), |conn| sqlx::query_as::<_, Node>(concat!(
             "UPDATE nodes SET size = $3, sha256 = $4, mime = $5, version = version + 1, \
-             updated_at = COALESCE($6, $7), ",
+             updated_at = COALESCE($6, $7), blob_id = $9, ",
             edited_on_new_content!("$4", "$8"),
             " WHERE id = $1 AND owner_id = $2 RETURNING ",
             node_columns!()
@@ -206,6 +216,7 @@ impl Tx {
         .bind(content.modified_at.map(DbTime))
         .bind(DbTime::now())
         .bind(self.device)
+        .bind(content.blob_id)
         .fetch_one(conn)
         .await)?;
         Ok(node)
@@ -239,7 +250,7 @@ impl Tx {
         .map(drop))?;
         let node = on_backend!(self.conn.conn(), |conn| sqlx::query_as::<_, Node>(concat!(
             "UPDATE nodes SET size = $3, sha256 = $4, mime = $5, version = $6, \
-             created_at = $7, updated_at = $8, ",
+             created_at = $7, updated_at = $8, blob_id = $10, ",
             edited_on_new_content!("$4", "$9"),
             " WHERE id = $1 AND owner_id = $2 RETURNING ",
             node_columns!()
@@ -253,6 +264,7 @@ impl Tx {
         .bind(DbTime(state.created_at))
         .bind(DbTime(state.updated_at))
         .bind(self.device)
+        .bind(state.blob_id)
         .fetch_one(conn)
         .await)?;
         Ok(node)

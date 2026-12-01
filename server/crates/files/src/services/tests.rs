@@ -484,7 +484,7 @@ async fn moving_an_identical_file_drops_the_source_and_merges_dates(db: Db) {
         fx.files
             .content
             .store
-            .open_blob(fx.alice, source.id)
+            .open_blob(fx.alice, source.blob_id.expect("blob"))
             .await
             .is_err()
     );
@@ -586,15 +586,15 @@ async fn moving_a_folder_merges_into_the_same_named_destination(db: Db) {
 async fn purging_a_file_removes_its_content_and_version_blobs(db: Db) {
     let fx = fixture(db, 1024).await;
     let file = put(&fx, None, "a.txt", "one").await;
-    put(&fx, None, "a.txt", "two").await;
-    let version_id = fx
+    let current = put(&fx, None, "a.txt", "two").await;
+    let version_blob = fx
         .files
         .content
         .db
         .get_version(fx.alice, file.id, 1)
         .await
         .expect("v")
-        .id;
+        .blob_id;
     fx.files
         .trash
         .delete(Actor::user(fx.alice), file.id)
@@ -609,7 +609,7 @@ async fn purging_a_file_removes_its_content_and_version_blobs(db: Db) {
         fx.files
             .content
             .store
-            .open_blob(fx.alice, file.id)
+            .open_blob(fx.alice, current.blob_id.expect("blob"))
             .await
             .is_err()
     );
@@ -617,7 +617,7 @@ async fn purging_a_file_removes_its_content_and_version_blobs(db: Db) {
         fx.files
             .content
             .store
-            .open_version(fx.alice, version_id)
+            .open_blob(fx.alice, version_blob)
             .await
             .is_err()
     );
@@ -733,8 +733,14 @@ async fn bin_paths(fx: &Fixture) -> Vec<String> {
     paths
 }
 
-async fn blob_exists(fx: &Fixture, id: NodeId) -> bool {
-    fx.files.content.store.open_blob(fx.alice, id).await.is_ok()
+async fn blob_exists(fx: &Fixture, blob: Option<uuid::Uuid>) -> bool {
+    let blob = blob.expect("a file has a blob");
+    fx.files
+        .content
+        .store
+        .open_blob(fx.alice, blob)
+        .await
+        .is_ok()
 }
 
 async fn bin_same_named_pair(fx: &Fixture) -> (Node, Node) {
@@ -884,14 +890,14 @@ async fn deleting_a_folder_bins_its_files_with_their_paths(db: Db) {
     let x = put(&fx, Some(b.id), "x.txt", "one").await;
     put(&fx, Some(b.id), "x.txt", "two").await;
     let y = put(&fx, Some(a.id), "y.txt", "y").await;
-    let version_id = fx
+    let version_blob = fx
         .files
         .content
         .db
         .get_version(fx.alice, x.id, 1)
         .await
         .expect("v")
-        .id;
+        .blob_id;
 
     let outcome = fx
         .files
@@ -910,13 +916,13 @@ async fn deleting_a_folder_bins_its_files_with_their_paths(db: Db) {
     }
     assert!(fx.files.nodes.get(fx.alice, p.id).await.is_ok());
     assert_eq!(bin_paths(&fx).await, ["/p/a/b/x.txt", "/p/a/y.txt"]);
-    assert!(blob_exists(&fx, x.id).await);
-    assert!(blob_exists(&fx, y.id).await);
+    assert!(blob_exists(&fx, x.blob_id).await);
+    assert!(blob_exists(&fx, y.blob_id).await);
     assert!(
         fx.files
             .content
             .store
-            .open_version(fx.alice, version_id)
+            .open_blob(fx.alice, version_blob)
             .await
             .is_ok()
     );
@@ -946,8 +952,8 @@ async fn same_named_files_coexist_in_the_bin_and_their_name_can_be_reused(db: Db
     let third = put(&fx, None, "a.txt", "three").await;
     assert_eq!(bin_paths(&fx).await, ["/a.txt", "/a.txt"]);
     assert_eq!(content_of(&fx, third.id).await, "three");
-    assert!(blob_exists(&fx, first.id).await);
-    assert!(blob_exists(&fx, second.id).await);
+    assert!(blob_exists(&fx, first.blob_id).await);
+    assert!(blob_exists(&fx, second.blob_id).await);
 }
 
 #[db::test]
@@ -1092,7 +1098,9 @@ async fn overriding_a_restore_merges_into_the_live_file(db: Db) {
     assert_eq!(content_of(&fx, live.id).await, "binned");
     assert_eq!(version_content(&fx, live.id, 1).await, "live");
     assert!(bin_paths(&fx).await.is_empty());
-    assert!(!blob_exists(&fx, binned.id).await);
+    let merged = fx.files.nodes.get(fx.alice, live.id).await.expect("live");
+    assert_eq!(merged.blob_id, binned.blob_id);
+    assert!(blob_exists(&fx, live.blob_id).await);
 }
 
 #[db::test]
@@ -1133,7 +1141,7 @@ async fn skipping_a_restore_leaves_the_file_in_the_bin(db: Db) {
     let unchanged = fx.files.nodes.get(fx.alice, live.id).await.expect("live");
     assert_eq!((unchanged.version, unchanged.sha256), (1, live.sha256));
     assert_eq!(content_of(&fx, live.id).await, "live");
-    assert!(blob_exists(&fx, binned.id).await);
+    assert!(blob_exists(&fx, binned.blob_id).await);
 }
 
 #[db::test]
@@ -1305,14 +1313,14 @@ async fn purging_removes_one_binned_file_and_its_blobs(db: Db) {
     let kept = put(&fx, None, "kept.txt", "k").await;
     let purged = put(&fx, None, "purged.txt", "one").await;
     put(&fx, None, "purged.txt", "two").await;
-    let version_id = fx
+    let version_blob = fx
         .files
         .content
         .db
         .get_version(fx.alice, purged.id, 1)
         .await
         .expect("v")
-        .id;
+        .blob_id;
     fx.files
         .trash
         .delete(Actor::user(fx.alice), kept.id)
@@ -1331,16 +1339,16 @@ async fn purging_removes_one_binned_file_and_its_blobs(db: Db) {
         .expect("purge");
 
     assert_eq!(bin_paths(&fx).await, ["/kept.txt"]);
-    assert!(!blob_exists(&fx, purged.id).await);
+    assert!(!blob_exists(&fx, purged.blob_id).await);
     assert!(
         fx.files
             .content
             .store
-            .open_version(fx.alice, version_id)
+            .open_blob(fx.alice, version_blob)
             .await
             .is_err()
     );
-    assert!(blob_exists(&fx, kept.id).await);
+    assert!(blob_exists(&fx, kept.blob_id).await);
     assert!(matches!(
         fx.files
             .trash
@@ -1379,16 +1387,16 @@ async fn emptying_the_bin_removes_every_binned_file_and_blob(db: Db) {
     let fx = fixture(db, 1024).await;
     let dir = folder(&fx, None, "dir").await;
     let a = put(&fx, Some(dir.id), "a.txt", "one").await;
-    put(&fx, Some(dir.id), "a.txt", "two").await;
+    let a_now = put(&fx, Some(dir.id), "a.txt", "two").await;
     let b = put(&fx, None, "b.txt", "b").await;
-    let version_id = fx
+    let version_blob = fx
         .files
         .content
         .db
         .get_version(fx.alice, a.id, 1)
         .await
         .expect("v")
-        .id;
+        .blob_id;
     let live = put(&fx, None, "live.txt", "l").await;
     let bobs = fx
         .files
@@ -1429,8 +1437,8 @@ async fn emptying_the_bin_removes_every_binned_file_and_blob(db: Db) {
         .expect("empty");
 
     assert!(bin_paths(&fx).await.is_empty());
-    for id in [a.id, b.id] {
-        assert!(!blob_exists(&fx, id).await);
+    for (id, blob) in [(a.id, a_now.blob_id), (b.id, b.blob_id)] {
+        assert!(!blob_exists(&fx, blob).await);
         assert!(matches!(
             fx.files
                 .trash
@@ -1443,7 +1451,7 @@ async fn emptying_the_bin_removes_every_binned_file_and_blob(db: Db) {
         fx.files
             .content
             .store
-            .open_version(fx.alice, version_id)
+            .open_blob(fx.alice, version_blob)
             .await
             .is_err()
     );

@@ -38,7 +38,7 @@ impl NodeService {
             .store
             .stage_copy(
                 owner,
-                node.id,
+                node.blob_id.ok_or(FilesError::NotAFile)?,
                 u64::try_from(node.size).unwrap_or(0),
                 node.sha256.clone().unwrap_or_default(),
             )
