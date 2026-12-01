@@ -10,6 +10,8 @@ use crate::{DbError, backend::Conn};
 
 const SQLITE_NOW: &str = "strftime('%Y-%m-%dT%H:%M:%f000Z')";
 const NOT_REPLICATING: &str = "(SELECT replicating FROM change_device) = 0";
+/// What a write on a fenced primary fails with; the same words as the Postgres function.
+pub const FENCED: &str = "this instance is fenced: it is no longer the primary";
 
 pub(crate) async fn install(conn: Conn<'_>, schema: &Schema) -> Result<(), DbError> {
     match conn {
@@ -136,6 +138,8 @@ fn sqlite_trigger(
     format!(
         "CREATE TRIGGER {trigger} AFTER {event} ON {name} WHEN {when} \
          BEGIN \
+             SELECT RAISE(ABORT, '{FENCED}') FROM replication_position \
+             WHERE id = 1 AND fenced = 1; \
              UPDATE replication_position SET seq = seq + 1 WHERE id = 1; \
              INSERT INTO replication_log \
                  (seq, epoch, tx_id, table_name, op, row_data, blob_id, created_at) \

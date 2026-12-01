@@ -40,3 +40,27 @@ async fn the_cluster_routes_refuse_requests_without_a_token(db: Db) {
     let refused = primary.get("/internal/cluster/hello", "").await;
     assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
 }
+
+#[db::test]
+async fn a_write_that_reaches_a_fenced_primary_is_answered_with_not_primary(db: Db) {
+    let app: TestApp = setup(db.clone()).await;
+    let token = app.user_token("alice").await;
+    db.init_primary(db::replication::NewPrimary {
+        name: "n100",
+        url: "http://n100.lan",
+        token: "own",
+        token_hash: b"own-hash",
+    })
+    .await
+    .expect("init");
+    db.fence().await.expect("fence");
+
+    // The request guard still thinks this instance takes writes; the database knows better.
+    let refused = app
+        .with_role(Some(Role::Primary))
+        .upload(&token, "name=late.txt", "late")
+        .await;
+
+    assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(refused.json()["type"], "/api/v1/problems/not-primary");
+}

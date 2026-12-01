@@ -83,18 +83,34 @@ everything: accounts, files, versions, shares, sessions. The **primary** takes a
 
 ```sh
 # on the primary
-homespace-ctl cluster init --name n100
+homespace-ctl cluster init --name n100 --url http://n100.lan:8080
 homespace-ctl cluster add-secondary --name pi        # prints the join command with a token
 
 # on the secondary: a fresh install, same version, same HOMESPACE_SECRETS_KEY and JWT secret
-homespace-ctl cluster join http://n100.lan:8080 --name pi --token …
-homespace-ctl cluster status                          # on either: role, lag, blobs still to copy
+homespace-ctl cluster join http://n100.lan:8080 --name pi --url http://pi.lan:8080 --token …
+homespace-ctl cluster status                          # on either: role, epoch, lag, the others
 ```
 
-- The secondary reaches the primary's server port directly (`/internal/cluster/*`, signed in with
-  the token); put the two on a private network or Tailscale.
+Moving the primary role:
+
+- **Planned:** `homespace-ctl cluster switchover` on the secondary. The primary stops taking writes
+  (clients get 503 and retry), the secondary catches up and copies the content, then takes over;
+  the old primary follows it by itself. No write is lost.
+- **The primary is gone:** `homespace-ctl cluster promote --yes` on the secondary. Writes the old
+  primary made after the secondary's last applied change are not on it. Other secondaries move
+  to the new primary by themselves.
+- **The old primary comes back:** it sees the newer epoch and stops taking writes (fencing). If it
+  wrote nothing the new primary lacks, it follows by itself. Otherwise
+  `homespace-ctl cluster rejoin --yes` on it sends those files to their owners' Lost & Found on
+  the new primary (in "Recovered from n100 <date>"), then copies everything from it again.
+
+Then point the proxy at the new primary. Nothing depends on where the proxy runs: it only needs
+to send clients to one instance, and every other instance answers `503 not-primary`.
+
+- The instances reach each other's server port directly (`/internal/cluster/*`, signed in with
+  their tokens) and ask each other for their epoch every 5 s; put them on a private network or
+  Tailscale.
 - `homespace-ctl cluster leave --yes` makes an instance standalone again; its data stays.
-- Promoting a secondary when the primary fails, and switching back, are not done yet.
 
 ### Search
 

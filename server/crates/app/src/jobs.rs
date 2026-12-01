@@ -18,9 +18,7 @@ const DAY: Duration = Duration::from_secs(24 * 3600);
 /// The jobs run where writes happen: on a standalone server or a primary. A secondary gets their
 /// effects as rows from its primary.
 pub fn spawn(db: &Db, state: &AppState, config: &Config, role: &ClusterRole) {
-    if role.writes() {
-        tokio::spawn(catch_up_search(state.search.clone()));
-    }
+    tokio::spawn(catch_up_search(state.search.clone(), role.clone()));
     tokio::spawn(prune(
         db.clone(),
         role.clone(),
@@ -53,7 +51,23 @@ async fn prune_replication_log(db: Db, role: ClusterRole) {
     }
 }
 
-async fn catch_up_search(search: SearchIndex) {
+/// At start, and each time this instance starts taking writes: a secondary keeps no index of its
+/// own, so a promoted one builds it.
+async fn catch_up_search(search: SearchIndex, mut role: ClusterRole) {
+    loop {
+        if role.writes() {
+            catch_up_search_once(&search).await;
+        }
+        let writing = role.writes();
+        while role.writes() == writing {
+            if !role.changed().await {
+                return;
+            }
+        }
+    }
+}
+
+async fn catch_up_search_once(search: &SearchIndex) {
     match search.catch_up().await {
         Ok(report) => tracing::info!(
             names_indexed = report.names_indexed,

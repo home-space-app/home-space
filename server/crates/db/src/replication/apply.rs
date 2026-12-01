@@ -31,6 +31,26 @@ pub struct Applied {
     pub released: Vec<BlobRef>,
 }
 
+impl Applied {
+    /// The blobs the entries point at, known before they are applied.
+    pub fn of(entries: &[LogEntry]) -> Result<Self, DbError> {
+        let mut applied = Self::default();
+        for entry in entries {
+            if let Some(blob_id) = entry.blob_id {
+                let blob = BlobRef {
+                    owner: owner_of(&entry.row)?,
+                    blob_id,
+                };
+                match entry.op {
+                    LogOp::Upsert => applied.fetch.push(blob),
+                    LogOp::Delete => applied.released.push(blob),
+                }
+            }
+        }
+        Ok(applied)
+    }
+}
+
 impl Db {
     /// Applies the entries in one transaction and records the last one as applied.
     pub async fn apply_log(
@@ -41,24 +61,14 @@ impl Db {
         let Some(last) = entries.last() else {
             return Ok(Applied::default());
         };
+        let applied = Applied::of(entries)?;
         let mut tx = self.begin().await?;
         start_replicating(tx.conn()).await?;
-        let mut applied = Applied::default();
         for entry in entries {
             let table = schema.0.table(&entry.table).ok_or(DbError::Invalid)?;
             match entry.op {
                 LogOp::Upsert => upsert(tx.conn(), table, &entry.row).await?,
                 LogOp::Delete => delete(tx.conn(), table, &entry.row).await?,
-            }
-            if let Some(blob_id) = entry.blob_id {
-                let blob = BlobRef {
-                    owner: owner_of(&entry.row)?,
-                    blob_id,
-                };
-                match entry.op {
-                    LogOp::Upsert => applied.fetch.push(blob),
-                    LogOp::Delete => applied.released.push(blob),
-                }
             }
         }
         finish_replicating(&mut tx, last.seq, last.epoch).await?;
@@ -132,20 +142,28 @@ async fn finish_replicating(tx: &mut DbTx, seq: i64, epoch: i64) -> Result<(), D
     let mut conn = tx.conn();
     on_backend!(conn.reborrow(), |conn| sqlx::query(
         "INSERT INTO replication_position (id, seq, epoch, tx) VALUES (1, $1, $2, 0) \
-         ON CONFLICT (id) DO UPDATE SET seq = excluded.seq, epoch = excluded.epoch"
+         ON CONFLICT (id) DO UPDATE SET seq = excluded.seq, epoch = excluded.epoch, fenced = $3"
+    )
+    .bind(seq)
+    .bind(epoch)
+    .bind(false)
+    .execute(conn)
+    .await
+    .map(drop))?;
+    // Only while this instance is still a secondary: a promotion in between wins.
+    let updated = on_backend!(conn.reborrow(), |conn| sqlx::query(
+        "UPDATE cluster_state SET applied_seq = $1, \
+         epoch = CASE WHEN epoch < $2 THEN $2 ELSE epoch END \
+         WHERE id = 1 AND role = 'secondary'"
     )
     .bind(seq)
     .bind(epoch)
     .execute(conn)
     .await
-    .map(drop))?;
-    on_backend!(conn.reborrow(), |conn| sqlx::query(
-        "UPDATE cluster_state SET applied_seq = $1 WHERE id = 1"
-    )
-    .bind(seq)
-    .execute(conn)
-    .await
-    .map(drop))?;
+    .map(|done| done.rows_affected()))?;
+    if updated != 1 {
+        return Err(DbError::Invalid);
+    }
     match conn {
         Conn::Postgres(conn) => reset_sequences(conn).await,
         Conn::Sqlite(conn) => {

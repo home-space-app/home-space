@@ -106,6 +106,27 @@ impl BlobStore {
         ignore_missing(fs::remove_file(self.blob_path(owner, blob)).await)
     }
 
+    /// Every blob on disk; names that are not ids are left out.
+    pub async fn blob_ids(&self) -> io::Result<Vec<(UserId, Uuid)>> {
+        let mut found = Vec::new();
+        let mut owners = fs::read_dir(self.root.join(BLOBS_DIR)).await?;
+        while let Some(owner) = owners.next_entry().await? {
+            let Some(owner_id) = parse_id(&owner.file_name()) else {
+                continue;
+            };
+            if !owner.file_type().await?.is_dir() {
+                continue;
+            }
+            let mut blobs = fs::read_dir(owner.path()).await?;
+            while let Some(blob) = blobs.next_entry().await? {
+                if let Some(blob_id) = parse_id(&blob.file_name()) {
+                    found.push((UserId(owner_id), blob_id));
+                }
+            }
+        }
+        Ok(found)
+    }
+
     pub async fn remove_user(&self, owner: UserId) -> io::Result<()> {
         ignore_missing(fs::remove_dir_all(self.root.join(BLOBS_DIR).join(owner.to_string())).await)
     }
@@ -134,4 +155,8 @@ impl BlobStore {
         file.sync_all().await?;
         Ok((size, hasher.finalize().to_vec()))
     }
+}
+
+fn parse_id(name: &std::ffi::OsStr) -> Option<Uuid> {
+    name.to_str().and_then(|name| Uuid::parse_str(name).ok())
 }

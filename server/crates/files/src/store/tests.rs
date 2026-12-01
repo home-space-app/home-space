@@ -186,3 +186,24 @@ async fn received_content_is_kept_only_when_it_matches() {
     assert!(right);
     assert!(store.has_blob(owner, blob).await.expect("exists"));
 }
+
+#[tokio::test]
+async fn blob_ids_lists_every_committed_blob_and_nothing_else() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = BlobStore::open(dir.path()).await.expect("open");
+    let owner = UserId(Uuid::now_v7());
+    let staged = store.stage(body(&["one"]), 100).await.expect("stage");
+    store.commit(&staged, owner).await.expect("commit");
+    store
+        .stage(body(&["pending"]), 100)
+        .await
+        .expect("staged only");
+    fs::write(dir.path().join("blobs").join("stray.txt"), b"x")
+        .await
+        .expect("stray");
+
+    assert_eq!(
+        store.blob_ids().await.expect("list"),
+        [(owner, staged.blob_id)]
+    );
+}

@@ -15,9 +15,13 @@
 > throttling stays **per instance**. Work starts with phase 0 (immutable blob ids), then phases 1
 > and 2 together, since SQLite is done.
 >
-> **Status (2026-12-01):** phases 0, 1 and 2 done, see [Phase 0 findings](#phase-0-findings) and
-> [Phases 1 and 2 findings](#phases-1-and-2-findings). Next: phase 3 (promote, switchover,
-> rejoin).
+> **Decided (2026-12-01):** nothing depends on **nginx** (open question 5). It runs with the
+> primary today but may move to a third machine or the Pi; at any time it points at one instance,
+> and the operator repoints it after a promotion. Every other instance answers `503 not-primary`.
+>
+> **Status (2026-12-01):** phases 0 to 3 done, see [Phase 0 findings](#phase-0-findings),
+> [Phases 1 and 2 findings](#phases-1-and-2-findings) and [Phase 3 findings](#phase-3-findings).
+> Next: phase 4 (admin page, docs) and the `join` key checks.
 
 ## Phase 0 findings
 
@@ -94,8 +98,63 @@ remove-secondary | join | status | leave`.
 - The `join` checks of step 2 (same secrets key, JWT secrets, OIDC settings, public URL).
   `join` checks the version and that the database has no accounts.
 - Transfer items in flight (`transfers/<id>/`) are not copied; their rows are.
-- The search index of a secondary is empty until it is promoted (phase 3 runs the catch-up).
-- Epochs are recorded but not enforced: no fencing before phase 3.
+- The search index of a secondary is empty until it is promoted; the catch-up runs then
+  (phase 3).
+
+## Phase 3 findings
+
+**Done.** `homespace-ctl cluster promote | switchover | rejoin`, epochs and fencing. Tested in
+`db` (fence, promote, demote on both backends), in `cluster` over HTTP (switchover; failover with
+an old primary that kept writing, its rejoin and Lost & Found), and by hand with two server
+processes: a switchover under 60 concurrent uploads lost none of the 11 that were accepted, and a
+failover saved the old primary's late file to Lost & Found.
+
+- **Members** (`cluster_members`, replicated): every instance, the primary included, has a row
+  with its token hash and URL. A secondary reports its URL when it signs in. Because the table
+  replicates, a promoted secondary already knows every token: the others sign in to it with the
+  token they have. How far each secondary got moved to `cluster_progress` (local), since it
+  changes with every request and must not wake the log. `cluster_peers` is gone.
+- **Epochs** (`cluster_epochs`, replicated): `init` writes epoch 1 from seq 1; `promote` writes
+  the next epoch from the secondary's applied seq + 1, as the first entry of its new log. The log
+  continues the seq numbering, so `node_changes` cursors and log positions stay valid.
+- **Fencing is in the database.** `replication_position.fenced` makes the capture trigger raise,
+  so a fenced primary commits no change to a replicated table, whatever the request guard's cached
+  role says. On Postgres the fence takes the position row lock that every commit takes, so the
+  seq it returns is final. The error reaches clients as `503 not-primary` (`DbError::Fenced`,
+  recognised in the API's error response). The guard closes a fenced primary like a secondary.
+- **Sentinel** (`cluster/src/sentinel.rs`): every 5 s each instance asks the others for
+  `/internal/cluster/status` with its own token. A primary that sees a newer epoch fences itself;
+  if its last seq is before the next epoch's `first_seq` (it wrote nothing the new primary lacks)
+  and its secondaries have all it wrote, it becomes a secondary of the new primary from that seq.
+  A secondary whose primary was replaced moves to the new one: from its applied seq if that is
+  before the promotion point, otherwise from a snapshot; it first drains a fenced old primary that
+  still has entries for it. Requests also carry `x-homespace-epoch`, so a primary that hears of a
+  newer epoch fences at once. The decisions are a pure function (`judge`) with unit tests.
+- **Switchover** runs on the target secondary: `POST /internal/cluster/handover` fences the
+  primary and returns its last seq; the secondary waits until it applied that seq and copied
+  every blob, then promotes. If it does not catch up in time, `POST /internal/cluster/resume`
+  unfences the primary. A batch's blobs count as pending before its rows commit, so "applied and
+  0 pending" never holds while content is missing.
+- **Promote** refuses while the primary still answers (`--force` overrides) and warns about
+  blobs not copied yet.
+- **Rejoin**: an old primary finds the current primary among the members (or `--primary URL`),
+  reads its own log from the next epoch's `first_seq`, and sends each file still present (not
+  binned) to `POST /internal/cluster/recovered`, which puts it in the owner's Lost & Found under
+  "Recovered from <name> <date>/<original path>". Then it becomes a secondary from a snapshot.
+  After any snapshot a secondary removes the blobs no row points at. `rejoin` also resyncs a
+  secondary that drifted.
+- **Search** catches up whenever an instance starts taking writes, so a promoted secondary
+  builds its index.
+
+**Not done yet:**
+
+- The `join` checks of step 2 (same secrets key, JWT secrets, OIDC settings, public URL).
+- Transfer items in flight are not copied (unchanged).
+- A cluster set up before phase 3 has no member row and no token for its primary: `leave` and
+  `init` again (there are none outside development).
+- The primary's view of a secondary's pending blobs is only as fresh as its last log request
+  (up to 25 s); the secondary's own `status` is exact.
+- Files an old primary wrote are recovered only while its log still holds them (7 days).
 
 ## Problem
 
@@ -218,10 +277,11 @@ CREATE TABLE cluster_epochs (       -- replicated: the history of promotions
 - A server is `standalone` until a cluster is set up, which is today's behaviour exactly.
 - Every log entry carries the epoch it was written in. A secondary refuses entries from an epoch
   lower than its own.
-- Promoting a node raises the epoch and records where it began. Any instance that contacts a peer
+- Promoting a node raises the epoch and records where it began. Any instance that sees a peer
   with a higher epoch, including an old primary that comes back after a failover, switches itself
   to read-only and refuses writes. This is the fencing: an old primary cannot keep accepting
-  writes once it has seen the new one.
+  writes once it has seen the new one. Every instance asks the others every 5 s, so an old
+  primary sees the new one without anyone contacting it (see [Phase 3 findings](#phase-3-findings)).
 - What a secondary does with client requests: everything answers
   `503 Service Unavailable` with problem type `not_primary` and a `Retry-After`, except
   `/health`, `/capabilities` and `/internal/cluster/*`. Clients already retry on 503; nothing
@@ -283,13 +343,13 @@ Two cases, detected from the epoch history:
 ## Switching back: planned, without loss
 
 ```
-homespace-ctl cluster switchover --to n100
+homespace-ctl cluster switchover        # on n100, the secondary that takes over
 ```
 
 1. The current primary (the Pi) turns read-only: writes answer `503 not_primary` for a few seconds.
-2. It waits until `n100` has applied the last seq and has no pending blobs.
-3. It promotes `n100` (new epoch) and becomes a secondary of it.
-4. nginx follows.
+2. `n100` waits until it has applied the last seq and has no pending blobs.
+3. `n100` promotes itself (new epoch); the Pi sees it and becomes a secondary of it.
+4. nginx is pointed at `n100`.
 
 The same command makes any secondary the primary, so with three machines any of them can take
 the role. Nothing is tied to two.
@@ -352,7 +412,7 @@ small witness (a container on the router, a VPS) could make automatic failover s
 1. ~~Replication log, triggers and codecs on Postgres; snapshot and tail to a secondary on
    Postgres; read-only secondary; `cluster init`, `add-secondary`, `join`, `status`.~~ Done.
 2. ~~SQLite secondaries (needs [sqlite.md](sqlite.md) phase 3).~~ Done, together with 1.
-3. `promote`, epochs and fencing, `switchover`, `rejoin` with Lost & Found export.
+3. ~~`promote`, epochs and fencing, `switchover`, `rejoin` with Lost & Found export.~~ Done.
 4. Admin Cluster page, nginx example, docs.
 5. Later: a witness for automatic failover.
 
@@ -363,8 +423,7 @@ small witness (a container on the router, a VPS) could make automatic failover s
 3. ~~**Lag.**~~ Decided: asynchronous.
 4. ~~**Writes the old primary made after the failover point.**~~ Decided: files to Lost & Found,
    the rest dropped.
-5. **nginx.** Where does it run? If it is on the N100, it fails with it; then either it moves to
-   the router or a third box, or both machines run one and DNS or a floating IP (keepalived)
-   switches between them.
+5. ~~**nginx.**~~ Decided: nothing depends on it. It points at one instance at a time and is
+   repointed (or moved, even to the Pi) by hand after a promotion.
 6. ~~**Secondaries for reading.**~~ Decided: closed to clients.
 7. ~~**Login throttling.**~~ Decided: per instance.

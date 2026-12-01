@@ -1,4 +1,6 @@
-//! The primary's end: what a secondary asks for under `/internal/cluster`.
+//! What the other instances ask for under `/internal/cluster`: a secondary its primary for the
+//! log, a snapshot and blobs; any instance any other for its status; a new primary its
+//! predecessor to hand over; an old primary the new one to take its unreplicated files.
 
 use std::time::{Duration, Instant};
 
@@ -8,23 +10,28 @@ use axum::{
     extract::{FromRequestParts, Path, Query, State},
     http::{HeaderMap, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use bytes::Bytes;
+use futures_util::TryStreamExt;
+use time::OffsetDateTime;
 use tokio::sync::mpsc;
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
 use db::{
-    Db, DbError,
-    replication::{Peer, Role, SnapshotPart},
+    Db, DbError, NodeId, NodeKind, UserId,
+    replication::{ClusterState, Member, Role, SnapshotPart},
 };
-use files::BlobStore;
+use files::{Actor, BodyError, FileServices, FilesError, NewFile};
 
 use crate::{
     ClusterRole, VERSION,
     token::token_hash,
-    wire::{self, Hello, LogBatch, LogQuery, MAX_WAIT_SECS},
+    wire::{
+        self, EpochStart, Handover, Hello, HelloQuery, LogBatch, LogQuery, MAX_WAIT_SECS,
+        RecoveredQuery, Status,
+    },
 };
 
 const BATCH_ENTRIES: i64 = 500;
@@ -34,7 +41,7 @@ const SNAPSHOT_BUFFER: usize = 256;
 #[derive(Clone, Debug)]
 pub struct ClusterServer {
     pub db: Db,
-    pub store: BlobStore,
+    pub files: FileServices,
     pub role: ClusterRole,
 }
 
@@ -44,6 +51,10 @@ pub fn routes(server: ClusterServer) -> Router {
         .route(wire::LOG, get(log))
         .route(wire::SNAPSHOT, get(snapshot))
         .route(&format!("{}/{{blob_id}}", wire::BLOBS), get(blob))
+        .route(wire::STATUS, get(status))
+        .route(wire::HANDOVER, post(handover))
+        .route(wire::RESUME, post(resume))
+        .route(wire::RECOVERED, post(recovered))
         .with_state(server)
 }
 
@@ -51,9 +62,11 @@ pub fn routes(server: ClusterServer) -> Router {
 pub enum ServeError {
     #[error("this instance is not a primary")]
     NotPrimary,
+    #[error("this instance is not taking writes")]
+    Fenced,
     #[error("the cluster token is missing or unknown")]
     Unauthorized,
-    #[error("this primary runs version {VERSION}, the secondary {0}: upgrade both to the same")]
+    #[error("this instance runs version {VERSION}, the other {0}: upgrade both to the same")]
     VersionMismatch(String),
     #[error("the secondary is further than the primary's log: it has to rejoin")]
     Ahead,
@@ -61,22 +74,27 @@ pub enum ServeError {
     Stale,
     #[error("not found")]
     NotFound,
+    #[error("{0}")]
+    Refused(FilesError),
     #[error("database error: {0}")]
     Db(#[from] DbError),
+    #[error("storage error: {0}")]
+    Files(#[from] FilesError),
     #[error("storage error: {0}")]
     Io(#[from] std::io::Error),
 }
 
 impl IntoResponse for ServeError {
     fn into_response(self) -> Response {
-        let status = match self {
-            Self::NotPrimary => StatusCode::SERVICE_UNAVAILABLE,
+        let status = match &self {
+            Self::NotPrimary | Self::Fenced => StatusCode::SERVICE_UNAVAILABLE,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::VersionMismatch(_) | Self::Ahead => StatusCode::CONFLICT,
             Self::Stale => StatusCode::GONE,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::Db(_) | Self::Io(_) => {
-                tracing::error!(error = %self, "serving a secondary failed");
+            Self::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::Db(_) | Self::Files(_) | Self::Io(_) => {
+                tracing::error!(error = %self, "answering another instance failed");
                 StatusCode::INTERNAL_SERVER_ERROR
             }
         };
@@ -84,8 +102,54 @@ impl IntoResponse for ServeError {
     }
 }
 
-/// A request from a registered secondary running this version, to an instance that is primary.
-struct Secondary(Peer);
+/// A request from a member of the cluster running this version.
+struct Peer(Member, ClusterState);
+
+impl FromRequestParts<ClusterServer> for Peer {
+    type Rejection = ServeError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        server: &ClusterServer,
+    ) -> Result<Self, ServeError> {
+        let token = bearer(&parts.headers).ok_or(ServeError::Unauthorized)?;
+        let member = server
+            .db
+            .member_by_token(&token_hash(token))
+            .await?
+            .ok_or(ServeError::Unauthorized)?;
+        let version = header_str(&parts.headers, wire::VERSION_HEADER).unwrap_or_default();
+        if version != VERSION {
+            return Err(ServeError::VersionMismatch(version.to_owned()));
+        }
+        // The database, not the cached role: `homespace-ctl` may have changed it a moment ago.
+        let state = server
+            .db
+            .cluster_state()
+            .await?
+            .ok_or(ServeError::NotPrimary)?;
+        let theirs = header_str(&parts.headers, wire::EPOCH_HEADER)
+            .and_then(|epoch| epoch.parse::<i64>().ok());
+        if let Some(theirs) = theirs
+            && theirs > state.epoch
+            && state.writes()
+        {
+            server.db.fence().await?;
+            tracing::error!(
+                theirs,
+                ours = state.epoch,
+                member = %member.name,
+                "another instance knows a newer epoch: this one stopped taking writes"
+            );
+            return Err(ServeError::Fenced);
+        }
+        Ok(Self(member, state))
+    }
+}
+
+/// A request from a member to this instance while it is primary, fenced or not: a fenced
+/// primary still hands out what it wrote.
+struct Secondary(Member, ClusterState);
 
 impl FromRequestParts<ClusterServer> for Secondary {
     type Rejection = ServeError;
@@ -94,66 +158,56 @@ impl FromRequestParts<ClusterServer> for Secondary {
         parts: &mut Parts,
         server: &ClusterServer,
     ) -> Result<Self, ServeError> {
-        let token = bearer(&parts.headers).ok_or(ServeError::Unauthorized)?;
-        let peer = server
-            .db
-            .peer_by_token(&token_hash(token))
-            .await?
-            .ok_or(ServeError::Unauthorized)?;
-        // The database, not the cached role: `cluster init` may have run a moment ago.
-        let role = server.db.cluster_state().await?.map(|state| state.role);
-        if role != Some(Role::Primary) {
+        let Peer(member, state) = Peer::from_request_parts(parts, server).await?;
+        if state.role != Role::Primary {
             return Err(ServeError::NotPrimary);
         }
-        let version = parts
-            .headers
-            .get(wire::VERSION_HEADER)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default();
-        if version != VERSION {
-            return Err(ServeError::VersionMismatch(version.to_owned()));
-        }
-        Ok(Self(peer))
+        Ok(Self(member, state))
     }
 }
 
+fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name)?.to_str().ok()
+}
+
 fn bearer(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(header::AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
+    header_str(headers, header::AUTHORIZATION.as_str())?.strip_prefix("Bearer ")
 }
 
 async fn hello(
     State(server): State<ClusterServer>,
-    Secondary(peer): Secondary,
+    Secondary(member, state): Secondary,
+    Query(query): Query<HelloQuery>,
 ) -> Result<Json<Hello>, ServeError> {
-    let state = server
-        .db
-        .cluster_state()
-        .await?
-        .ok_or(ServeError::NotPrimary)?;
     let head = server.db.log_position().await?.map_or(0, |head| head.seq);
-    server.db.touch_peer(peer.id, None, None, VERSION).await?;
+    server
+        .db
+        .touch_member(member.id, None, None, VERSION)
+        .await?;
+    if let Some(url) = &query.url
+        && state.writes()
+    {
+        server.db.set_member_url(member.id, url).await?;
+    }
     Ok(Json(Hello {
         version: VERSION.to_owned(),
         name: state.name,
         instance_id: state.instance_id,
         epoch: state.epoch,
         head,
-        peer: peer.name,
+        peer: member.name,
+        member_id: member.id,
     }))
 }
 
 async fn log(
     State(server): State<ClusterServer>,
-    Secondary(peer): Secondary,
+    Secondary(member, _): Secondary,
     Query(query): Query<LogQuery>,
 ) -> Result<Json<LogBatch>, ServeError> {
     server
         .db
-        .touch_peer(peer.id, Some(query.after), query.pending_blobs, VERSION)
+        .touch_member(member.id, Some(query.after), query.pending_blobs, VERSION)
         .await?;
     let head = server
         .db
@@ -174,12 +228,12 @@ async fn log(
     loop {
         let entries = server.db.log_entries(query.after, BATCH_ENTRIES).await?;
         if !entries.is_empty() || Instant::now() >= deadline {
-            let head = server
-                .db
-                .log_position()
-                .await?
-                .map_or(head.seq, |head| head.seq);
-            return Ok(Json(LogBatch { entries, head }));
+            let head = server.db.log_position().await?.unwrap_or(head);
+            return Ok(Json(LogBatch {
+                entries,
+                head: head.seq,
+                epoch: head.epoch,
+            }));
         }
         tokio::time::sleep(POLL).await;
     }
@@ -187,9 +241,9 @@ async fn log(
 
 async fn snapshot(
     State(server): State<ClusterServer>,
-    Secondary(peer): Secondary,
+    Secondary(member, _): Secondary,
 ) -> Result<Response, ServeError> {
-    tracing::info!(secondary = %peer.name, "sending a snapshot");
+    tracing::info!(secondary = %member.name, "sending a snapshot");
     let (lines, received) = mpsc::channel::<Result<Bytes, std::io::Error>>(SNAPSHOT_BUFFER);
     let db = server.db.clone();
     tokio::spawn(async move {
@@ -234,7 +288,7 @@ fn snapshot_line(part: SnapshotPart) -> Bytes {
 
 async fn blob(
     State(server): State<ClusterServer>,
-    Secondary(_): Secondary,
+    Secondary(..): Secondary,
     Path(blob_id): Path<Uuid>,
 ) -> Result<Response, ServeError> {
     let content = server
@@ -242,7 +296,12 @@ async fn blob(
         .blob_content(blob_id)
         .await?
         .ok_or(ServeError::NotFound)?;
-    let file = match server.store.open_blob(content.owner_id, blob_id).await {
+    let file = match server
+        .files
+        .store()
+        .open_blob(content.owner_id, blob_id)
+        .await
+    {
         Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             return Err(ServeError::NotFound);
@@ -254,4 +313,148 @@ async fn blob(
         Body::from_stream(ReaderStream::new(file)),
     )
         .into_response())
+}
+
+async fn status(
+    State(server): State<ClusterServer>,
+    Peer(_, state): Peer,
+) -> Result<Json<Status>, ServeError> {
+    let head = match state.role {
+        Role::Primary => server.db.log_position().await?.map(|head| head.seq),
+        Role::Secondary => state.applied_seq,
+    };
+    let epochs = server
+        .db
+        .epochs()
+        .await?
+        .into_iter()
+        .map(|epoch| EpochStart {
+            epoch: epoch.epoch,
+            first_seq: epoch.first_seq,
+        })
+        .collect();
+    Ok(Json(Status {
+        member_id: state.member_id,
+        name: state.name,
+        role: state.role.as_str().to_owned(),
+        fenced: state.fenced,
+        epoch: state.epoch,
+        head,
+        url: state.url,
+        primary_url: state.primary_url,
+        epochs,
+    }))
+}
+
+/// Stops taking writes so the asking secondary can take over; answers with the last seq once
+/// every commit under way is in the log.
+async fn handover(
+    State(server): State<ClusterServer>,
+    Secondary(member, state): Secondary,
+) -> Result<Json<Handover>, ServeError> {
+    let head = server.db.fence().await?;
+    tracing::warn!(to = %member.name, head, "handing over: this primary takes no more writes");
+    Ok(Json(Handover {
+        head,
+        epoch: state.epoch,
+    }))
+}
+
+async fn resume(
+    State(server): State<ClusterServer>,
+    Secondary(member, state): Secondary,
+) -> Result<StatusCode, ServeError> {
+    let newer = server
+        .db
+        .epochs()
+        .await?
+        .iter()
+        .any(|epoch| epoch.epoch > state.epoch);
+    if newer {
+        return Err(ServeError::Fenced);
+    }
+    server.db.unfence().await?;
+    tracing::warn!(by = %member.name, "the handover was called off: taking writes again");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Takes a file an old primary wrote after it was replaced, into its owner's Lost & Found.
+async fn recovered(
+    State(server): State<ClusterServer>,
+    Secondary(member, state): Secondary,
+    Query(query): Query<RecoveredQuery>,
+    body: Body,
+) -> Result<StatusCode, ServeError> {
+    if !state.writes() {
+        return Err(ServeError::Fenced);
+    }
+    let owner = UserId(query.owner);
+    let mut parts = query.path.split('/').collect::<Vec<_>>();
+    let name = parts
+        .pop()
+        .filter(|name| !name.is_empty())
+        .ok_or(ServeError::NotFound)?;
+    let folders = match server.db.special_folders(owner).await {
+        Ok(folders) => folders,
+        Err(DbError::NotFound) => return Err(ServeError::NotFound),
+        Err(err) => return Err(err.into()),
+    };
+    let mut parent = folders.lost_and_found_id;
+    for folder in parts {
+        parent = folder_in(&server.files, owner, parent, folder).await?;
+    }
+    let modified_at = query
+        .modified_at
+        .and_then(|at| OffsetDateTime::from_unix_timestamp(at).ok());
+    let body = body.into_data_stream().map_err(|_| BodyError::Interrupted);
+    let file = NewFile {
+        parent: Some(parent),
+        name,
+        content_type: None,
+        modified_at,
+    };
+    match server
+        .files
+        .nodes
+        .upload(Actor::user(owner), file, body)
+        .await
+    {
+        Ok(_) => {}
+        Err(
+            err @ (FilesError::QuotaExceeded { .. }
+            | FilesError::TooLarge { .. }
+            | FilesError::Conflict
+            | FilesError::InvalidName),
+        ) => return Err(ServeError::Refused(err)),
+        Err(err) => return Err(err.into()),
+    }
+    tracing::info!(from = %member.name, %owner, path = %query.path, "took a recovered file");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The folder `name` in `parent`, made if it is not there.
+async fn folder_in(
+    files: &FileServices,
+    owner: UserId,
+    parent: NodeId,
+    name: &str,
+) -> Result<NodeId, ServeError> {
+    let existing = files.nodes.list(owner, Some(parent)).await?;
+    if let Some(folder) = existing
+        .iter()
+        .find(|node| node.kind == NodeKind::Folder && node.name == name)
+    {
+        return Ok(folder.id);
+    }
+    match files
+        .nodes
+        .create_folder(Actor::user(owner), Some(parent), name)
+        .await
+    {
+        Ok(folder) => Ok(folder.id),
+        Err(err @ (FilesError::Conflict | FilesError::InvalidName)) => {
+            Err(ServeError::Refused(err))
+        }
+        Err(err) => Err(err.into()),
+    }
 }

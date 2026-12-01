@@ -1,19 +1,19 @@
 //! What a secondary does: load a snapshot once, then apply the primary's log as it grows.
 
-use std::{pin::pin, time::Duration};
+use std::{collections::HashSet, pin::pin, time::Duration};
 
 use futures_util::{Stream, StreamExt};
 
 use db::{
     Db,
-    replication::{ClusterState, ReplicationSchema, Role, SnapshotLoad},
+    replication::{Applied, ClusterState, ReplicationSchema, Role, SnapshotLoad},
 };
 use files::BlobStore;
 
 use crate::{
     ClusterError,
     blobs::{self, BlobQueue, FETCHERS},
-    client::{LogReply, PrimaryClient},
+    client::{LogReply, PeerClient},
     wire::{MAX_WAIT_SECS, SnapshotLine},
 };
 
@@ -29,6 +29,16 @@ pub struct Follower {
     queue: BlobQueue,
 }
 
+/// What the follower remembers between steps.
+#[derive(Default)]
+struct Session {
+    schema: Option<ReplicationSchema>,
+    /// Whether the blobs missing on disk were queued since this process started.
+    scanned: bool,
+    /// The primary this secondary last told where it is reached.
+    announced: Option<String>,
+}
+
 impl Follower {
     /// Follows the primary whenever this instance is a secondary, until the process ends.
     pub fn spawn(db: Db, store: BlobStore) {
@@ -41,14 +51,13 @@ impl Follower {
     }
 
     async fn run(self) {
-        let mut schema = None;
-        let mut scanned = false;
+        let mut session = Session::default();
         loop {
             let Some(state) = self.secondary_state().await else {
-                scanned = false;
+                session = Session::default();
                 continue;
             };
-            let step = self.step(&state, &mut schema, &mut scanned).await;
+            let step = self.step(&state, &mut session).await;
             self.record(step).await;
         }
     }
@@ -81,35 +90,35 @@ impl Follower {
         }
     }
 
-    async fn step(
-        &self,
-        state: &ClusterState,
-        schema: &mut Option<ReplicationSchema>,
-        scanned: &mut bool,
-    ) -> Result<(), ClusterError> {
+    async fn step(&self, state: &ClusterState, session: &mut Session) -> Result<(), ClusterError> {
         let (Some(url), Some(token)) = (&state.primary_url, &state.token) else {
             return Err(ClusterError::Invalid(
                 "a secondary without a primary".to_owned(),
             ));
         };
-        let client = PrimaryClient::new(url, token)?;
-        if schema.is_none() {
-            *schema = Some(self.db.replication_schema().await?);
+        let client = PeerClient::new(url, token)?.at_epoch(state.epoch);
+        if session.announced.as_deref() != Some(url.as_str()) {
+            client.hello(state.url.as_deref()).await?;
+            session.announced = Some(url.clone());
         }
-        let schema = schema
+        if session.schema.is_none() {
+            session.schema = Some(self.db.replication_schema().await?);
+        }
+        let schema = session
+            .schema
             .as_ref()
             .ok_or(ClusterError::Invalid(String::new()))?;
         match state.applied_seq {
             None => {
                 self.load_snapshot(&client, schema).await?;
-                *scanned = true;
+                session.scanned = true;
             }
             Some(applied) => {
-                if !*scanned {
+                if !session.scanned {
                     self.queue_missing_blobs().await?;
-                    *scanned = true;
+                    session.scanned = true;
                 }
-                self.follow(&client, schema, applied).await?;
+                self.follow(&client, schema, state.epoch, applied).await?;
             }
         }
         Ok(())
@@ -117,8 +126,9 @@ impl Follower {
 
     async fn follow(
         &self,
-        client: &PrimaryClient,
+        client: &PeerClient,
         schema: &ReplicationSchema,
+        epoch: i64,
         applied: i64,
     ) -> Result<(), ClusterError> {
         let pending = self.queue.pending();
@@ -131,32 +141,66 @@ impl Follower {
                 return Ok(());
             }
         };
+        if batch.epoch < epoch {
+            return Err(ClusterError::OlderEpoch {
+                url: client.url().to_owned(),
+                epoch: batch.epoch,
+                known: epoch,
+            });
+        }
         if batch.entries.is_empty() {
             return Ok(());
         }
-        let applied = self.db.apply_log(schema, &batch.entries).await?;
-        blobs::queue_missing(&self.store, &self.queue, applied.fetch).await?;
-        blobs::release(&self.db, &self.store, &applied.released).await?;
+        let blobs = Applied::of(&batch.entries)?;
+        let missing = blobs::missing(&self.store, blobs.fetch).await?;
+        let reserved = missing.len();
+        self.queue.reserve(reserved);
+        if let Err(err) = self.db.set_pending_blobs(self.queue.pending()).await {
+            self.queue.unreserve(reserved);
+            return Err(err.into());
+        }
+        if let Err(err) = self.db.apply_log(schema, &batch.entries).await {
+            self.queue.unreserve(reserved);
+            return Err(err.into());
+        }
+        self.queue.push_reserved(missing);
+        blobs::release(&self.db, &self.store, &blobs.released).await?;
         Ok(())
     }
 
     async fn load_snapshot(
         &self,
-        client: &PrimaryClient,
+        client: &PeerClient,
         schema: &ReplicationSchema,
     ) -> Result<(), ClusterError> {
         tracing::info!("loading a snapshot of the primary");
-        let mut lines = pin!(client.snapshot().await?);
-        let Some(SnapshotLine::Start { seq, epoch }) = lines.next().await.transpose()? else {
-            return Err(ClusterError::Invalid(
-                "the snapshot does not start with its position".to_owned(),
-            ));
-        };
-        let mut load = self.db.begin_snapshot_load(schema).await?;
-        let rows = load_rows(&mut lines, &mut load).await?;
-        load.finish(seq, epoch).await?;
+        let (seq, rows) = load(&self.db, client, schema).await?;
         tracing::info!(seq, rows, "loaded the primary's snapshot");
+        self.remove_unreferenced_blobs().await?;
         self.queue_missing_blobs().await
+    }
+
+    /// Content no row points at after a snapshot: what an instance that rejoins had of its own,
+    /// or what was deleted while a stale secondary was away.
+    async fn remove_unreferenced_blobs(&self) -> Result<(), ClusterError> {
+        let referenced = self
+            .db
+            .referenced_blobs()
+            .await?
+            .into_iter()
+            .map(|blob| blob.blob_id)
+            .collect::<HashSet<_>>();
+        let mut removed = 0usize;
+        for (owner, blob_id) in self.store.blob_ids().await? {
+            if !referenced.contains(&blob_id) {
+                self.store.remove(owner, blob_id).await?;
+                removed += 1;
+            }
+        }
+        if removed > 0 {
+            tracing::info!(removed, "removed content the primary does not have");
+        }
+        Ok(())
     }
 
     async fn queue_missing_blobs(&self) -> Result<(), ClusterError> {
@@ -166,6 +210,33 @@ impl Follower {
             tracing::info!(missing, "copying content from the primary");
         }
         Ok(())
+    }
+}
+
+/// Replaces every replicated row with the primary's snapshot; returns its seq and row count.
+async fn load(
+    db: &Db,
+    client: &PeerClient,
+    schema: &ReplicationSchema,
+) -> Result<(i64, u64), ClusterError> {
+    let mut lines = pin!(client.snapshot().await?);
+    let (seq, epoch) = start_of(&mut lines).await?;
+    let mut load = db.begin_snapshot_load(schema).await?;
+    let rows = load_rows(&mut lines, &mut load).await?;
+    load.finish(seq, epoch).await?;
+    Ok((seq, rows))
+}
+
+/// The snapshot's position, its first line.
+async fn start_of<S>(lines: &mut S) -> Result<(i64, i64), ClusterError>
+where
+    S: Stream<Item = Result<SnapshotLine, ClusterError>> + Unpin,
+{
+    match lines.next().await.transpose()? {
+        Some(SnapshotLine::Start { seq, epoch }) => Ok((seq, epoch)),
+        _ => Err(ClusterError::Invalid(
+            "the snapshot does not start with its position".to_owned(),
+        )),
     }
 }
 

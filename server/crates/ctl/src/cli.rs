@@ -47,6 +47,9 @@ pub enum ClusterCommand {
         /// What to call this instance, such as "n100".
         #[arg(long)]
         name: String,
+        /// This server's address as the other instances reach it, such as http://n100.lan:8080.
+        #[arg(long)]
+        url: String,
     },
     /// On the primary: register a secondary and print the token it joins with.
     AddSecondary {
@@ -58,18 +61,53 @@ pub enum ClusterCommand {
         #[arg(long)]
         name: String,
     },
-    /// On a new, empty server: become a secondary of the primary at URL.
+    /// On a new, empty server: become a secondary of the primary at PRIMARY_URL.
     Join {
-        /// The primary's address as this server reaches it, such as https://n100.lan:8080.
-        url: String,
+        /// The primary's address as this server reaches it, such as http://n100.lan:8080.
+        primary_url: String,
         /// The token `cluster add-secondary` printed on the primary.
         #[arg(long, env = "HOMESPACE_CLUSTER_TOKEN", hide_env_values = true)]
         token: String,
         #[arg(long)]
         name: String,
+        /// This server's address as the other instances reach it, such as http://pi.lan:8080.
+        #[arg(long)]
+        url: String,
     },
-    /// Show this instance's role and how far the secondaries are.
+    /// Show this instance's role, the other instances and how far they are.
     Status,
+    /// On a secondary whose primary is gone: make it the primary. Writes the old primary made
+    /// after this secondary's last applied change are not on it.
+    Promote {
+        #[arg(long)]
+        yes: bool,
+        /// Promote even though the primary still answers.
+        #[arg(long)]
+        force: bool,
+    },
+    /// On a secondary: make it the primary without losing a write. The primary stops taking
+    /// writes for a few seconds, this one catches up, and the old primary follows it.
+    Switchover {
+        /// How long to wait for this secondary to catch up before calling it off.
+        #[arg(long, default_value_t = 120)]
+        timeout_secs: u64,
+    },
+    /// On an old primary that was replaced, or a secondary that drifted: copy everything from
+    /// the current primary again. An old primary first sends the files it wrote after it was
+    /// replaced to their owners' Lost & Found on the new one.
+    Rejoin {
+        /// The current primary's address; found among the other instances when left out.
+        #[arg(long)]
+        primary: Option<String>,
+        /// A token `cluster add-secondary` printed on the primary; this instance's own when
+        /// left out.
+        #[arg(long, env = "HOMESPACE_CLUSTER_TOKEN", hide_env_values = true)]
+        token: Option<String>,
+        #[arg(long, env = "HOMESPACE_STORAGE_ROOT", default_value = "./data")]
+        storage_root: PathBuf,
+        #[arg(long)]
+        yes: bool,
+    },
     /// Make this instance standalone again. Its data stays; it stops capturing or following.
     Leave {
         #[arg(long)]

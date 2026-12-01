@@ -31,6 +31,9 @@ pub(crate) const REPLICATED: &[&str] = &[
     "vaults",
     "vault_unlockers",
     "protected_folders",
+    // The cluster itself: who is in it and its promotions, so a new primary knows both.
+    "cluster_members",
+    "cluster_epochs",
 ];
 
 /// Kept by each instance for itself.
@@ -40,7 +43,7 @@ pub(crate) const LOCAL: &[&str] = &[
     "replication_log",
     "replication_position",
     "cluster_state",
-    "cluster_peers",
+    "cluster_progress",
     // Each instance indexes its own copy.
     "search_entries",
     "search_fts",

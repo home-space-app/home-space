@@ -1,6 +1,7 @@
 //! A secondary keeps a copy of the primary and takes no requests of its own
 //! (docs/todo/replication.md): every client request is answered with `503 not-primary`, so a
-//! proxy with both instances as upstreams moves on to the primary.
+//! proxy with both instances as upstreams moves on to the primary. So does a fenced primary,
+//! which is handing over or was replaced.
 
 use axum::{
     extract::Request,
@@ -16,7 +17,7 @@ use crate::ApiError;
 const OPEN_ON_SECONDARY: [&str; 2] = ["/health", "/capabilities"];
 
 pub async fn closed(role: ClusterRole, request: Request, next: Next) -> Response {
-    if role.is_secondary() && !open(request.uri().path()) {
+    if !role.writes() && !open(request.uri().path()) {
         return ApiError::NotPrimary.into_response();
     }
     next.run(request).await
