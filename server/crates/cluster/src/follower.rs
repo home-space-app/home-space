@@ -5,7 +5,7 @@ use std::{collections::HashSet, pin::pin, time::Duration};
 use futures_util::{Stream, StreamExt};
 
 use db::{
-    Db,
+    Db, TenantId,
     replication::{Applied, ClusterState, ReplicationSchema, Role, SnapshotLoad},
 };
 use files::BlobStore;
@@ -14,6 +14,7 @@ use crate::{
     ClusterError,
     blobs::{self, BlobQueue, FETCHERS},
     client::{LogReply, PeerClient},
+    settings::{SharedConfig, SharedSettings, differences},
     wire::{MAX_WAIT_SECS, SnapshotLine},
 };
 
@@ -27,6 +28,7 @@ pub struct Follower {
     db: Db,
     store: BlobStore,
     queue: BlobQueue,
+    settings: SharedSettings,
 }
 
 /// What the follower remembers between steps.
@@ -40,13 +42,19 @@ struct Session {
 }
 
 impl Follower {
-    /// Follows the primary whenever this instance is a secondary, until the process ends.
-    pub fn spawn(db: Db, store: BlobStore) {
+    /// Follows the primary whenever this instance is a secondary, until the process ends. It
+    /// takes nothing from a primary whose `settings` differ from this instance's.
+    pub fn spawn(db: Db, store: BlobStore, settings: SharedSettings) {
         let queue = BlobQueue::default();
         for _ in 0..FETCHERS {
             tokio::spawn(blobs::fetch(db.clone(), store.clone(), queue.clone()));
         }
-        let follower = Self { db, store, queue };
+        let follower = Self {
+            db,
+            store,
+            queue,
+            settings,
+        };
         tokio::spawn(follower.run());
     }
 
@@ -98,7 +106,8 @@ impl Follower {
         };
         let client = PeerClient::new(url, token)?.at_epoch(state.epoch);
         if session.announced.as_deref() != Some(url.as_str()) {
-            client.hello(state.url.as_deref()).await?;
+            let hello = client.hello(state.url.as_deref()).await?;
+            self.check_settings(&hello.config).await?;
             session.announced = Some(url.clone());
         }
         if session.schema.is_none() {
@@ -122,6 +131,25 @@ impl Follower {
             }
         }
         Ok(())
+    }
+
+    /// Refuses a primary whose shared configuration differs from this instance's.
+    async fn check_settings(&self, primary: &SharedConfig) -> Result<(), ClusterError> {
+        let tenants = primary
+            .tenants
+            .iter()
+            .map(|checks| TenantId(checks.tenant))
+            .collect();
+        let own = self.settings.shared(tenants).await;
+        let found = differences(primary, &own);
+        if found.is_empty() {
+            return Ok(());
+        }
+        Err(ClusterError::Invalid(format!(
+            "this instance's configuration differs from the primary's, so it takes nothing from \
+             it: {}. Set the same values as on the primary and restart this server",
+            found.join("; ")
+        )))
     }
 
     async fn follow(

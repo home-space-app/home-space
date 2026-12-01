@@ -86,7 +86,8 @@ everything: accounts, files, versions, shares, sessions. The **primary** takes a
 homespace-ctl cluster init --name n100 --url http://n100.lan:8080
 homespace-ctl cluster add-secondary --name pi        # prints the join command with a token
 
-# on the secondary: a fresh install, same version, same HOMESPACE_SECRETS_KEY and JWT secret
+# on the secondary: a fresh install, same version, same HOMESPACE_SECRETS_KEY, JWT secret,
+# single sign-on settings and HOMESPACE_PUBLIC_URL (per tenant)
 homespace-ctl cluster join http://n100.lan:8080 --name pi --url http://pi.lan:8080 --token …
 homespace-ctl cluster status                          # on either: role, epoch, lag, the others
 ```
@@ -105,7 +106,17 @@ Moving the primary role:
   the new primary (in "Recovered from n100 <date>"), then copies everything from it again.
 
 Then point the proxy at the new primary. Nothing depends on where the proxy runs: it only needs
-to send clients to one instance, and every other instance answers `503 not-primary`.
+to send clients to one instance, and every other instance answers `503 not-primary`. Or list
+every instance in nginx and let the 503 move traffic by itself:
+[docs/nginx/cluster.conf](docs/nginx/cluster.conf). An instance that stops taking writes closes
+its WebSockets, so clients reconnect to the new primary.
+
+- A secondary compares its secrets key, JWT secret, single sign-on settings and public URL with
+  the primary's (as SHA-256 fingerprints) each time it signs in, and copies nothing while one
+  differs; `cluster status` names the setting. A promoted secondary with other keys would sign
+  everyone out or fail to open authenticator apps.
+- The admin page (Server status) shows the cluster on the primary: each secondary's address,
+  how many changes and files it still has to copy, and when it last asked for changes.
 
 - The instances reach each other's server port directly (`/internal/cluster/*`, signed in with
   their tokens) and ask each other for their epoch every 5 s; put them on a private network or

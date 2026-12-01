@@ -119,6 +119,13 @@ impl TenantSettings {
     }
 
     pub fn secrets_key(&self) -> Result<Option<auth::SecretBox>> {
+        Ok(self
+            .secrets_key_value()?
+            .map(|key| auth::SecretBox::new(&key)))
+    }
+
+    /// The secrets key as configured, once it passed the checks.
+    pub fn secrets_key_value(&self) -> Result<Option<String>> {
         let Some(current) = value_or_file(
             &self.var("HOMESPACE_SECRETS_KEY"),
             self.secrets_key.as_deref(),
@@ -144,7 +151,7 @@ impl TenantSettings {
              secrets",
             self.var("HOMESPACE_SECRETS_KEY")
         );
-        Ok(Some(auth::SecretBox::new(&current)))
+        Ok(Some(current))
     }
 
     pub fn jwt_secret(&self) -> Result<Vec<u8>> {

@@ -64,3 +64,39 @@ async fn a_write_that_reaches_a_fenced_primary_is_answered_with_not_primary(db: 
     assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(refused.json()["type"], "/api/v1/problems/not-primary");
 }
+
+#[db::test]
+async fn the_admin_status_lists_the_instances_of_a_cluster(db: Db) {
+    let app: TestApp = setup(db.clone()).await;
+    let admin = app.user_token("alice").await;
+    let user = db
+        .find_user_by_username(db::TenantId::DEFAULT, "alice")
+        .await
+        .expect("lookup")
+        .expect("alice");
+    db.set_admin(user.id, true).await.expect("admin");
+
+    let standalone = app.get("/api/v1/admin/status", &admin).await.json();
+    assert!(standalone["cluster"].is_null(), "{standalone}");
+
+    db.init_primary(db::replication::NewPrimary {
+        name: "n100",
+        url: "http://n100.lan",
+        token: "own",
+        token_hash: b"own-hash",
+    })
+    .await
+    .expect("init");
+    db.add_member("pi", b"pi-hash").await.expect("pi");
+    let primary = app.with_role(Some(Role::Primary));
+    let status = primary.get("/api/v1/admin/status", &admin).await.json();
+    let cluster = &status["cluster"];
+    assert_eq!(cluster["name"], "n100");
+    assert_eq!(cluster["role"], "primary");
+    assert_eq!(cluster["epoch"], 1);
+    assert_eq!(cluster["fenced"], false);
+    let instances = cluster["instances"].as_array().expect("instances");
+    assert_eq!(instances.len(), 1, "{cluster}");
+    assert_eq!(instances[0]["name"], "pi");
+    assert!(instances[0]["last_seen_at"].is_null());
+}

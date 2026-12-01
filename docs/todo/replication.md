@@ -19,9 +19,10 @@
 > primary today but may move to a third machine or the Pi; at any time it points at one instance,
 > and the operator repoints it after a promotion. Every other instance answers `503 not-primary`.
 >
-> **Status (2026-12-01):** phases 0 to 3 done, see [Phase 0 findings](#phase-0-findings),
-> [Phases 1 and 2 findings](#phases-1-and-2-findings) and [Phase 3 findings](#phase-3-findings).
-> Next: phase 4 (admin page, docs) and the `join` key checks.
+> **Status (2026-12-01):** phases 0 to 4 done, see [Phase 0 findings](#phase-0-findings),
+> [Phases 1 and 2 findings](#phases-1-and-2-findings), [Phase 3 findings](#phase-3-findings) and
+> [Phase 4 findings](#phase-4-findings). Left: transfers in flight, `content_unavailable`, and
+> phase 5 (a witness for automatic failover).
 
 ## Phase 0 findings
 
@@ -95,8 +96,8 @@ remove-secondary | join | status | leave`.
 
 **Not done yet:**
 
-- The `join` checks of step 2 (same secrets key, JWT secrets, OIDC settings, public URL).
-  `join` checks the version and that the database has no accounts.
+- ~~The `join` checks of step 2~~ (done in phase 4). `join` checks the version and that the
+  database has no accounts.
 - Transfer items in flight (`transfers/<id>/`) are not copied; their rows are.
 - The search index of a secondary is empty until it is promoted; the catch-up runs then
   (phase 3).
@@ -148,13 +149,50 @@ failover saved the old primary's late file to Lost & Found.
 
 **Not done yet:**
 
-- The `join` checks of step 2 (same secrets key, JWT secrets, OIDC settings, public URL).
+- ~~The `join` checks of step 2~~ (done in phase 4).
 - Transfer items in flight are not copied (unchanged).
 - A cluster set up before phase 3 has no member row and no token for its primary: `leave` and
   `init` again (there are none outside development).
 - The primary's view of a secondary's pending blobs is only as fresh as its last log request
   (up to 25 s); the secondary's own `status` is exact.
 - Files an old primary wrote are recovered only while its log still holds them (7 days).
+
+## Phase 4 findings
+
+**Done.** The `join` checks, the admin page, the nginx example, and WebSockets that follow the
+primary.
+
+- **Shared configuration** (`cluster/src/settings.rs`, `app/src/cluster_settings.rs`): the
+  primary's `hello` answer carries, per active tenant, SHA-256 fingerprints (salted with the tenant
+  id and the setting's name) of the secrets key, the JWT secret and the OIDC settings that decide
+  who signs in (issuer, client id and secret, required group, groups claim), the configured public
+  URL in the clear, and the tenant mode. The secondary reads the same tenants' settings from its
+  own environment and loads nothing while one differs: the follower records the error, so
+  `cluster status` says, for example, "HOMESPACE_JWT_SECRET_2 differs from the primary's". The
+  check runs each time a secondary signs in (every start and every new primary), not only at
+  `join`, because the settings live in the environment and can change on either side.
+- **Admin page**: the Server status tab gains a Cluster card when the server is in a cluster:
+  this instance's name, role, epoch and address, and per other instance its address, state (in
+  sync, catching up, out of touch after 2 minutes without a log request), changes behind, files
+  to copy and last contact. `ServerStatus.cluster` (feature `cluster`, optional, so older servers
+  simply show no card). Only the default tenant's admins see it, like the operator's other
+  details. **No buttons**: secondaries are closed to clients, so the page is only ever served by
+  the primary; a promote button would be unreachable exactly when it is needed, and a switchover
+  needs the proxy repointed anyway (unless nginx lists every instance). Both stay
+  `homespace-ctl` commands, which the card names.
+- **WebSockets** close with 1013 ("not primary") as soon as their instance stops taking writes;
+  clients reconnect, through the proxy to the new primary, and resync. Without this a client
+  would stay connected to a fenced primary and hear of no change again.
+- **nginx**: `docs/nginx/cluster.conf` lists every instance with
+  `proxy_next_upstream error timeout http_503 non_idempotent`.
+
+**Not done yet:**
+
+- Transfer items in flight are not copied (unchanged).
+- `content_unavailable`: after `promote` with blobs not copied yet, those files fail to download
+  with 500, and nothing copies them later from another instance that has them.
+- The e2e test of a desktop client syncing across a switchover.
+- A cluster set up before phase 3 needs `leave` and `init` again (unchanged).
 
 ## Problem
 
@@ -385,12 +423,10 @@ small witness (a container on the router, a VPS) could make automatic failover s
 ## Admin and API
 
 - Admin page **Cluster** (web): this instance's role and epoch, the other instances with their
-  lag in seqs and seconds, pending blobs, last contact; buttons for switchover and, on a
-  secondary whose primary is unreachable, promote (with a strong confirmation and
-  re-authentication).
+  lag in seqs, pending blobs, last contact. No buttons, see [Phase 4 findings](#phase-4-findings).
 - `features.rs` gains `CLUSTER` ("Primary and secondary instances") in `ALL`, since the admin
   API and the `not_primary` problem type are new. No client `REQUIRES` it.
-- `docs/api-errors.md` gains `not_primary` and `content_unavailable`.
+- `docs/api-errors.md` gains `not-primary` (done) and `content-unavailable` (not yet).
 - `/internal/cluster/*` (log, snapshot, blobs, epoch, handshake) is server to server, versioned
   by the server version, and refused unless the cluster secret matches.
 
@@ -413,7 +449,7 @@ small witness (a container on the router, a VPS) could make automatic failover s
    Postgres; read-only secondary; `cluster init`, `add-secondary`, `join`, `status`.~~ Done.
 2. ~~SQLite secondaries (needs [sqlite.md](sqlite.md) phase 3).~~ Done, together with 1.
 3. ~~`promote`, epochs and fencing, `switchover`, `rejoin` with Lost & Found export.~~ Done.
-4. Admin Cluster page, nginx example, docs.
+4. ~~Admin Cluster page, nginx example, docs.~~ Done, with the `join` checks.
 5. Later: a witness for automatic failover.
 
 ## Open questions

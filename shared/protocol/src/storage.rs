@@ -100,6 +100,48 @@ pub struct ServerStatus {
     pub users: Vec<UserStorage>,
     pub config: ServerConfig,
     pub database: DatabaseStatus,
+    /// Set when the server is one instance of a cluster (feature `cluster`).
+    #[serde(default)]
+    pub cluster: Option<ClusterStatus>,
+}
+
+/// This instance and the others of its cluster, as this one knows them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClusterStatus {
+    pub name: String,
+    /// `primary` or `secondary`.
+    pub role: String,
+    pub epoch: i64,
+    /// Whether this primary stopped taking writes: it is handing over, or was replaced.
+    pub fenced: bool,
+    /// The primary's last change; how far a secondary applied.
+    pub head: Option<i64>,
+    pub url: Option<String>,
+    pub instances: Vec<ClusterInstance>,
+}
+
+/// Another instance, as the primary last heard from it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClusterInstance {
+    pub name: String,
+    pub url: Option<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub last_seen_at: Option<OffsetDateTime>,
+    /// The last change it applied.
+    pub applied_seq: Option<i64>,
+    /// Files it has rows for but still copies.
+    pub pending_blobs: Option<i64>,
+    pub version: Option<String>,
+}
+
+impl ClusterStatus {
+    /// How many changes `instance` has still to apply, when this instance is the primary.
+    pub fn behind(&self, instance: &ClusterInstance) -> Option<i64> {
+        match (self.role.as_str(), self.head, instance.applied_seq) {
+            ("primary", Some(head), Some(applied)) => Some((head - applied).max(0)),
+            _ => None,
+        }
+    }
 }
 
 impl ServerStatus {
@@ -165,6 +207,7 @@ mod tests {
                 published_port: None,
                 storage: StorageBackend::Local,
             },
+            cluster: None,
             database: DatabaseStatus {
                 version: String::new(),
                 size_bytes: None,

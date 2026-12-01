@@ -66,8 +66,8 @@ pub use share::{
     UnlockShare, UpdateShare,
 };
 pub use storage::{
-    DatabaseStatus, DiskSpace, DiskStatus, OidcStatus, ServerConfig, ServerStatus, Storage,
-    StorageBackend, StorageUsage, UserStorage,
+    ClusterInstance, ClusterStatus, DatabaseStatus, DiskSpace, DiskStatus, OidcStatus,
+    ServerConfig, ServerStatus, Storage, StorageBackend, StorageUsage, UserStorage,
 };
 pub use ticket::{TicketQuery, TicketRequest, TicketResponse};
 pub use transfer::{

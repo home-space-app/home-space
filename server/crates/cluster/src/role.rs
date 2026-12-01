@@ -86,6 +86,16 @@ impl ClusterRole {
             .is_none_or(|place| place.role == Role::Primary && !place.fenced)
     }
 
+    /// Resolves once this instance stops taking writes; never while it keeps taking them.
+    pub async fn stopped_writing(&self) {
+        let mut role = self.clone();
+        while role.writes() {
+            if !role.changed().await {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+
     /// Waits until the role changes; `false` once it never will.
     pub async fn changed(&mut self) -> bool {
         self.current.changed().await.is_ok()
@@ -108,5 +118,32 @@ mod tests {
         assert!(role(place(Role::Primary, false)).writes());
         assert!(!role(place(Role::Primary, true)).writes());
         assert!(!role(place(Role::Secondary, false)).writes());
+    }
+
+    #[tokio::test]
+    async fn stopped_writing_resolves_when_the_primary_is_fenced() {
+        let primary = Place {
+            role: Role::Primary,
+            fenced: false,
+        };
+        let (sender, current) = watch::channel(Some(primary));
+        let role = ClusterRole { current };
+        let waiting = tokio::spawn({
+            let role = role.clone();
+            async move { role.stopped_writing().await }
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!waiting.is_finished());
+        sender
+            .send(Some(Place {
+                fenced: true,
+                ..primary
+            }))
+            .expect("send");
+        tokio::time::timeout(Duration::from_secs(1), waiting)
+            .await
+            .expect("resolved")
+            .expect("joined");
+        role.stopped_writing().await;
     }
 }

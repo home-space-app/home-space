@@ -8,6 +8,7 @@ mod recover;
 mod role;
 mod sentinel;
 mod serve;
+mod settings;
 mod token;
 mod transitions;
 pub mod wire;
@@ -21,6 +22,10 @@ pub use recover::{RecoveryReport, recover_files};
 pub use role::ClusterRole;
 pub use sentinel::{Sentinel, Verdict, judge};
 pub use serve::{ClusterServer, routes};
+pub use settings::{
+    Fixed, Settings, SettingsFuture, SharedConfig, SharedSettings, TenantChecks, TenantSecrets,
+    Unchecked, differences,
+};
 pub use token::{new_token, token_hash};
 pub use transitions::{Rejoined, rejoin, switchover};
 

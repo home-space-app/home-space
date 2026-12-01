@@ -7,7 +7,7 @@ use client_core::storage::{
     UserColumn, UserSort, bytes, database_summary, disk_breakdown, duration, fraction, uptime,
     usage_breakdown, users_total,
 };
-use protocol::{ErrorCode, ServerConfig, ServerStatus, StorageBackend, UserStorage};
+use protocol::{ClusterStatus, ErrorCode, ServerConfig, ServerStatus, StorageBackend, UserStorage};
 
 use super::{
     admin_users::UsersTab,
@@ -179,6 +179,112 @@ pub fn config_groups(
     ]
 }
 
+/// A secondary not heard from for this long is out of touch: it asks for changes at least every
+/// 30 seconds while it runs.
+const OUT_OF_TOUCH: Duration = Duration::minutes(2);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstanceHealth {
+    InSync,
+    CatchingUp,
+    OutOfTouch,
+}
+
+impl InstanceHealth {
+    fn label(self) -> &'static str {
+        match self {
+            Self::InSync => "In sync",
+            Self::CatchingUp => "Catching up",
+            Self::OutOfTouch => "Out of touch",
+        }
+    }
+
+    fn class(self) -> &'static str {
+        match self {
+            Self::InSync => "pill pill--success",
+            Self::CatchingUp => "pill pill--accent",
+            Self::OutOfTouch => "pill pill--danger",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstanceRow {
+    pub name: String,
+    pub address: String,
+    pub health: InstanceHealth,
+    pub progress: String,
+    pub contact: String,
+}
+
+pub fn cluster_summary(cluster: &ClusterStatus) -> String {
+    let what = match (cluster.role.as_str(), cluster.fenced) {
+        ("primary", false) => "the primary",
+        ("primary", true) => "the primary, but it stopped taking writes",
+        _ => "a secondary",
+    };
+    let at = cluster
+        .url
+        .as_deref()
+        .map(|url| format!(", reached at {url}"))
+        .unwrap_or_default();
+    format!(
+        "This instance, {}, is {what} (epoch {}){at}.",
+        cluster.name, cluster.epoch
+    )
+}
+
+pub fn instance_rows(cluster: &ClusterStatus, now: OffsetDateTime) -> Vec<InstanceRow> {
+    cluster
+        .instances
+        .iter()
+        .map(|instance| {
+            let behind = cluster.behind(instance);
+            let pending = instance.pending_blobs.unwrap_or_default();
+            let seen = instance.last_seen_at;
+            let health = match seen {
+                Some(seen) if now - seen < OUT_OF_TOUCH => {
+                    if behind == Some(0) && pending == 0 {
+                        InstanceHealth::InSync
+                    } else {
+                        InstanceHealth::CatchingUp
+                    }
+                }
+                _ => InstanceHealth::OutOfTouch,
+            };
+            let progress = match (seen, instance.applied_seq, behind) {
+                (None, _, _) => "Never connected".to_owned(),
+                (Some(_), None, _) => "Loading its first copy".to_owned(),
+                (Some(_), Some(_), Some(behind)) => {
+                    let changes = match behind {
+                        0 => "Every change applied".to_owned(),
+                        1 => "1 change behind".to_owned(),
+                        behind => format!("{behind} changes behind"),
+                    };
+                    match pending {
+                        0 => changes,
+                        1 => format!("{changes} · 1 file to copy"),
+                        pending => format!("{changes} · {pending} files to copy"),
+                    }
+                }
+                (Some(_), Some(applied), None) => format!("Applied change {applied}"),
+            };
+            let contact = match seen {
+                None => "Never".to_owned(),
+                Some(seen) if now - seen < Duration::minutes(1) => "Just now".to_owned(),
+                Some(seen) => format!("{} ago", duration(now - seen)),
+            };
+            InstanceRow {
+                name: instance.name.clone(),
+                address: instance.url.clone().unwrap_or_else(|| "Unknown".to_owned()),
+                health,
+                progress,
+                contact,
+            }
+        })
+        .collect()
+}
+
 fn now() -> OffsetDateTime {
     let nanos = (js_sys::Date::now() * 1_000_000.0) as i128;
     OffsetDateTime::from_unix_timestamp_nanos(nanos).unwrap_or(OffsetDateTime::UNIX_EPOCH)
@@ -254,6 +360,10 @@ pub fn AdminPage(auth: Auth, tab: AdminTab) -> impl IntoView {
                                 .get()
                                 .map(|status| {
                                     view! {
+                                        {status
+                                            .cluster
+                                            .clone()
+                                            .map(|cluster| view! { <ClusterCard cluster /> })}
                                         <DiskCard status=status.clone() />
                                         <UsersCard status=status.clone() me=me() />
                                         <ConfigCard status />
@@ -266,6 +376,70 @@ pub fn AdminPage(auth: Auth, tab: AdminTab) -> impl IntoView {
                 AdminTab::Users => view! { <UsersTab auth status /> }.into_any(),
             }}
         </main>
+    }
+}
+
+#[component]
+fn ClusterCard(cluster: ClusterStatus) -> impl IntoView {
+    let summary = cluster_summary(&cluster);
+    let rows = instance_rows(&cluster, now());
+    let empty = rows.is_empty();
+    view! {
+        <section class="card card--table">
+            <div class="card__head">
+                <h2 class="card__title">"Cluster"</h2>
+                <p class="card__subtitle">{summary}</p>
+            </div>
+            {if empty {
+                view! {
+                    <p class="card__note">
+                        "No other instances yet. Add a secondary with homespace-ctl cluster add-secondary."
+                    </p>
+                }
+                    .into_any()
+            } else {
+                view! {
+                    <div class="table-scroll">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>"Instance"</th>
+                                    <th>"State"</th>
+                                    <th>"Progress"</th>
+                                    <th>"Last contact"</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {rows
+                                    .into_iter()
+                                    .map(|row| {
+                                        view! {
+                                            <tr>
+                                                <td>
+                                                    <span class="user-cell__text">
+                                                        <span class="user-cell__name">{row.name}</span>
+                                                        <span class="user-cell__detail">{row.address}</span>
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <span class=row.health.class()>{row.health.label()}</span>
+                                                </td>
+                                                <td>{row.progress}</td>
+                                                <td>{row.contact}</td>
+                                            </tr>
+                                        }
+                                    })
+                                    .collect_view()}
+                            </tbody>
+                        </table>
+                    </div>
+                }
+                    .into_any()
+            }}
+            <p class="card__note">
+                "To make another instance the primary, run homespace-ctl cluster switchover on it, then point the proxy at it. If this instance is lost, run homespace-ctl cluster promote on a secondary."
+            </p>
+        </section>
     }
 }
 
@@ -485,7 +659,7 @@ fn ConfigCard(status: ServerStatus) -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    use protocol::OidcStatus;
+    use protocol::{ClusterInstance, OidcStatus};
 
     use super::*;
 
@@ -565,5 +739,81 @@ mod tests {
         let port = find(&groups, "Published port");
         assert_eq!(port.value, "8443");
         assert_eq!(port.source, "HOMESPACE_PORT");
+    }
+
+    fn cluster(instances: Vec<ClusterInstance>) -> ClusterStatus {
+        ClusterStatus {
+            name: "n100".to_owned(),
+            role: "primary".to_owned(),
+            epoch: 2,
+            fenced: false,
+            head: Some(100),
+            url: Some("https://n100.lan:8443".to_owned()),
+            instances,
+        }
+    }
+
+    fn instance(seen: Option<i64>, applied: Option<i64>, pending: Option<i64>) -> ClusterInstance {
+        ClusterInstance {
+            name: "pi".to_owned(),
+            url: Some("https://pi.lan:8443".to_owned()),
+            last_seen_at: seen
+                .map(|ago| OffsetDateTime::UNIX_EPOCH + Duration::days(1) - Duration::seconds(ago)),
+            applied_seq: applied,
+            pending_blobs: pending,
+            version: Some("0.15.2".to_owned()),
+        }
+    }
+
+    fn row(instance: ClusterInstance) -> InstanceRow {
+        let now = OffsetDateTime::UNIX_EPOCH + Duration::days(1);
+        instance_rows(&cluster(vec![instance]), now).remove(0)
+    }
+
+    #[test]
+    fn the_summary_says_what_this_instance_is() {
+        assert_eq!(
+            cluster_summary(&cluster(Vec::new())),
+            "This instance, n100, is the primary (epoch 2), reached at https://n100.lan:8443."
+        );
+        let mut fenced = cluster(Vec::new());
+        fenced.fenced = true;
+        fenced.url = None;
+        assert_eq!(
+            cluster_summary(&fenced),
+            "This instance, n100, is the primary, but it stopped taking writes (epoch 2)."
+        );
+    }
+
+    #[test]
+    fn a_secondary_with_everything_is_in_sync() {
+        let row = row(instance(Some(3), Some(100), Some(0)));
+        assert_eq!(row.health, InstanceHealth::InSync);
+        assert_eq!(row.progress, "Every change applied");
+        assert_eq!(row.contact, "Just now");
+        assert_eq!(row.address, "https://pi.lan:8443");
+    }
+
+    #[test]
+    fn a_secondary_behind_is_catching_up() {
+        let row = row(instance(Some(90), Some(88), Some(3)));
+        assert_eq!(row.health, InstanceHealth::CatchingUp);
+        assert_eq!(row.progress, "12 changes behind · 3 files to copy");
+        assert_eq!(row.contact, "1 minute ago");
+    }
+
+    #[test]
+    fn a_secondary_not_heard_from_is_out_of_touch() {
+        let away = row(instance(Some(3 * 3600), Some(100), Some(0)));
+        assert_eq!(away.health, InstanceHealth::OutOfTouch);
+        assert_eq!(away.contact, "3 hours ago");
+
+        let never = row(instance(None, None, None));
+        assert_eq!(never.health, InstanceHealth::OutOfTouch);
+        assert_eq!(never.progress, "Never connected");
+        assert_eq!(never.contact, "Never");
+
+        let loading = row(instance(Some(1), None, Some(40)));
+        assert_eq!(loading.progress, "Loading its first copy");
     }
 }
