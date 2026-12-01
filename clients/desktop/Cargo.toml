@@ -74,7 +74,7 @@ mundy = { version = "0.2.3", default-features = false, features = ["async-io", "
 # Draws the tray icon from its SVG at the size the tray shows it, and the monochrome house in the
 # shade for the panel; the version iced's svg feature already builds.
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
-resvg = { version = "0.45.1", default-features = false }
+resvg = { version = "0.50.0", default-features = false }
 
 # The tray icon (Shell_NotifyIcon), its menu, and the notifications as its balloons; the version
 # winit already builds.
