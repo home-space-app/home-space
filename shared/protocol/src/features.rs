@@ -12,8 +12,11 @@ pub const DEVICE_UNLOCKERS: &str = "device_unlockers";
 
 pub const DATABASE_SIZE: &str = "database_size";
 
+pub const CLUSTER: &str = "cluster";
+
 pub const ALL: &[&str] = &[
     BROWSER_LOGIN,
+    CLUSTER,
     DATABASE_SIZE,
     DEVICE_UNLOCKERS,
     PASSKEYS,
@@ -24,6 +27,7 @@ pub const ALL: &[&str] = &[
 
 const DISPLAY_NAMES: &[(&str, &str)] = &[
     (BROWSER_LOGIN, "Sign-in in the browser"),
+    (CLUSTER, "Primary and secondary instances"),
     (DATABASE_SIZE, "Database size on the administration page"),
     (DEVICE_UNLOCKERS, "Phones as encryption keys"),
     (PASSKEYS, "Passkeys"),

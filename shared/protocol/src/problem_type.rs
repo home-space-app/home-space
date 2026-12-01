@@ -53,12 +53,13 @@ pub enum ProblemType {
     QuotaExceeded,
     TenantUnavailable,
     BrowserLoginUnavailable,
+    NotPrimary,
     IdentityProviderFailed,
     Internal,
 }
 
 impl ProblemType {
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 52] = [
         Self::BadRequest,
         Self::BodyInterrupted,
         Self::UnsupportedMediaType,
@@ -108,6 +109,7 @@ impl ProblemType {
         Self::QuotaExceeded,
         Self::TenantUnavailable,
         Self::BrowserLoginUnavailable,
+        Self::NotPrimary,
         Self::IdentityProviderFailed,
         Self::Internal,
     ];
@@ -352,6 +354,12 @@ impl ProblemType {
                 "tenant-unavailable",
                 C::Internal,
                 "This site is not available",
+            ),
+            Self::NotPrimary => (
+                503,
+                "not-primary",
+                C::Internal,
+                "This server is a secondary copy and does not take requests",
             ),
             Self::BrowserLoginUnavailable => (
                 503,

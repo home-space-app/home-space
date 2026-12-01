@@ -35,6 +35,46 @@ pub enum Command {
     Search(SearchCommand),
     #[command(subcommand)]
     Secrets(SecretsCommand),
+    /// Primary and secondary instances that keep the same data.
+    #[command(subcommand)]
+    Cluster(ClusterCommand),
+}
+
+#[derive(Subcommand)]
+pub enum ClusterCommand {
+    /// Make this server the primary of a new cluster.
+    Init {
+        /// What to call this instance, such as "n100".
+        #[arg(long)]
+        name: String,
+    },
+    /// On the primary: register a secondary and print the token it joins with.
+    AddSecondary {
+        #[arg(long)]
+        name: String,
+    },
+    /// On the primary: forget a secondary; its token stops working.
+    RemoveSecondary {
+        #[arg(long)]
+        name: String,
+    },
+    /// On a new, empty server: become a secondary of the primary at URL.
+    Join {
+        /// The primary's address as this server reaches it, such as https://n100.lan:8080.
+        url: String,
+        /// The token `cluster add-secondary` printed on the primary.
+        #[arg(long, env = "HOMESPACE_CLUSTER_TOKEN", hide_env_values = true)]
+        token: String,
+        #[arg(long)]
+        name: String,
+    },
+    /// Show this instance's role and how far the secondaries are.
+    Status,
+    /// Make this instance standalone again. Its data stays; it stops capturing or following.
+    Leave {
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(clap::Args)]

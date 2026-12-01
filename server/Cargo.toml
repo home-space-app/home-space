@@ -13,6 +13,7 @@ db = { path = "crates/db" }
 db-macros = { path = "crates/db-macros" }
 events = { path = "crates/events" }
 accounts = { path = "crates/accounts" }
+cluster = { path = "crates/cluster" }
 auth = { path = "crates/auth" }
 files = { path = "crates/files" }
 notifications = { path = "crates/notifications" }
@@ -41,6 +42,7 @@ mime_guess = "2.0.5"
 openidconnect = { version = "4.1.0", features = ["accept-rfc3339-timestamps"] }
 rpassword = "7.5.4"
 rand = "0.10.3"
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls", "json", "stream"] }
 rustix = { version = "1.1.6", features = ["process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.154"

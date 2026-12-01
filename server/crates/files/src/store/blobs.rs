@@ -60,6 +60,36 @@ impl BlobStore {
         })
     }
 
+    /// Stores content copied from another instance under the blob id it has there, if it is
+    /// what that blob must hold. Returns `false`, and keeps nothing, when it is not.
+    pub async fn receive<S>(
+        &self,
+        owner: UserId,
+        blob_id: Uuid,
+        body: S,
+        size: u64,
+        sha256: &[u8],
+    ) -> Result<bool, FilesError>
+    where
+        S: Stream<Item = Result<Bytes, BodyError>>,
+    {
+        let staged = match self.stage(body, size).await {
+            Ok(staged) => staged,
+            Err(FilesError::TooLarge { .. }) => return Ok(false),
+            Err(err) => return Err(err),
+        };
+        if staged.size != size || staged.sha256 != sha256 {
+            self.discard(staged).await;
+            return Ok(false);
+        }
+        let target = self.blob_path(owner, blob_id);
+        if let Err(err) = rename_into(&staged.path, &target).await {
+            self.discard(staged).await;
+            return Err(err.into());
+        }
+        Ok(true)
+    }
+
     pub async fn discard(&self, staged: StagedBlob) {
         let _ = fs::remove_file(&staged.path).await;
     }

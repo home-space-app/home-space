@@ -4,7 +4,8 @@ use time::OffsetDateTime;
 use tokio::time::{MissedTickBehavior, interval};
 
 use api::AppState;
-use db::Db;
+use cluster::ClusterRole;
+use db::{Db, replication::Role};
 use files::FileServices;
 use search::SearchIndex;
 
@@ -14,19 +15,42 @@ const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(3600);
 const DAY: Duration = Duration::from_secs(24 * 3600);
 
-pub fn spawn(db: &Db, state: &AppState, config: &Config) {
-    tokio::spawn(catch_up_search(state.search.clone()));
+/// The jobs run where writes happen: on a standalone server or a primary. A secondary gets their
+/// effects as rows from its primary.
+pub fn spawn(db: &Db, state: &AppState, config: &Config, role: &ClusterRole) {
+    if role.writes() {
+        tokio::spawn(catch_up_search(state.search.clone()));
+    }
     tokio::spawn(prune(
         db.clone(),
+        role.clone(),
         config.changes_retention_days.map(time::Duration::days),
         time::Duration::seconds(config.refresh_ttl_secs),
     ));
     tokio::spawn(expire_uploads(
         state.files.clone(),
+        role.clone(),
         Duration::from_secs(config.upload_expiry_hours.saturating_mul(HOUR.as_secs())),
     ));
-    tokio::spawn(expire_transfers(state.files.clone()));
-    tokio::spawn(delete_users(state.files.clone()));
+    tokio::spawn(expire_transfers(state.files.clone(), role.clone()));
+    tokio::spawn(delete_users(state.files.clone(), role.clone()));
+    tokio::spawn(prune_replication_log(db.clone(), role.clone()));
+}
+
+async fn prune_replication_log(db: Db, role: ClusterRole) {
+    let mut hourly = interval(HOUR);
+    loop {
+        hourly.tick().await;
+        if role.current() == Some(Role::Primary) {
+            report(
+                (
+                    "pruned the replication log",
+                    "pruning the replication log failed",
+                ),
+                cluster::prune_log(&db).await,
+            );
+        }
+    }
 }
 
 async fn catch_up_search(search: SearchIndex) {
@@ -40,10 +64,18 @@ async fn catch_up_search(search: SearchIndex) {
     }
 }
 
-async fn prune(db: Db, retention: Option<time::Duration>, device_retention: time::Duration) {
+async fn prune(
+    db: Db,
+    role: ClusterRole,
+    retention: Option<time::Duration>,
+    device_retention: time::Duration,
+) {
     let mut daily = interval(DAY);
     loop {
         daily.tick().await;
+        if !role.writes() {
+            continue;
+        }
         prune_once(&db, retention, device_retention).await;
     }
 }
@@ -94,10 +126,13 @@ async fn prune_once(db: &Db, retention: Option<time::Duration>, device_retention
     );
 }
 
-async fn expire_uploads(files: FileServices, expiry: Duration) {
+async fn expire_uploads(files: FileServices, role: ClusterRole, expiry: Duration) {
     let mut hourly = interval(HOUR);
     loop {
         hourly.tick().await;
+        if !role.writes() {
+            continue;
+        }
         report(
             (
                 "expired unfinished uploads",
@@ -108,10 +143,13 @@ async fn expire_uploads(files: FileServices, expiry: Duration) {
     }
 }
 
-async fn expire_transfers(files: FileServices) {
+async fn expire_transfers(files: FileServices, role: ClusterRole) {
     let mut hourly = interval(HOUR);
     loop {
         hourly.tick().await;
+        if !role.writes() {
+            continue;
+        }
         report(
             ("expired transfers", "expiring transfers failed"),
             files
@@ -123,11 +161,14 @@ async fn expire_transfers(files: FileServices) {
     }
 }
 
-async fn delete_users(files: FileServices) {
+async fn delete_users(files: FileServices, role: ClusterRole) {
     let mut every_minute = interval(MINUTE);
     every_minute.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         every_minute.tick().await;
+        if !role.writes() {
+            continue;
+        }
         match files.delete_due_users().await {
             Ok(deleted) => {
                 for user in deleted {

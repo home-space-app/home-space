@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use cluster::ClusterServer;
 use files::FileServices;
 use notifications::Hub;
 use search::SearchIndex;
@@ -15,6 +16,7 @@ pub struct AppState {
     pub info: Arc<ServerInfo>,
     pub trust_forwarded_for: bool,
     pub serves_web: bool,
+    pub cluster: ClusterServer,
 }
 
 #[derive(Clone, Debug)]

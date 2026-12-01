@@ -71,6 +71,30 @@ page names the database, its version and its size.
   while it runs.
 - **Writes:** one at a time, which is plenty for a household. Reads run in parallel.
 - **Switching:** there is no conversion between Postgres and SQLite yet; pick one when installing.
+  A new secondary on the other database copies everything, though (see below).
+
+### Primary and secondary
+
+A second instance, such as a Raspberry Pi next to the main server, can keep a live copy of
+everything: accounts, files, versions, shares, sessions. The **primary** takes all requests; a
+**secondary** copies each change within about a second and answers clients with
+`503 not-primary`. Either can run Postgres or SQLite. Plan and status:
+[docs/todo/replication.md](docs/todo/replication.md).
+
+```sh
+# on the primary
+homespace-ctl cluster init --name n100
+homespace-ctl cluster add-secondary --name pi        # prints the join command with a token
+
+# on the secondary: a fresh install, same version, same HOMESPACE_SECRETS_KEY and JWT secret
+homespace-ctl cluster join http://n100.lan:8080 --name pi --token …
+homespace-ctl cluster status                          # on either: role, lag, blobs still to copy
+```
+
+- The secondary reaches the primary's server port directly (`/internal/cluster/*`, signed in with
+  the token); put the two on a private network or Tailscale.
+- `homespace-ctl cluster leave --yes` makes an instance standalone again; its data stays.
+- Promoting a secondary when the primary fails, and switching back, are not done yet.
 
 ### Search
 

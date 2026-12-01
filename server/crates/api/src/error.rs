@@ -12,6 +12,8 @@ use search::SearchError;
 use shares::ShareError;
 
 const RECONNECT_AFTER_SECS: u64 = 30;
+/// By then a proxy with both instances as upstreams has moved on to the primary.
+const NOT_PRIMARY_RETRY_SECS: u64 = 5;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
@@ -29,6 +31,8 @@ pub enum ApiError {
     TenantUnavailable,
     #[error("this server does not serve the web client, so apps cannot sign in in the browser")]
     BrowserLoginUnavailable,
+    #[error("this server is a secondary copy of the primary and takes no requests")]
+    NotPrimary,
     #[error("{0}")]
     BadRequest(String),
     #[error("{0}")]
@@ -94,6 +98,7 @@ impl AsProblem for ApiError {
             Self::UnknownHost => ProblemType::UnknownHost,
             Self::TenantUnavailable => ProblemType::TenantUnavailable,
             Self::BrowserLoginUnavailable => ProblemType::BrowserLoginUnavailable,
+            Self::NotPrimary => ProblemType::NotPrimary,
             Self::BadRequest(_) => ProblemType::BadRequest,
             Self::UnsupportedMediaType(_) => ProblemType::UnsupportedMediaType,
             Self::BodyTooLarge(_) => ProblemType::TooLarge,
@@ -113,6 +118,7 @@ impl AsProblem for ApiError {
         match self {
             Self::Invalid(errors) => problem.errors.clone_from(errors),
             Self::TooManyConnections => problem.retry_after = Some(RECONNECT_AFTER_SECS),
+            Self::NotPrimary => problem.retry_after = Some(NOT_PRIMARY_RETRY_SECS),
             Self::Auth(err) => err.extend(problem),
             Self::Files(err) => err.extend(problem),
             Self::Search(err) => err.extend(problem),

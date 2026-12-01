@@ -15,6 +15,7 @@ use tower::ServiceExt;
 
 use api::AppState;
 use auth::{AuthConfig, AuthService, SecretBox};
+use cluster::{ClusterRole, ClusterServer};
 use db::{Db, TenantDomain, TenantId};
 use events::Events;
 use files::{BlobStore, FileServices, FilesConfig};
@@ -184,7 +185,7 @@ async fn build(
         chunk_bytes: UPLOAD_CHUNK,
         ..FilesConfig::new(1024 * 1024)
     };
-    let files = FileServices::new(db.clone(), store, config, events.clone());
+    let files = FileServices::new(db.clone(), store.clone(), config, events.clone());
     let tenants = tenants(&api::SharedServices {
         db: db.clone(),
         nodes: files.nodes.clone(),
@@ -222,6 +223,11 @@ async fn build(
         }),
         trust_forwarded_for: true,
         serves_web: false,
+        cluster: ClusterServer {
+            db: db.clone(),
+            store,
+            role: ClusterRole::fixed(None),
+        },
     };
     TestApp {
         router: api::router(state.clone()),
@@ -236,6 +242,17 @@ async fn build(
 impl TestApp {
     pub fn storage(&self) -> &std::path::Path {
         self._storage.path()
+    }
+
+    /// The same app on an instance with this cluster role.
+    pub fn with_role(&self, role: Option<db::replication::Role>) -> Self {
+        let mut state = self.state.clone();
+        state.cluster.role = ClusterRole::fixed(role);
+        Self {
+            router: api::router(state.clone()),
+            state,
+            ..self.clone()
+        }
     }
 
     pub fn with_web(&self, dir: &tempfile::TempDir) -> Self {

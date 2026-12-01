@@ -171,6 +171,11 @@ impl DbTx {
             }
             Backend::Sqlite(pools) => {
                 let mut tx = pools.writer.begin_with("BEGIN IMMEDIATE").await?;
+                // Marks the transaction for replication (see replication_position.tx); a no-op
+                // on a standalone server, which has no position row.
+                sqlx::query("UPDATE replication_position SET tx = tx + 1 WHERE id = 1")
+                    .execute(&mut *tx)
+                    .await?;
                 if let Some(device) = device {
                     sqlx::query("UPDATE change_device SET device_id = $1")
                         .bind(device)

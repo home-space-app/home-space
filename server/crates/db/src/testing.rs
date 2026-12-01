@@ -57,7 +57,9 @@ where
         })
 }
 
-pub(crate) async fn sqlite_db() -> (Db, tempfile::TempDir) {
+/// A fresh, migrated SQLite database in a temporary directory, which lives as long as the
+/// returned directory.
+pub async fn sqlite_db() -> (Db, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("temp dir");
     let url = format!("sqlite://{}", dir.path().join("homespace.db").display());
     let db = Db::connect(&url).await.expect("sqlite");

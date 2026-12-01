@@ -15,7 +15,9 @@
 > throttling stays **per instance**. Work starts with phase 0 (immutable blob ids), then phases 1
 > and 2 together, since SQLite is done.
 >
-> **Status (2026-12-01):** phase 0 done, see [Phase 0 findings](#phase-0-findings).
+> **Status (2026-12-01):** phases 0, 1 and 2 done, see [Phase 0 findings](#phase-0-findings) and
+> [Phases 1 and 2 findings](#phases-1-and-2-findings). Next: phase 3 (promote, switchover,
+> rejoin).
 
 ## Phase 0 findings
 
@@ -38,6 +40,62 @@
   reference.
 - Transfer items (`transfers/<id>/<item>`) are not blobs yet. Send to device keeps working on
   one instance; replicating transfers in flight is left for later (they expire within days).
+
+## Phases 1 and 2 findings
+
+**Done.** A primary captures every change; a secondary on either backend loads a snapshot, then
+follows the log and copies content. `homespace-ctl cluster init | add-secondary |
+remove-secondary | join | status | leave`.
+
+- **Capture** (`db/src/replication`). Triggers are installed by `cluster init` and again at
+  each start of a primary, from the schema itself, so a migration needs nothing here. A
+  standalone server has none and writes nothing to the log.
+  - Postgres: one generic `replication_capture()` (`to_jsonb` of the row), deferred to commit.
+    It takes the row lock on `replication_position`, so concurrent commits get gapless seqs in
+    commit order and each transaction's entries sit together (tested with 8 parallel writers).
+    `tx_id` is `txid_current()`.
+  - SQLite: three generated triggers per table (`json_object` of the columns). `tx_id` is a
+    counter that each `Tx` bumps when it begins; a statement outside a `Tx` shares the number of
+    the transaction before it, which only makes a batch bigger.
+  - Deletes log the whole old row, not only its key: a secondary may have lost the row to a
+    cascade already and still needs its owner and blob.
+- **Batches** never end inside a transaction: `log_entries` extends the last one to the next
+  `tx_id`. A secondary applies a batch in one transaction.
+- **Apply.** The target's own schema decides how each JSON value is bound (`value.rs`): dashed or
+  hex UUIDs, `\x` or plain hex bytes, times with any offset, booleans as `true` or `1`, JSON and
+  arrays as values or text. Upserts are `INSERT … ON CONFLICT (pk) DO UPDATE`. While applying,
+  the journal and editor triggers skip (`homespace.replicating` on Postgres, a
+  `change_device.replicating` flag on SQLite), so `node_changes` keeps the primary's seqs, and
+  SQLite defers foreign keys to the commit. Postgres sequences (`node_changes.seq`,
+  `tenants.id`) are moved past the copied ids after each batch.
+- **Snapshot**: one read-only (repeatable read) transaction, tables parents first, `nodes` by
+  depth, streamed as JSON lines. The secondary empties its replicated tables and loads it in one
+  transaction.
+- **Blobs**: after each batch the secondary queues the blobs it lacks; four fetchers copy them by
+  id and keep them only if size and SHA-256 match the row. Deleted rows release their blobs once
+  nothing points at them. After a restart or a snapshot, every referenced blob missing on disk is
+  queued again, so no queue table is needed.
+- **Roles**: `cluster_state` (local). A secondary answers every request with `503 not-primary`
+  and `Retry-After: 5`, except `/api/v1/health`, `/api/v1/capabilities` and
+  `/internal/cluster/*`. Background jobs and the search catch-up run only on a primary or
+  standalone server. Roles set with `homespace-ctl` take effect on a running server within 2 s.
+- **Transport**: `/internal/cluster/{hello,log,snapshot,blobs/{id}}` on the server's own port;
+  bearer token per secondary (only its SHA-256 is kept, in `cluster_peers`), and both must run
+  the same version (`x-homespace-version`). The log request waits up to 25 s for new entries.
+- **Retention**: hourly on the primary, entries every secondary applied go, and any older than 7
+  days. A secondary behind the oldest entry gets `410` and loads a new snapshot.
+- **Tested**: Postgres to SQLite, SQLite to Postgres and SQLite to SQLite in `db` (every
+  replicated row compared after snapshot and log); a real HTTP primary with a SQLite secondary in
+  `cluster` (content, new versions, purges); and by hand with two server processes and
+  `homespace-ctl`.
+
+**Not done yet:**
+
+- The `join` checks of step 2 (same secrets key, JWT secrets, OIDC settings, public URL).
+  `join` checks the version and that the database has no accounts.
+- Transfer items in flight (`transfers/<id>/`) are not copied; their rows are.
+- The search index of a secondary is empty until it is promoted (phase 3 runs the catch-up).
+- Epochs are recorded but not enforced: no fencing before phase 3.
 
 ## Problem
 
@@ -90,9 +148,8 @@ CREATE TABLE replication_log (
     tx_id      BIGINT NOT NULL,       -- entries of one transaction apply together
     table_name TEXT NOT NULL,
     op         TEXT NOT NULL CHECK (op IN ('upsert', 'delete')),
-    pk         TEXT NOT NULL,         -- JSON of the primary key
-    row_data   TEXT,                  -- JSON of the whole row for 'upsert'
-    blob_id    UUID,                  -- content the secondary has to fetch, if any
+    row_data   JSONB NOT NULL,        -- the row as written, or as it was before a delete
+    blob_id    UUID,                  -- content the secondary fetches, or may remove
     created_at TIMESTAMPTZ NOT NULL
 );
 ```
@@ -291,10 +348,10 @@ small witness (a container on the router, a VPS) could make automatic failover s
 
 ## Phases
 
-0. **Immutable blob ids** (from [object-storage.md](object-storage.md)).
-1. Replication log, triggers and codecs on Postgres; snapshot and tail to a secondary on
-   Postgres; read-only secondary; `cluster init`, `add-secondary`, `join`, `status`.
-2. SQLite secondaries (needs [sqlite.md](sqlite.md) phase 3).
+0. ~~**Immutable blob ids** (from [object-storage.md](object-storage.md)).~~ Done.
+1. ~~Replication log, triggers and codecs on Postgres; snapshot and tail to a secondary on
+   Postgres; read-only secondary; `cluster init`, `add-secondary`, `join`, `status`.~~ Done.
+2. ~~SQLite secondaries (needs [sqlite.md](sqlite.md) phase 3).~~ Done, together with 1.
 3. `promote`, epochs and fencing, `switchover`, `rejoin` with Lost & Found export.
 4. Admin Cluster page, nginx example, docs.
 5. Later: a witness for automatic failover.
