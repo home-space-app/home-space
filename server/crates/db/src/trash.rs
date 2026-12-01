@@ -12,7 +12,7 @@ pub const LOST_AND_FOUND: &str = "Lost & Found";
 macro_rules! prefixed_node_columns {
     () => {
         "n.id, n.owner_id, n.parent_id, n.kind, n.name, n.size, n.sha256, n.mime, n.version, \
-         n.created_at, n.updated_at, n.edited_on"
+         n.created_at, n.updated_at, n.edited_on, n.blob_id"
     };
 }
 
@@ -100,10 +100,13 @@ macro_rules! binned_files {
     };
 }
 
-macro_rules! versions_of_files {
+macro_rules! blobs_of_files {
     ($backend:ident) => {
         concat!(
-            "SELECT id FROM file_versions WHERE owner_id = $1 AND node_id ",
+            "SELECT blob_id FROM file_versions WHERE owner_id = $1 AND node_id ",
+            in_ids!($backend, "$2"),
+            " UNION ALL SELECT blob_id FROM nodes WHERE owner_id = $1 AND blob_id IS NOT NULL \
+             AND id ",
             in_ids!($backend, "$2")
         )
     };
@@ -425,10 +428,10 @@ async fn delete_files(
     files: Vec<NodeId>,
 ) -> Result<DeletedNodes, DbError> {
     let ids = files.iter().collect::<IdList>();
-    let versions = on_backend!(
+    let blobs = on_backend!(
         conn.reborrow(),
-        postgres: versions_of_files!(postgres),
-        sqlite: versions_of_files!(sqlite),
+        postgres: blobs_of_files!(postgres),
+        sqlite: blobs_of_files!(sqlite),
         |conn, sql| sqlx::query_scalar::<_, uuid::Uuid>(sql)
             .bind(owner)
             .bind(&ids)
@@ -446,7 +449,7 @@ async fn delete_files(
             .await
             .map(drop)
     )?;
-    Ok(DeletedNodes { files, versions })
+    Ok(DeletedNodes { files, blobs })
 }
 
 #[cfg(test)]

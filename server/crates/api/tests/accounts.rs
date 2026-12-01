@@ -287,8 +287,7 @@ async fn the_deletion_job_removes_a_due_user_and_their_files(db: Db) {
     app.upload(&peter, "name=a.txt", "two").await;
     let root = app.state.files.store().root().to_owned();
     let blobs = root.join("blobs").join(id.to_string());
-    let versions = root.join("versions").join(id.to_string());
-    assert!(blobs.exists() && versions.exists());
+    assert_eq!(std::fs::read_dir(&blobs).expect("blobs").count(), 2);
 
     delete(&app, &token, &format!("{USERS}/{id}")).await;
     app.db.cancel_deletion(id).await.expect("cancel");
@@ -304,7 +303,7 @@ async fn the_deletion_job_removes_a_due_user_and_their_files(db: Db) {
 
     assert_eq!(deleted, vec![id]);
     assert!(app.db.find_user(id).await.expect("db").is_none());
-    assert!(!blobs.exists() && !versions.exists());
+    assert!(!blobs.exists());
     let list = app.get(USERS, &token).await.json();
     assert_eq!(list.as_array().expect("list").len(), 1);
 }

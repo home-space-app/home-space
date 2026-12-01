@@ -220,6 +220,7 @@ mod tests {
 
     async fn file(db: &Db, owner: UserId, parent: Option<NodeId>, name: &str) -> Node {
         let content = NewContent {
+            blob_id: uuid::Uuid::now_v7(),
             size: 1,
             sha256: vec![1],
             mime: "text/plain".to_owned(),

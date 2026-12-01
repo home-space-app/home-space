@@ -13,7 +13,7 @@ macro_rules! visible {
 macro_rules! node_columns {
     () => {
         "id, owner_id, parent_id, kind, name, size, sha256, mime, version, created_at, updated_at, \
-         edited_on"
+         edited_on, blob_id"
     };
 }
 
@@ -64,6 +64,7 @@ extern crate self as db;
 #[macro_use]
 mod backend;
 mod accounts;
+mod blobs;
 mod browser_logins;
 mod changes;
 mod devices;

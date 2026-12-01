@@ -72,7 +72,9 @@ impl TrashService {
         on_conflict: OnConflict,
     ) -> Result<MoveBatch, FilesError> {
         let mut batch = tree::restore(&self.content.db, owner, ids, on_conflict).await?;
-        self.content.apply_blob_ops(owner, &batch.blob_ops).await;
+        self.content
+            .release_blobs(owner, &batch.released_blobs)
+            .await;
         let bin = self.content.db.special_folders(owner).await?.trash_id;
         let binned = batch
             .deleted

@@ -81,12 +81,13 @@ impl TransferService {
             let mut linked = false;
             for _ in 0..LINK_ATTEMPTS {
                 let before = self.content.db.get_node(sender, node).await?;
+                let blob = before.blob_id.ok_or(FilesError::NotFound)?;
                 self.content
                     .store
-                    .link_into_transfer(sender, node, transfer, item.id)
+                    .link_into_transfer(sender, blob, transfer, item.id)
                     .await?;
                 let after = self.content.db.get_node(sender, node).await?;
-                if before.version == after.version && before.sha256 == after.sha256 {
+                if after.blob_id == Some(blob) && before.version == after.version {
                     item.size = after.size;
                     item.sha256 = Some(after.sha256.unwrap_or_default());
                     item.mime = Some(after.mime);

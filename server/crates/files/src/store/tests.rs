@@ -3,10 +3,10 @@ use std::{collections::HashSet, time::Duration};
 use bytes::Bytes;
 use futures_util::{Stream, stream};
 use sha2::{Digest, Sha256};
-use tokio::fs;
+use tokio::{fs, io::AsyncReadExt};
 use uuid::Uuid;
 
-use db::{NodeId, UserId};
+use db::UserId;
 
 use super::*;
 use crate::{BodyError, FilesError};
@@ -57,12 +57,13 @@ async fn oversized_upload_is_rejected_and_cleaned_up() {
 async fn committed_blob_can_be_read_and_removed() {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = BlobStore::open(dir.path()).await.expect("open");
-    let (owner, node) = (UserId::new(), NodeId::new());
+    let owner = UserId::new();
     let staged = store.stage(body(&["data"]), 100).await.expect("stage");
-    store.commit(&staged, owner, node).await.expect("commit");
-    assert!(store.open_blob(owner, node).await.is_ok());
-    store.remove(owner, node).await.expect("remove");
-    assert!(store.open_blob(owner, node).await.is_err());
+    store.commit(&staged, owner).await.expect("commit");
+    let blob = staged.blob_id;
+    assert!(store.open_blob(owner, blob).await.is_ok());
+    store.remove(owner, blob).await.expect("remove");
+    assert!(store.open_blob(owner, blob).await.is_err());
 }
 
 #[tokio::test]
@@ -137,4 +138,29 @@ async fn sweep_removes_only_stale_orphans() {
         store.partial_len(orphan).await,
         Err(FilesError::NotFound)
     ));
+}
+
+#[tokio::test]
+async fn version_files_of_an_older_layout_move_into_blobs() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (owner, version) = (UserId::new(), Uuid::now_v7());
+    let legacy = dir.path().join("versions").join(owner.to_string());
+    fs::create_dir_all(&legacy).await.expect("legacy dir");
+    fs::write(legacy.join(version.to_string()), b"old")
+        .await
+        .expect("legacy version");
+
+    let store = BlobStore::open(dir.path()).await.expect("open");
+
+    let mut moved = Vec::new();
+    store
+        .open_blob(owner, version)
+        .await
+        .expect("moved")
+        .read_to_end(&mut moved)
+        .await
+        .expect("read");
+    assert_eq!(moved, b"old");
+    assert!(!dir.path().join("versions").exists());
+    BlobStore::open(dir.path()).await.expect("open again");
 }

@@ -21,6 +21,7 @@ pub struct NewNode {
 
 #[derive(Clone, Debug)]
 pub struct NewContent {
+    pub blob_id: Uuid,
     pub size: i64,
     pub sha256: Vec<u8>,
     pub mime: String,
@@ -30,5 +31,7 @@ pub struct NewContent {
 #[derive(Clone, Debug, Default)]
 pub struct DeletedNodes {
     pub files: Vec<NodeId>,
-    pub versions: Vec<Uuid>,
+    /// The blobs the deleted files and their versions pointed at. Another row may still point at
+    /// one of them; check with `Db::unreferenced_blobs` before removing content.
+    pub blobs: Vec<Uuid>,
 }

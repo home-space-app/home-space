@@ -8,7 +8,7 @@ use std::{
 use tokio::fs;
 use uuid::Uuid;
 
-use db::{NodeId, UserId};
+use db::UserId;
 
 use super::{BlobStore, StagedBlob, TRANSFERS_DIR, ignore_missing};
 
@@ -16,14 +16,14 @@ impl BlobStore {
     pub async fn link_into_transfer(
         &self,
         owner: UserId,
-        node: NodeId,
+        blob: Uuid,
         transfer: Uuid,
         item: Uuid,
     ) -> io::Result<()> {
         let target = self.transfer_item_path(transfer, item);
         fs::create_dir_all(self.transfer_dir(transfer)).await?;
         ignore_missing(fs::remove_file(&target).await)?;
-        let source = self.blob_path(owner, node);
+        let source = self.blob_path(owner, blob);
         if fs::hard_link(&source, &target).await.is_err() {
             fs::copy(&source, &target).await?;
         }
@@ -57,6 +57,7 @@ impl BlobStore {
     ) -> StagedBlob {
         StagedBlob {
             path: self.transfer_item_path(transfer, item),
+            blob_id: Uuid::now_v7(),
             size,
             sha256,
         }

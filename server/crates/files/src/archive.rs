@@ -59,7 +59,9 @@ impl NodeService {
                     kind: node.kind,
                     size: if is_file { node.size } else { 0 },
                     modified_at: Some(node.updated_at),
-                    source: is_file.then(|| self.content.store.blob_path(share.owner_id, node.id)),
+                    source: node
+                        .blob_id
+                        .map(|blob| self.content.store.blob_path(share.owner_id, blob)),
                 });
                 if entries.len() > MAX_ARCHIVE_ENTRIES {
                     return Err(FilesError::TooManyItems {

@@ -30,7 +30,7 @@ impl VersionService {
     ) -> Result<(Node, FileVersion, fs::File), FilesError> {
         let node = self.content.db.get_node(owner, id).await?;
         let meta = self.content.db.get_version(owner, id, version).await?;
-        let file = self.content.store.open_version(owner, meta.id).await?;
+        let file = self.content.store.open_blob(owner, meta.blob_id).await?;
         Ok((node, meta, file))
     }
 
@@ -40,8 +40,8 @@ impl VersionService {
         id: NodeId,
         version: i32,
     ) -> Result<(), FilesError> {
-        let version_id = self.content.db.delete_version(owner, id, version).await?;
-        self.content.remove_version_blob(owner, version_id).await;
+        let blob = self.content.db.delete_version(owner, id, version).await?;
+        self.content.release_blobs(owner, &[blob]).await;
         Ok(())
     }
 }

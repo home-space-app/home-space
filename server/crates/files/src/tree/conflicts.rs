@@ -140,6 +140,7 @@ mod tests {
             created_at: OffsetDateTime::UNIX_EPOCH,
             updated_at: OffsetDateTime::UNIX_EPOCH,
             edited_on: None,
+            blob_id: None,
         }
     }
 
