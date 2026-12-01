@@ -10,7 +10,9 @@ testing = ["dep:db-macros", "dep:tempfile", "dep:tokio"]
 
 [dependencies]
 db-macros = { workspace = true, optional = true }
+futures-util.workspace = true
 protocol.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 tempfile = { workspace = true, optional = true }

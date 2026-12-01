@@ -15,6 +15,7 @@ api.workspace = true
 auth.workspace = true
 axum.workspace = true
 clap.workspace = true
+cluster.workspace = true
 db.workspace = true
 events.workspace = true
 dotenvy.workspace = true

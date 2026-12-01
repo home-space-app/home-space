@@ -50,6 +50,9 @@ async fn main() -> Result<()> {
         Command::User(command) => commands::run_user(command, &database.connect().await?).await,
         Command::Search(command) => commands::run_search(command, database.connect().await?).await,
         Command::Secrets(command) => commands::run_secrets(command, database).await,
+        Command::Cluster(command) => {
+            commands::run_cluster(command, &database.connect().await?).await
+        }
     }
 }
 

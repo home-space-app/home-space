@@ -164,3 +164,25 @@ async fn version_files_of_an_older_layout_move_into_blobs() {
     assert!(!dir.path().join("versions").exists());
     BlobStore::open(dir.path()).await.expect("open again");
 }
+
+#[tokio::test]
+async fn received_content_is_kept_only_when_it_matches() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = BlobStore::open(dir.path()).await.expect("open");
+    let (owner, blob) = (UserId::new(), Uuid::now_v7());
+    let sha = Sha256::digest(b"hello").to_vec();
+
+    let wrong = store
+        .receive(owner, blob, body(&["hellO"]), 5, &sha)
+        .await
+        .expect("receive");
+    assert!(!wrong);
+    assert!(!store.has_blob(owner, blob).await.expect("exists"));
+
+    let right = store
+        .receive(owner, blob, body(&["hel", "lo"]), 5, &sha)
+        .await
+        .expect("receive");
+    assert!(right);
+    assert!(store.has_blob(owner, blob).await.expect("exists"));
+}

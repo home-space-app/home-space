@@ -78,6 +78,7 @@ mod nodes;
 mod oidc;
 mod params;
 mod refresh_tokens;
+pub mod replication;
 #[cfg(test)]
 mod schema_parity;
 mod search;
