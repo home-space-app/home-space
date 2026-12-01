@@ -5,6 +5,8 @@ use uuid::Uuid;
 
 use db::replication::LogEntry;
 
+use crate::settings::SharedConfig;
+
 pub const PREFIX: &str = "/internal/cluster";
 pub const HELLO: &str = "/internal/cluster/hello";
 pub const LOG: &str = "/internal/cluster/log";
@@ -41,6 +43,9 @@ pub struct Hello {
     pub peer: String,
     /// The secondary's row in `cluster_members`.
     pub member_id: Uuid,
+    /// The configuration the secondary must share, as fingerprints.
+    #[serde(default)]
+    pub config: SharedConfig,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

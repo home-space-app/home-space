@@ -95,7 +95,8 @@ async fn add_secondary(db: &Db, name: &str) -> Result<()> {
         .with_context(|| format!("registering \"{name}\" (is the name taken?)"))?;
     let url = state.url.as_deref().unwrap_or("<this server's URL>");
     println!("Registered the secondary \"{name}\". On it, a fresh install with an empty database");
-    println!("and the same HOMESPACE_SECRETS_KEY, JWT secret and public URL, run:");
+    println!("and the same HOMESPACE_SECRETS_KEY, JWT secret, single sign-on settings and public");
+    println!("URL (for every tenant), run:");
     println!();
     println!("  homespace-ctl cluster join {url} --name {name} --url <its URL> --token {token}");
     println!();
@@ -162,6 +163,8 @@ async fn join(db: &Db, primary_url: &str, token: &str, name: &str, url: &str) ->
         hello.name
     );
     println!("snapshot, then copies every change; `homespace-ctl cluster status` shows how far.");
+    println!("It loads nothing while its secrets key, JWT secret, single sign-on settings or");
+    println!("public URL differ from the primary's: `status` then names the setting.");
     Ok(())
 }
 

@@ -15,7 +15,7 @@ use tower::ServiceExt;
 
 use api::AppState;
 use auth::{AuthConfig, AuthService, SecretBox};
-use cluster::{ClusterRole, ClusterServer};
+use cluster::{ClusterRole, ClusterServer, Unchecked};
 use db::{Db, TenantDomain, TenantId};
 use events::Events;
 use files::{BlobStore, FileServices, FilesConfig};
@@ -198,6 +198,7 @@ async fn build(
         db: db.clone(),
         files: files.clone(),
         role: ClusterRole::fixed(None),
+        settings: Arc::new(Unchecked),
     };
     let state = AppState {
         tenants,

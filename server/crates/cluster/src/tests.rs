@@ -1,4 +1,4 @@
-use std::{future::Future, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use futures_util::stream;
@@ -13,8 +13,9 @@ use events::Events;
 use files::{Actor, BlobStore, BodyError, FileServices, FilesConfig, NewFile, StoreOutcome};
 
 use crate::{
-    ClusterError, ClusterRole, ClusterServer, Follower, LogReply, PeerClient, Sentinel, Verdict,
-    new_token, rejoin, routes, switchover, token_hash,
+    ClusterError, ClusterRole, ClusterServer, Fixed, Follower, LogReply, PeerClient, Sentinel,
+    SharedConfig, SharedSettings, TenantChecks, TenantSecrets, Unchecked, Verdict, new_token,
+    rejoin, routes, switchover, token_hash,
 };
 
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -28,7 +29,7 @@ struct Instance {
 }
 
 impl Instance {
-    async fn start(db: Db) -> Self {
+    async fn start_with(db: Db, settings: SharedSettings) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let store = BlobStore::open(dir.path()).await.expect("store");
         let files = FileServices::new(
@@ -43,9 +44,10 @@ impl Instance {
             db: db.clone(),
             files: files.clone(),
             role: ClusterRole::fixed(None),
+            settings: settings.clone(),
         };
         tokio::spawn(async move { axum::serve(listener, routes(server)).await });
-        Follower::spawn(db.clone(), store);
+        Follower::spawn(db.clone(), store, settings);
         Self {
             db,
             files,
@@ -91,7 +93,11 @@ struct Cluster {
 }
 
 async fn cluster(db: Db) -> Cluster {
-    let primary = Instance::start(db).await;
+    cluster_with(db, Arc::new(Unchecked)).await
+}
+
+async fn cluster_with(db: Db, settings: SharedSettings) -> Cluster {
+    let primary = Instance::start_with(db, settings).await;
     let own = new_token();
     primary
         .db
@@ -124,8 +130,15 @@ async fn cluster(db: Db) -> Cluster {
 
 /// A new SQLite secondary of the cluster's primary.
 async fn secondary(cluster: &Cluster) -> (Instance, tempfile::TempDir) {
+    secondary_with(cluster, Arc::new(Unchecked)).await
+}
+
+async fn secondary_with(
+    cluster: &Cluster,
+    settings: SharedSettings,
+) -> (Instance, tempfile::TempDir) {
     let (db, dir) = sqlite_db().await;
-    let secondary = Instance::start(db).await;
+    let secondary = Instance::start_with(db, settings).await;
     let hello = PeerClient::new(&cluster.primary.url, &cluster.token)
         .expect("client")
         .hello(Some(&secondary.url))
@@ -418,4 +431,54 @@ async fn an_old_primary_that_kept_writing_fences_itself_and_rejoins_with_its_fil
         Some("kept"),
         "content both had stays"
     );
+}
+
+fn settings(jwt_secret: &[u8], public_url: &str) -> SharedSettings {
+    let secrets = TenantSecrets {
+        secrets_key: None,
+        jwt_secret,
+        oidc: None,
+        public_url: Some(public_url),
+    };
+    Arc::new(Fixed(SharedConfig {
+        tenant_mode: "single".to_owned(),
+        tenants: vec![TenantChecks::new(TenantId::DEFAULT, &secrets)],
+    }))
+}
+
+#[db::test]
+async fn a_secondary_with_other_secrets_takes_nothing_until_they_match(db: Db) {
+    let cluster = cluster_with(db, settings(b"s4me-jwt", "https://files.lan")).await;
+    cluster
+        .primary
+        .upload(cluster.alice, "a.txt", "one")
+        .await
+        .expect("upload");
+
+    let (other, _dir) = secondary_with(&cluster, settings(b"0ther-jwt", "https://pi.lan")).await;
+    eventually("the secondary records the mismatch", || async {
+        other
+            .state()
+            .await
+            .last_error
+            .is_some_and(|error| error.contains("HOMESPACE_JWT_SECRET differs"))
+    })
+    .await;
+    let state = other.state().await;
+    assert_eq!(state.applied_seq, None, "nothing was loaded");
+    let error = state.last_error.expect("an error");
+    assert!(
+        error.contains("HOMESPACE_PUBLIC_URL is \"https://pi.lan\""),
+        "{error}"
+    );
+    assert!(
+        !error.contains("s4me-jwt") && !error.contains("0ther-jwt"),
+        "{error}"
+    );
+
+    let (same, _dir) = secondary_with(&cluster, settings(b"s4me-jwt", "https://files.lan")).await;
+    eventually("the matching secondary catches up", || {
+        caught_up(&cluster.primary.db, &same.db)
+    })
+    .await;
 }

@@ -20,13 +20,14 @@ use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
 use db::{
-    Db, DbError, NodeId, NodeKind, UserId,
+    Db, DbError, NodeId, NodeKind, Tenant, UserId,
     replication::{ClusterState, Member, Role, SnapshotPart},
 };
 use files::{Actor, BodyError, FileServices, FilesError, NewFile};
 
 use crate::{
     ClusterRole, VERSION,
+    settings::{SharedConfig, SharedSettings},
     token::token_hash,
     wire::{
         self, EpochStart, Handover, Hello, HelloQuery, LogBatch, LogQuery, MAX_WAIT_SECS,
@@ -43,6 +44,8 @@ pub struct ClusterServer {
     pub db: Db,
     pub files: FileServices,
     pub role: ClusterRole,
+    /// The configuration a secondary must share, sent when it signs in.
+    pub settings: SharedSettings,
 }
 
 pub fn routes(server: ClusterServer) -> Router {
@@ -197,7 +200,21 @@ async fn hello(
         head,
         peer: member.name,
         member_id: member.id,
+        config: shared_config(&server).await?,
     }))
+}
+
+/// This instance's shared configuration, for its active tenants.
+async fn shared_config(server: &ClusterServer) -> Result<SharedConfig, ServeError> {
+    let tenants = server
+        .db
+        .list_tenants()
+        .await?
+        .into_iter()
+        .filter(Tenant::is_active)
+        .map(|tenant| tenant.id)
+        .collect();
+    Ok(server.settings.shared(tenants).await)
 }
 
 async fn log(
