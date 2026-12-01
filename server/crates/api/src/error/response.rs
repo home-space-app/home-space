@@ -9,12 +9,17 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use protocol::{PROBLEM_CONTENT_TYPE, Problem, ProblemType};
+use protocol::{AsProblem, PROBLEM_CONTENT_TYPE, Problem, ProblemType};
 
 use super::ApiError;
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        if self.is_fenced() {
+            // Reached the database after the primary was fenced, before the request guard
+            // knew: the client retries like any request to a secondary.
+            return Self::NotPrimary.into_response();
+        }
         let problem = self.problem();
         match problem.kind() {
             Some(kind) if kind.hides_detail() => {
@@ -62,4 +67,13 @@ pub async fn with_instance(request: Request, next: Next) -> Response {
         }
     }
     response
+}
+
+impl ApiError {
+    /// Whether a write failed because this primary was fenced. The database error is wrapped
+    /// by whichever service ran into it, so it is recognised by what it says.
+    fn is_fenced(&self) -> bool {
+        self.problem_type() == ProblemType::Internal
+            && self.to_string().contains(db::replication::FENCED)
+    }
 }

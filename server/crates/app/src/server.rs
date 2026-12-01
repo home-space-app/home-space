@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 
 use api::{AppState, EventDispatcher, ServerInfo, SharedServices};
 use auth::{AuthConfig, AuthService};
-use cluster::{ClusterRole, ClusterServer, Follower};
+use cluster::{ClusterRole, ClusterServer, Follower, Sentinel};
 use db::{Db, TenantId};
 use events::Events;
 use files::{BlobStore, FileServices, FilesConfig};
@@ -33,7 +33,6 @@ pub async fn serve(db: Db, config: &Config) -> Result<()> {
     let (search, _worker) = SearchIndex::start(db.clone(), store.clone(), Vec::new());
     let hub = Hub::new();
     let events = Events::new(EventDispatcher::new(hub.clone(), search.clone()));
-    let state_store = store.clone();
     let files = FileServices::new(db.clone(), store, files_config(config), events.clone());
     let shared = SharedServices {
         db: db.clone(),
@@ -51,6 +50,11 @@ pub async fn serve(db: Db, config: &Config) -> Result<()> {
         &shared,
     )
     .await?;
+    let cluster = ClusterServer {
+        db: db.clone(),
+        files: files.clone(),
+        role: role.clone(),
+    };
     let state = AppState {
         tenants,
         files,
@@ -63,11 +67,7 @@ pub async fn serve(db: Db, config: &Config) -> Result<()> {
         }),
         trust_forwarded_for: config.trust_forwarded_for,
         serves_web: false,
-        cluster: ClusterServer {
-            db: db.clone(),
-            store: state_store,
-            role: role.clone(),
-        },
+        cluster,
     };
     jobs::spawn(&db, &state, config, &role);
 
@@ -89,7 +89,8 @@ pub async fn serve(db: Db, config: &Config) -> Result<()> {
 }
 
 /// Reads this instance's role. A primary captures changes with triggers made for the schema the
-/// migrations just brought; a secondary starts following its primary.
+/// migrations just brought; a secondary starts following its primary. Every instance keeps an
+/// eye on the others' epochs.
 async fn start_cluster(db: &Db, store: &BlobStore) -> Result<ClusterRole> {
     let role = ClusterRole::watch(db.clone())
         .await
@@ -107,6 +108,7 @@ async fn start_cluster(db: &Db, store: &BlobStore) -> Result<ClusterRole> {
         None => {}
     }
     Follower::spawn(db.clone(), store.clone());
+    Sentinel::spawn(db.clone());
     Ok(role)
 }
 

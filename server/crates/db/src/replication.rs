@@ -6,6 +6,7 @@
 mod apply;
 mod capture;
 mod log;
+mod members;
 mod schema;
 mod snapshot;
 mod state;
@@ -16,9 +17,11 @@ mod value;
 mod tests;
 
 pub use apply::{Applied, BlobRef, SnapshotLoad};
+pub use capture::FENCED;
 pub use log::{LogEntry, LogOp, LogPosition};
+pub use members::{Epoch, Member, WrittenFile};
 pub use snapshot::SnapshotPart;
-pub use state::{ClusterState, Peer, Role};
+pub use state::{ClusterState, NewPrimary, NewSecondary, Role};
 
 use uuid::Uuid;
 

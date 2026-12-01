@@ -14,7 +14,7 @@ use uuid::Uuid;
 use db::{Db, replication::BlobRef};
 use files::{BlobStore, BodyError};
 
-use crate::{ClusterError, client::PrimaryClient};
+use crate::{ClusterError, client::PeerClient};
 
 pub(crate) const FETCHERS: usize = 4;
 const IDLE: Duration = Duration::from_secs(5);
@@ -34,6 +34,9 @@ struct Queued {
     order: VecDeque<BlobRef>,
     ids: HashSet<Uuid>,
     in_flight: usize,
+    /// Blobs of a batch being applied, counted as pending before its rows commit: whoever
+    /// sees the batch applied also sees its blobs pending.
+    reserved: usize,
 }
 
 impl BlobQueue {
@@ -46,6 +49,24 @@ impl BlobQueue {
         }
         drop(queued);
         self.added.notify_waiters();
+    }
+
+    /// Counts `count` blobs as pending before they are pushed with `push_reserved`.
+    pub(crate) fn reserve(&self, count: usize) {
+        let mut queued = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        queued.reserved += count;
+    }
+
+    /// Gives back a reservation without pushing, when the batch did not apply.
+    pub(crate) fn unreserve(&self, count: usize) {
+        let mut queued = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        queued.reserved = queued.reserved.saturating_sub(count);
+    }
+
+    pub(crate) fn push_reserved(&self, blobs: Vec<BlobRef>) {
+        let count = blobs.len();
+        self.push(blobs);
+        self.unreserve(count);
     }
 
     fn take(&self) -> Option<BlobRef> {
@@ -68,7 +89,7 @@ impl BlobQueue {
     /// Blobs waiting or being fetched.
     pub(crate) fn pending(&self) -> i64 {
         let queued = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        i64::try_from(queued.order.len() + queued.in_flight).unwrap_or(i64::MAX)
+        i64::try_from(queued.order.len() + queued.in_flight + queued.reserved).unwrap_or(i64::MAX)
     }
 
     pub(crate) fn clear(&self) {
@@ -78,18 +99,27 @@ impl BlobQueue {
     }
 }
 
-/// Queues every blob a row points at that is not on this instance's disk.
-pub(crate) async fn queue_missing(
+/// The blobs that are not on this instance's disk.
+pub(crate) async fn missing(
     store: &BlobStore,
-    queue: &BlobQueue,
     blobs: impl IntoIterator<Item = BlobRef>,
-) -> Result<usize, ClusterError> {
+) -> Result<Vec<BlobRef>, ClusterError> {
     let mut missing = Vec::new();
     for blob in blobs {
         if !store.has_blob(blob.owner, blob.blob_id).await? {
             missing.push(blob);
         }
     }
+    Ok(missing)
+}
+
+/// Queues every blob a row points at that is not on this instance's disk.
+pub(crate) async fn queue_missing(
+    store: &BlobStore,
+    queue: &BlobQueue,
+    blobs: impl IntoIterator<Item = BlobRef>,
+) -> Result<usize, ClusterError> {
+    let missing = missing(store, blobs).await?;
     let count = missing.len();
     queue.push(missing);
     Ok(count)
@@ -156,7 +186,7 @@ async fn fetch_one(db: &Db, store: &BlobStore, blob: BlobRef) -> Result<(), Clus
     ) else {
         return Ok(());
     };
-    let client = PrimaryClient::new(url, token)?;
+    let client = PeerClient::new(url, token)?;
     let body = client
         .blob(blob.blob_id)
         .await?

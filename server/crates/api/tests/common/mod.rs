@@ -194,6 +194,11 @@ async fn build(
         events,
         deletion_delay: time::Duration::minutes(10),
     });
+    let cluster = ClusterServer {
+        db: db.clone(),
+        files: files.clone(),
+        role: ClusterRole::fixed(None),
+    };
     let state = AppState {
         tenants,
         files,
@@ -223,11 +228,7 @@ async fn build(
         }),
         trust_forwarded_for: true,
         serves_web: false,
-        cluster: ClusterServer {
-            db: db.clone(),
-            store,
-            role: ClusterRole::fixed(None),
-        },
+        cluster,
     };
     TestApp {
         router: api::router(state.clone()),

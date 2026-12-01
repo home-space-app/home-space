@@ -5,7 +5,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use super::{
-    LogOp, ReplicationSchema, SnapshotPart,
+    LogOp, NewPrimary, NewSecondary, ReplicationSchema, Role, SnapshotPart,
     tables::{REPLICATED, is_local},
     value::{self, Value},
 };
@@ -14,6 +14,17 @@ use crate::{
 };
 
 const TOKEN: &str = "token";
+
+async fn init(db: &Db) {
+    db.init_primary(NewPrimary {
+        name: "n100",
+        url: "https://n100.lan",
+        token: TOKEN,
+        token_hash: b"hash",
+    })
+    .await
+    .expect("init");
+}
 
 fn content(sha: u8) -> NewContent {
     NewContent {
@@ -178,10 +189,16 @@ fn canonical(value: Value) -> Value {
 }
 
 async fn replicate(primary: &Db, secondary: &Db) {
-    primary.init_primary("n100").await.expect("init");
+    init(primary).await;
     let written = write_some(primary).await;
     secondary
-        .join_as_secondary("pi", "https://n100.lan", TOKEN)
+        .join_as_secondary(NewSecondary {
+            name: "pi",
+            url: "https://pi.lan",
+            primary_url: "https://n100.lan",
+            token: TOKEN,
+            member_id: Uuid::now_v7(),
+        })
         .await
         .expect("join");
     let from = copy_snapshot(primary, secondary).await;
@@ -248,7 +265,7 @@ async fn a_standalone_server_captures_nothing(db: Db) {
 
 #[db::test]
 async fn a_batch_never_ends_inside_a_transaction(db: Db) {
-    db.init_primary("n100").await.expect("init");
+    init(&db).await;
     let alice = db
         .create_user(TenantId::DEFAULT, "alice", "hash")
         .await
@@ -279,7 +296,7 @@ async fn a_batch_never_ends_inside_a_transaction(db: Db) {
 
 #[db::test]
 async fn leaving_the_cluster_stops_capturing(db: Db) {
-    db.init_primary("n100").await.expect("init");
+    init(&db).await;
     db.leave_cluster().await.expect("leave");
     write_some(&db).await;
     assert_eq!(db.cluster_state().await.expect("state"), None);
@@ -308,7 +325,7 @@ async fn every_table_is_replicated_or_local(db: Db) {
 
 #[db::test]
 async fn concurrent_transactions_get_gapless_seqs_one_after_the_other(db: Db) {
-    db.init_primary("n100").await.expect("init");
+    init(&db).await;
     let alice = db
         .create_user(TenantId::DEFAULT, "alice", "hash")
         .await
@@ -352,4 +369,151 @@ async fn concurrent_transactions_get_gapless_seqs_one_after_the_other(db: Db) {
         }
     }
     assert_eq!(seen.len(), 8);
+}
+
+async fn head(db: &Db) -> i64 {
+    db.log_position()
+        .await
+        .expect("head")
+        .expect("position")
+        .seq
+}
+
+async fn join(secondary: &Db) {
+    secondary
+        .join_as_secondary(NewSecondary {
+            name: "pi",
+            url: "https://pi.lan",
+            primary_url: "https://n100.lan",
+            token: TOKEN,
+            member_id: Uuid::now_v7(),
+        })
+        .await
+        .expect("join");
+}
+
+#[db::test]
+async fn a_fenced_primary_commits_nothing_until_it_is_unfenced(db: Db) {
+    init(&db).await;
+    let alice = db
+        .create_user(TenantId::DEFAULT, "alice", "hash")
+        .await
+        .expect("alice")
+        .id;
+    let fenced_at = db.fence().await.expect("fence");
+    assert_eq!(fenced_at, head(&db).await);
+    assert!(
+        db.cluster_state()
+            .await
+            .expect("state")
+            .expect("set")
+            .fenced
+    );
+
+    let mut tx = db.transaction(alice).await.expect("tx");
+    let refused = match tx.insert_folder(None, "late").await {
+        Ok(_) => tx.commit().await.is_err(),
+        Err(_) => {
+            drop(tx);
+            true
+        }
+    };
+    assert!(refused, "a fenced primary refuses the write");
+    assert!(
+        db.create_user(TenantId::DEFAULT, "bob", "hash")
+            .await
+            .is_err()
+    );
+    assert_eq!(head(&db).await, fenced_at);
+
+    db.unfence().await.expect("unfence");
+    db.create_user(TenantId::DEFAULT, "bob", "hash")
+        .await
+        .expect("bob");
+    assert!(head(&db).await > fenced_at);
+}
+
+#[db::test]
+async fn a_promoted_secondary_continues_the_log_and_the_old_primary_follows_it(db: Db) {
+    let (secondary, _dir) = sqlite_db().await;
+    init(&db).await;
+    let written = write_some(&db).await;
+    join(&secondary).await;
+    let from = copy_snapshot(&db, &secondary).await;
+    let schema = secondary.replication_schema().await.expect("schema");
+    let entries = db.log_entries(from, 10_000).await.expect("log");
+    secondary.apply_log(&schema, &entries).await.expect("apply");
+    let handed_over = db.fence().await.expect("fence");
+
+    let promoted = secondary.promote().await.expect("promote");
+    assert_eq!((promoted.role, promoted.epoch), (Role::Primary, 2));
+    assert!(promoted.writes());
+    let epochs = secondary.epochs().await.expect("epochs");
+    assert_eq!(
+        epochs
+            .iter()
+            .map(|e| (e.epoch, e.first_seq))
+            .collect::<Vec<_>>(),
+        [(1, 1), (2, handed_over + 1)]
+    );
+    write_more(&secondary, &written).await;
+    let new_log = secondary
+        .log_entries(handed_over, 10_000)
+        .await
+        .expect("log");
+    assert_eq!(new_log[0].seq, handed_over + 1);
+    assert_eq!(new_log[0].table, "cluster_epochs");
+    assert!(new_log.iter().all(|entry| entry.epoch == 2));
+
+    let demoted = db
+        .become_secondary("https://pi.lan", TOKEN, Some(handed_over), 2)
+        .await
+        .expect("follow");
+    assert_eq!((demoted.role, demoted.fenced), (Role::Secondary, false));
+    assert!(db.log_entries(0, 10).await.expect("log").is_empty());
+    let schema = db.replication_schema().await.expect("schema");
+    db.apply_log(&schema, &new_log).await.expect("apply");
+    assert_eq!(dump(&db).await, dump(&secondary).await);
+    assert!(
+        db.log_entries(0, 10).await.expect("log").is_empty(),
+        "a secondary captures nothing"
+    );
+}
+
+#[db::test]
+async fn a_promotion_refuses_a_secondary_without_a_snapshot(db: Db) {
+    join(&db).await;
+    assert!(matches!(db.promote().await, Err(crate::DbError::Invalid)));
+}
+
+#[db::test]
+async fn the_files_written_since_a_seq_are_found_in_the_log(db: Db) {
+    init(&db).await;
+    let alice = db
+        .create_user(TenantId::DEFAULT, "alice", "hash")
+        .await
+        .expect("alice")
+        .id;
+    let mut tx = db.transaction(alice).await.expect("tx");
+    tx.insert_file(None, "old.txt", &content(1))
+        .await
+        .expect("old");
+    tx.commit().await.expect("commit");
+    let from = head(&db).await + 1;
+    let mut tx = db.transaction(alice).await.expect("tx");
+    tx.insert_folder(None, "docs").await.expect("folder");
+    let new = tx
+        .insert_file(None, "new.txt", &content(2))
+        .await
+        .expect("new");
+    tx.commit().await.expect("commit");
+
+    let files = db.files_written_since(from).await.expect("files");
+    assert_eq!(
+        files,
+        [super::WrittenFile {
+            owner: alice,
+            id: new.id
+        }]
+    );
 }
