@@ -3,10 +3,10 @@ use std::{collections::HashSet, time::Duration};
 use bytes::Bytes;
 use futures_util::{Stream, stream};
 use sha2::{Digest, Sha256};
-use tokio::fs;
+use tokio::{fs, io::AsyncReadExt};
 use uuid::Uuid;
 
-use db::{NodeId, UserId};
+use db::UserId;
 
 use super::*;
 use crate::{BodyError, FilesError};
@@ -57,12 +57,13 @@ async fn oversized_upload_is_rejected_and_cleaned_up() {
 async fn committed_blob_can_be_read_and_removed() {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = BlobStore::open(dir.path()).await.expect("open");
-    let (owner, node) = (UserId::new(), NodeId::new());
+    let owner = UserId::new();
     let staged = store.stage(body(&["data"]), 100).await.expect("stage");
-    store.commit(&staged, owner, node).await.expect("commit");
-    assert!(store.open_blob(owner, node).await.is_ok());
-    store.remove(owner, node).await.expect("remove");
-    assert!(store.open_blob(owner, node).await.is_err());
+    store.commit(&staged, owner).await.expect("commit");
+    let blob = staged.blob_id;
+    assert!(store.open_blob(owner, blob).await.is_ok());
+    store.remove(owner, blob).await.expect("remove");
+    assert!(store.open_blob(owner, blob).await.is_err());
 }
 
 #[tokio::test]
@@ -137,4 +138,72 @@ async fn sweep_removes_only_stale_orphans() {
         store.partial_len(orphan).await,
         Err(FilesError::NotFound)
     ));
+}
+
+#[tokio::test]
+async fn version_files_of_an_older_layout_move_into_blobs() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (owner, version) = (UserId::new(), Uuid::now_v7());
+    let legacy = dir.path().join("versions").join(owner.to_string());
+    fs::create_dir_all(&legacy).await.expect("legacy dir");
+    fs::write(legacy.join(version.to_string()), b"old")
+        .await
+        .expect("legacy version");
+
+    let store = BlobStore::open(dir.path()).await.expect("open");
+
+    let mut moved = Vec::new();
+    store
+        .open_blob(owner, version)
+        .await
+        .expect("moved")
+        .read_to_end(&mut moved)
+        .await
+        .expect("read");
+    assert_eq!(moved, b"old");
+    assert!(!dir.path().join("versions").exists());
+    BlobStore::open(dir.path()).await.expect("open again");
+}
+
+#[tokio::test]
+async fn received_content_is_kept_only_when_it_matches() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = BlobStore::open(dir.path()).await.expect("open");
+    let (owner, blob) = (UserId::new(), Uuid::now_v7());
+    let sha = Sha256::digest(b"hello").to_vec();
+
+    let wrong = store
+        .receive(owner, blob, body(&["hellO"]), 5, &sha)
+        .await
+        .expect("receive");
+    assert!(!wrong);
+    assert!(!store.has_blob(owner, blob).await.expect("exists"));
+
+    let right = store
+        .receive(owner, blob, body(&["hel", "lo"]), 5, &sha)
+        .await
+        .expect("receive");
+    assert!(right);
+    assert!(store.has_blob(owner, blob).await.expect("exists"));
+}
+
+#[tokio::test]
+async fn blob_ids_lists_every_committed_blob_and_nothing_else() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = BlobStore::open(dir.path()).await.expect("open");
+    let owner = UserId(Uuid::now_v7());
+    let staged = store.stage(body(&["one"]), 100).await.expect("stage");
+    store.commit(&staged, owner).await.expect("commit");
+    store
+        .stage(body(&["pending"]), 100)
+        .await
+        .expect("staged only");
+    fs::write(dir.path().join("blobs").join("stray.txt"), b"x")
+        .await
+        .expect("stray");
+
+    assert_eq!(
+        store.blob_ids().await.expect("list"),
+        [(owner, staged.blob_id)]
+    );
 }

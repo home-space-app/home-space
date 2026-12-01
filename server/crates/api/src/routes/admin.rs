@@ -5,10 +5,10 @@ use axum::{
     routing::{delete, get, put},
 };
 
-use db::UserId;
+use db::{Db, TenantId, UserId};
 use protocol::{
-    Account, AccountDevice, CreateAccount, DatabaseStatus, DiskStatus, ServerStatus, SetPassword,
-    UpdateAccount, UserStorage,
+    Account, AccountDevice, ClusterInstance, ClusterStatus, CreateAccount, DatabaseStatus,
+    DiskStatus, ServerStatus, SetPassword, UpdateAccount, UserStorage,
 };
 
 use crate::extract::{ApiJson, ApiPath};
@@ -144,6 +144,14 @@ async fn status(
     _admin: AdminUser,
 ) -> Result<Json<ServerStatus>, ApiError> {
     let report = tenant.accounts.storage_report().await?;
+    // The instances are the operator's, like the disk; a hosted site's admins do not see them.
+    let cluster = if tenant.id == TenantId::DEFAULT {
+        cluster_status(&state.cluster.db)
+            .await
+            .map_err(files::FilesError::from)?
+    } else {
+        None
+    };
     Ok(Json(ServerStatus {
         version: state.info.version.clone(),
         started_at: state.info.started_at,
@@ -168,5 +176,40 @@ async fn status(
             size_bytes: u64::try_from(report.database.size_bytes).ok(),
             migrations: report.database.migrations,
         },
+        cluster,
+    }))
+}
+
+async fn cluster_status(db: &Db) -> Result<Option<ClusterStatus>, db::DbError> {
+    let Some(state) = db.cluster_state().await? else {
+        return Ok(None);
+    };
+    let head = if state.role == db::replication::Role::Primary {
+        db.log_position().await?.map(|position| position.seq)
+    } else {
+        state.applied_seq
+    };
+    let instances = db
+        .members()
+        .await?
+        .into_iter()
+        .filter(|member| Some(member.id) != state.member_id)
+        .map(|member| ClusterInstance {
+            name: member.name,
+            url: member.url,
+            last_seen_at: member.last_seen_at,
+            applied_seq: member.applied_seq,
+            pending_blobs: member.pending_blobs,
+            version: member.version,
+        })
+        .collect();
+    Ok(Some(ClusterStatus {
+        name: state.name,
+        role: state.role.as_str().to_owned(),
+        epoch: state.epoch,
+        fenced: state.fenced,
+        head,
+        url: state.url,
+        instances,
     }))
 }

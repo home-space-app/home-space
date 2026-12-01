@@ -14,13 +14,6 @@ pub struct NodeUpdate {
     pub parent_id: Patch<NodeId>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BlobOp {
-    Archive { node: NodeId, version_id: Uuid },
-    Promote { from: NodeId, to: NodeId },
-    Remove { node: NodeId },
-}
-
 #[derive(Clone, Debug)]
 pub enum StoreOutcome {
     Created(Node),
@@ -46,7 +39,9 @@ pub struct MoveOutcome {
     pub updated: Vec<Node>,
     pub deleted: Vec<Node>,
     pub content_changed: Vec<NodeId>,
-    pub blob_ops: Vec<BlobOp>,
+    /// Blobs no row may point at any more once the move committed; see
+    /// `ContentStore::release_blobs`.
+    pub released_blobs: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,7 +60,9 @@ pub struct MoveBatch {
     pub updated: Vec<Node>,
     pub deleted: Vec<Node>,
     pub content_changed: Vec<NodeId>,
-    pub blob_ops: Vec<BlobOp>,
+    /// Blobs no row may point at any more once the move committed; see
+    /// `ContentStore::release_blobs`.
+    pub released_blobs: Vec<Uuid>,
     pub binned: bool,
 }
 

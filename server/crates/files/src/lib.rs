@@ -25,8 +25,7 @@ pub use store::BlobStore;
 pub use transfers::{DEFAULT_TRANSFER_TTL, MAX_TRANSFER_ITEMS, SavedTransfer, TransferService};
 pub use trash::TrashService;
 pub use tree::{
-    BlobOp, MoveBatch, MoveConflict, MoveOutcome, NodeUpdate, StoreOptions, StoreOutcome,
-    TrashOutcome,
+    MoveBatch, MoveConflict, MoveOutcome, NodeUpdate, StoreOptions, StoreOutcome, TrashOutcome,
 };
 pub use uploads::{ChunkOutcome, UploadRequest, UploadService, UploadStatus, UploadTarget};
 pub use versions::VersionService;

@@ -100,8 +100,8 @@ impl NodeService {
         id: NodeId,
     ) -> Result<(Node, fs::File), FilesError> {
         let node = self.content.db.get_node(owner, id).await?;
-        if node.kind == NodeKind::File {
-            let file = self.content.store.open_blob(owner, id).await?;
+        if let Some(blob) = node.blob_id {
+            let file = self.content.store.open_blob(owner, blob).await?;
             Ok((node, file))
         } else {
             Err(FilesError::NotAFile)
@@ -237,7 +237,9 @@ impl NodeService {
         update: NodeUpdate,
     ) -> Result<MoveOutcome, FilesError> {
         let outcome = tree::update_node(&self.content.db, owner, id, update).await?;
-        self.content.apply_blob_ops(owner, &outcome.blob_ops).await;
+        self.content
+            .release_blobs(owner, &outcome.released_blobs)
+            .await;
         self.content.events.publish(emitted::moved(&outcome)).await;
         Ok(outcome)
     }
@@ -250,7 +252,9 @@ impl NodeService {
         on_conflict: OnConflict,
     ) -> Result<MoveBatch, FilesError> {
         let batch = tree::move_nodes(&self.content.db, owner, ids, parent, on_conflict).await?;
-        self.content.apply_blob_ops(owner, &batch.blob_ops).await;
+        self.content
+            .release_blobs(owner, &batch.released_blobs)
+            .await;
         self.content
             .events
             .publish(emitted::moved_batch(owner, &batch, batch.binned))

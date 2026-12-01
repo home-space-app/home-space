@@ -99,6 +99,7 @@ type, a bad id in the path, a missing header), **415** for a body in the wrong f
 | `tenant-unavailable` | 503 | `internal` | The site of this host is disabled, being deleted, or not set up. |
 | `secrets-key-missing` | 503 | `internal` | No authenticator app can be added: the server has no `HOMESPACE_SECRETS_KEY` to keep its secret with. |
 | `browser-login-unavailable` | 503 | `internal` | Apps cannot sign in in the browser: the server does not serve the web client (`HOMESPACE_WEB_ROOT`). |
+| `not-primary` | 503 | `internal` | The server is a secondary that keeps a copy of the primary and takes no requests; retry after `Retry-After` seconds, by when a proxy may send the request to the primary. |
 | `quota-exceeded` | 507 | `quota_exceeded` | Storing this would pass the account's `quota`; `available` bytes are left. |
 
 A test in `shared/protocol` checks that this table lists every problem type with its status.

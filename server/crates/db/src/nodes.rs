@@ -1,6 +1,6 @@
 use uuid::Uuid;
 
-use crate::{Db, DbError, Node, NodeId, UserId, backend::Conn, params::IdList};
+use crate::{Db, DbError, Node, NodeId, NodeKind, UserId, backend::Conn, params::IdList};
 
 pub const FOLDER_MIME: &str = "inode/directory";
 
@@ -15,10 +15,13 @@ macro_rules! folder_exists {
     };
 }
 
-macro_rules! file_versions_of {
+macro_rules! blobs_of_files {
     ($backend:ident) => {
         concat!(
-            "SELECT id FROM file_versions WHERE owner_id = $1 AND node_id ",
+            "SELECT blob_id FROM file_versions WHERE owner_id = $1 AND node_id ",
+            in_ids!($backend, "$2"),
+            " UNION ALL SELECT blob_id FROM nodes WHERE owner_id = $1 AND blob_id IS NOT NULL \
+             AND id ",
             in_ids!($backend, "$2")
         )
     };
@@ -38,7 +41,7 @@ impl Db {
         require_folder(tx.conn(), owner, new.parent_id).await?;
         let node = on_backend!(tx.conn(), |conn| sqlx::query_as::<_, Node>(concat!(
             "INSERT INTO nodes (id, owner_id, parent_id, kind, name, size, sha256, mime, \
-             edited_on) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING ",
+             edited_on, blob_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING ",
             node_columns!(),
             ""
         ))
@@ -51,6 +54,7 @@ impl Db {
         .bind(new.sha256)
         .bind(new.mime)
         .bind(self.device)
+        .bind((new.kind == NodeKind::File).then_some(new.id.0))
         .fetch_one(conn)
         .await)?;
         tx.commit().await?;
@@ -108,7 +112,7 @@ impl Db {
                      UNION ALL \
                      SELECT ",
                 "n.id, n.owner_id, n.parent_id, n.kind, n.name, n.size, n.sha256, n.mime, \
-                     n.version, n.created_at, n.updated_at, n.edited_on, c.depth + 1 \
+                     n.version, n.created_at, n.updated_at, n.edited_on, n.blob_id, c.depth + 1 \
                      FROM nodes n JOIN chain c ON n.id = c.parent_id AND n.owner_id = $2 \
                  ) SELECT ",
                 node_columns!(),
@@ -153,10 +157,10 @@ impl Db {
         .bind(owner)
         .fetch_all(conn)
         .await)?;
-        let versions = on_backend!(
+        let blobs = on_backend!(
             tx.conn(),
-            postgres: file_versions_of!(postgres),
-            sqlite: file_versions_of!(sqlite),
+            postgres: blobs_of_files!(postgres),
+            sqlite: blobs_of_files!(sqlite),
             |conn, sql| sqlx::query_scalar::<_, Uuid>(sql)
                 .bind(owner)
                 .bind(files.iter().collect::<IdList>())
@@ -175,7 +179,7 @@ impl Db {
             return Err(DbError::NotFound);
         }
         tx.commit().await?;
-        Ok(DeletedNodes { files, versions })
+        Ok(DeletedNodes { files, blobs })
     }
 
     async fn require_folder(&self, owner: UserId, id: Option<NodeId>) -> Result<(), DbError> {

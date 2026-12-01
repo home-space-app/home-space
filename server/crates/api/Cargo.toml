@@ -9,6 +9,7 @@ publish.workspace = true
 accounts.workspace = true
 auth.workspace = true
 axum.workspace = true
+cluster.workspace = true
 base64.workspace = true
 bytes.workspace = true
 db.workspace = true

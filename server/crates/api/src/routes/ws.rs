@@ -17,6 +17,7 @@ use tokio::{
 use uuid::Uuid;
 
 use auth::{AuthError, Grant};
+use cluster::ClusterRole;
 use db::UserId;
 use notifications::{Event, Hub, Presence};
 use protocol::{ClientMessage, DeviceInfo, TicketRequest};
@@ -35,6 +36,8 @@ const MAX_MESSAGE_BYTES: usize = 4096;
 const MAX_SOCKETS_PER_USER: usize = 32;
 const SESSION_ENDED: &str = "session ended";
 const CREDENTIALS_EXPIRED: &str = "credentials expired";
+/// The instance stopped taking writes: reconnecting reaches the new primary through the proxy.
+const NOT_PRIMARY: &str = "not primary";
 
 pub fn routes() -> Router<AppState> {
     Router::new().route("/ws", get(upgrade))
@@ -71,7 +74,11 @@ async fn upgrade(
         .hub
         .subscribe_within(grant.user_id, MAX_SOCKETS_PER_USER)
         .ok_or(ApiError::TooManyConnections)?;
-    let feeds = Feeds { events, ended };
+    let feeds = Feeds {
+        events,
+        ended,
+        role: state.cluster.role.clone(),
+    };
     let connection = Connection::new(state.hub, tenant, grant);
     Ok(ws
         .max_message_size(MAX_MESSAGE_BYTES)
@@ -89,6 +96,7 @@ fn remaining_lifetime(token_exp: i64) -> Duration {
 struct Feeds {
     events: Receiver<Event>,
     ended: Receiver<UserId>,
+    role: ClusterRole,
 }
 
 enum Step {
@@ -104,16 +112,20 @@ async fn session(
     Feeds {
         mut events,
         mut ended,
+        role,
     }: Feeds,
     lifetime: Duration,
 ) {
     let expiry = tokio::time::sleep(lifetime);
     tokio::pin!(expiry);
+    let stopped_writing = role.stopped_writing();
+    tokio::pin!(stopped_writing);
     let mut ping = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
     loop {
         let step = tokio::select! {
             biased;
             () = &mut expiry => Step::Close(close_code::AGAIN, CREDENTIALS_EXPIRED),
+            () = &mut stopped_writing => Step::Close(close_code::AGAIN, NOT_PRIMARY),
             notice = ended.recv() => connection.on_session_notice(notice).await,
             _ = ping.tick() => connection.on_ping().await,
             event = events.recv() => connection.forward(event).await,

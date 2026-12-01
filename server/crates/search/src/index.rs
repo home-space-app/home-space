@@ -64,9 +64,12 @@ impl Inner {
                     .await?;
             }
             Some(provider) => {
+                let Some(blob) = node.blob_id else {
+                    return Ok(());
+                };
                 let mut reader = self
                     .store
-                    .open_blob(job.owner, job.node)
+                    .open_blob(job.owner, blob)
                     .await?
                     .into_std()
                     .await;

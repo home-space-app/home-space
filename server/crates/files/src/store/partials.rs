@@ -95,6 +95,7 @@ impl BlobStore {
     pub fn adopt_partial(&self, upload: Uuid, size: u64, sha256: Vec<u8>) -> StagedBlob {
         StagedBlob {
             path: self.partial_path(upload),
+            blob_id: Uuid::now_v7(),
             size,
             sha256,
         }

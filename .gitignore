@@ -37,3 +37,6 @@ clients/desktop/packaging/flatpak/cargo-sources.json
 .flatpak-builder/
 clients/mobile/androidApp/release/
 analysis/
+server/homespace.db
+server/homespace.db-shm
+server/homespace.db-wal

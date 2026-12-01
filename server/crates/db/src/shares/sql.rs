@@ -31,7 +31,7 @@ macro_rules! received_columns {
 macro_rules! item_columns {
     () => {
         "n.id, n.owner_id, n.parent_id, n.kind, n.name, n.size, n.sha256, n.mime, n.version, \
-         n.created_at, n.updated_at, n.edited_on"
+         n.created_at, n.updated_at, n.edited_on, n.blob_id"
     };
 }
 

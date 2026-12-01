@@ -1,4 +1,5 @@
 mod cli;
+mod cluster_settings;
 mod config;
 mod jobs;
 mod server;
