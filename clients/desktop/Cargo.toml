@@ -14,7 +14,7 @@ path = "src/main.rs"
 api-client.workspace = true
 client-core.workspace = true
 iced = { version = "0.14.0", features = ["advanced", "image-without-codecs", "qr_code", "svg", "tokio"] }
-keyring = { version = "4.2.0", optional = true }
+keyring-core = { version = "1.1.0", optional = true }
 # Returns freed memory to the OS, which glibc's per-thread arenas keep for the life of the process.
 mimalloc = "0.1.52"
 # The decoders behind iced's image widget: the types `src/viewers.rs` shows in the image viewer.
@@ -45,8 +45,15 @@ zeroize = "1.8.2"
 [features]
 # Keep the session in the system keyring (macOS Keychain, Secret Service, ...). Without it the
 # session is a file under ~/.local/share/home-space, which unsigned dev builds can read without
-# unlocking the keychain after every rebuild.
-keyring = ["dep:keyring"]
+# unlocking the keychain after every rebuild. The platform stores are opened through keyring-core
+# rather than the keyring crate, which gives up for good when the keyring is not there yet: an app
+# started at login retries until it is.
+keyring = [
+    "dep:keyring-core",
+    "dep:apple-native-keyring-store",
+    "dep:windows-native-keyring-store",
+    "dep:zbus-secret-service-keyring-store",
+]
 # Lets the app be inspected: enables iced's devtools (F12 overlay) and reports to the `comet`
 # debugger. Use comet's 0.14.0 tag to match iced 0.14:
 #   cargo install --git https://github.com/iced-rs/comet --tag 0.14.0 && comet
@@ -56,6 +63,18 @@ debug = ["iced/debug"]
 # Security keys over USB HID (src/protected/security_key.rs). Windows lets only administrators
 # open FIDO devices, so it would need the WebAuthn API instead. On Linux, hidapi builds against
 # libudev: systemd-devel (Fedora) or libudev-dev (Debian, Ubuntu).
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rust"], optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies.apple-native-keyring-store]
+version = "1.0.3"
+features = ["keychain"]
+optional = true
+
+[target.'cfg(target_os = "windows")'.dependencies.windows-native-keyring-store]
+version = "1.1.0"
+optional = true
+
 [target.'cfg(not(windows))'.dependencies]
 ctap-hid-fido2 = "3.6.1"
 hidapi = "2.6.7"

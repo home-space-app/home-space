@@ -67,6 +67,7 @@ const FAILED_BUTTONS_PADDING: Padding = Padding {
 };
 const HEADING_SIZE: f32 = 18.0;
 const RESUME_FAILED: &str = "Could not resume the session";
+const KEYRING_UNAVAILABLE: &str = "The keyring that keeps your session could not be opened";
 const WAITING_FOR_BROWSER: &str = "Waiting for the browser…";
 const PROBE_DELAY: Duration = Duration::from_millis(600);
 
@@ -87,7 +88,7 @@ pub enum Message {
     FocusNext,
     FocusPrevious,
     Finished(Result<(Client, Me), String>),
-    SavedLoaded(Option<Saved>),
+    SavedLoaded(Result<Option<Saved>, String>),
     LastServerLoaded(Option<String>),
     Restored(Restored),
 }
@@ -252,14 +253,17 @@ impl State {
                 self.error = Some(err);
                 Update::Task(Task::none())
             }
-            Message::SavedLoaded(Some(saved)) => {
+            Message::SavedLoaded(Ok(Some(saved))) => {
                 self.server.clone_from(&saved.server);
                 Update::Task(Task::perform(session::resume(saved), Message::Restored))
             }
-            Message::SavedLoaded(None) => Update::Task(Task::perform(
-                last_server::load(),
-                Message::LastServerLoaded,
-            )),
+            Message::SavedLoaded(Ok(None)) => Update::Task(load_last_server()),
+            Message::SavedLoaded(Err(reason)) => {
+                self.busy = false;
+                self.restoring = false;
+                self.resume_failed = Some(format!("{KEYRING_UNAVAILABLE}: {reason}"));
+                Update::Task(load_last_server())
+            }
             Message::LastServerLoaded(server) => {
                 if let Some(server) = server {
                     self.server = server;
@@ -691,6 +695,10 @@ fn sign_in_error(err: &ApiError) -> String {
     }
 }
 
+fn load_last_server() -> Task<Message> {
+    Task::perform(last_server::load(), Message::LastServerLoaded)
+}
+
 async fn fetch_providers(server: String) -> Result<Providers, String> {
     Client::new(server)
         .providers()
@@ -734,7 +742,7 @@ mod tests {
     #[test]
     fn without_a_saved_session_the_last_server_is_offered() {
         let (mut state, _task) = State::restoring();
-        let _ = state.update(Message::SavedLoaded(None));
+        let _ = state.update(Message::SavedLoaded(Ok(None)));
         assert!(state.is_restoring());
 
         let _ = state.update(Message::LastServerLoaded(Some(SAVED_SERVER.to_owned())));
@@ -744,6 +752,24 @@ mod tests {
             (SAVED_SERVER, false, false)
         );
         assert_eq!(state.probe, 1);
+    }
+
+    #[test]
+    fn a_keyring_that_cannot_be_opened_is_a_failed_resume_shown_for_the_last_server() {
+        let (mut state, _task) = State::restoring();
+
+        let _ = state.update(Message::SavedLoaded(
+            Err("the keyring is locked".to_owned()),
+        ));
+        assert!(!state.is_restoring());
+        assert_eq!(
+            state.resume_failed.as_deref(),
+            Some("The keyring that keeps your session could not be opened: the keyring is locked")
+        );
+
+        let _ = state.update(Message::LastServerLoaded(Some(SAVED_SERVER.to_owned())));
+        assert_eq!(state.server, SAVED_SERVER);
+        assert!(state.resume_failed());
     }
 
     #[test]
@@ -836,10 +862,10 @@ mod tests {
     fn a_saved_session_shows_its_server_while_it_resumes() {
         let (mut state, _task) = State::restoring();
 
-        let _ = state.update(Message::SavedLoaded(Some(Saved {
+        let _ = state.update(Message::SavedLoaded(Ok(Some(Saved {
             server: SAVED_SERVER.to_owned(),
             refresh_token: "token".to_owned(),
-        })));
+        }))));
 
         assert_eq!(
             (state.server.as_str(), state.restoring),
@@ -868,7 +894,7 @@ mod tests {
         let (mut state, _task) = State::restoring();
         assert_eq!(hint(&state).as_deref(), Some("Resuming your session…"));
 
-        let _ = state.update(Message::SavedLoaded(None));
+        let _ = state.update(Message::SavedLoaded(Ok(None)));
         assert_eq!(hint(&state).as_deref(), Some("Resuming your session…"));
 
         let _ = state.update(Message::LastServerLoaded(None));
