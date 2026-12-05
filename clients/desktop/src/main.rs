@@ -13,6 +13,7 @@ mod events;
 mod executor;
 mod file_dialog;
 mod icons;
+mod last_server;
 mod locale;
 mod login;
 mod notification;

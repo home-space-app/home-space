@@ -15,6 +15,7 @@ use protocol::{Me, Providers};
 use crate::{
     browser::parts::{FIELD_PADDING, alert_error, field, outlined, primary},
     icons::{ICON_SIZE, Icon, Tint},
+    last_server,
     session::{self, Restored, Saved},
     sso, theme,
 };
@@ -87,6 +88,7 @@ pub enum Message {
     FocusPrevious,
     Finished(Result<(Client, Me), String>),
     SavedLoaded(Option<Saved>),
+    LastServerLoaded(Option<String>),
     Restored(Restored),
 }
 
@@ -254,7 +256,14 @@ impl State {
                 self.server.clone_from(&saved.server);
                 Update::Task(Task::perform(session::resume(saved), Message::Restored))
             }
-            Message::SavedLoaded(None) => {
+            Message::SavedLoaded(None) => Update::Task(Task::perform(
+                last_server::load(),
+                Message::LastServerLoaded,
+            )),
+            Message::LastServerLoaded(server) => {
+                if let Some(server) = server {
+                    self.server = server;
+                }
                 self.busy = false;
                 self.restoring = false;
                 Update::Task(self.schedule_probe())
@@ -723,6 +732,33 @@ mod tests {
     }
 
     #[test]
+    fn without_a_saved_session_the_last_server_is_offered() {
+        let (mut state, _task) = State::restoring();
+        let _ = state.update(Message::SavedLoaded(None));
+        assert!(state.is_restoring());
+
+        let _ = state.update(Message::LastServerLoaded(Some(SAVED_SERVER.to_owned())));
+
+        assert_eq!(
+            (state.server.as_str(), state.busy, state.restoring),
+            (SAVED_SERVER, false, false)
+        );
+        assert_eq!(state.probe, 1);
+    }
+
+    #[test]
+    fn without_a_last_server_the_default_is_offered() {
+        let (mut state, _task) = State::restoring();
+
+        let _ = state.update(Message::LastServerLoaded(None));
+
+        assert_eq!(
+            (state.server.as_str(), state.restoring),
+            (DEFAULT_SERVER, false)
+        );
+    }
+
+    #[test]
     fn the_login_screen_after_signing_out_asks_the_server_how_to_sign_in() {
         let (state, _task) = State::signed_out(SAVED_SERVER.to_owned());
 
@@ -833,6 +869,9 @@ mod tests {
         assert_eq!(hint(&state).as_deref(), Some("Resuming your session…"));
 
         let _ = state.update(Message::SavedLoaded(None));
+        assert_eq!(hint(&state).as_deref(), Some("Resuming your session…"));
+
+        let _ = state.update(Message::LastServerLoaded(None));
         assert_eq!(hint(&state).as_deref(), Some("Contacting the server…"));
 
         let _ = state.update(Message::ProvidersLoaded(state.probe, Ok(providers(true))));

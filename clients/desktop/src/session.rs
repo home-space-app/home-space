@@ -85,15 +85,24 @@ pub async fn resume(saved: Saved) -> Restored {
 fn persist(server: &str, tokens: &mpsc::Receiver<Option<String>>) {
     for token in tokens {
         let result = match token {
-            Some(refresh_token) => save(&Saved {
-                server: server.to_owned(),
-                refresh_token,
-            }),
+            Some(refresh_token) => {
+                remember_server(server);
+                save(&Saved {
+                    server: server.to_owned(),
+                    refresh_token,
+                })
+            }
             None => forget(),
         };
         if let Err(err) = result {
             eprintln!("could not update the saved session: {err}");
         }
+    }
+}
+
+fn remember_server(server: &str) {
+    if let Err(err) = crate::last_server::remember(server) {
+        eprintln!("could not remember the server: {err}");
     }
 }
 
