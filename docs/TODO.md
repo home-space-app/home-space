@@ -20,5 +20,6 @@ Future improvements. Each item links to its write-up in [`todo/`](todo/).
 | Medium | L | [Primary and secondary instances: replicate to a standby (a Raspberry Pi), promote it on disaster, switch back](todo/replication.md) |
 | Medium | L | [Protected folders: end-to-end encrypted with a security key (YubiKey) or a password](todo/protected-folders.md) |
 | Medium | L | [Object storage backends: S3 and Azure Blob next to the local file system](todo/object-storage.md) |
+| Medium | L | [Desktop automation: local opt-in control API for AI agents (MCP) and end-to-end tests, headless iced tests](todo/desktop-automation.md) |
 | Medium | M | [Storage limits: usage done on the web; optional upload limit and free-space check left](todo/storage-limits.md) |
 | Medium | M | [Registered devices: done on every client; device management on mobile is under parity](todo/devices.md) |
