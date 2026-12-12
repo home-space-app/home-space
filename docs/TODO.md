@@ -4,22 +4,25 @@ Future improvements. Each item links to its write-up in [`todo/`](todo/).
 
 | Priority | Size | Name |
 |---|---|---|
-| High | L | [Sharing: done; groups, write access and share events left](todo/sharing.md) |
-| High | L | [Server clean-up: split long files and god services, separate API, business and DB, RFC 9457 errors](todo/server-refactoring.md) |
-| High | L | [Mobile feature parity: device management, sort choice, iOS breadcrumb](todo/mobile-feature-parity.md) |
-| High | M | [Version check: client and server versions, required features, green / yellow / red state, new version toast](todo/version-check.md) |
+| High | M | [Sharing: group recipients, share events, token rate limit, expired-share clean-up](todo/sharing.md) |
+| High | M | [Mobile feature parity: iOS device actions, sort choice, iOS breadcrumb, change password on iOS, storage usage](todo/mobile-feature-parity.md) |
+| High | S | [Server clean-up: drop the old error members, a share input type, small route and test splits](todo/server-refactoring.md) |
 | Medium | L | [Native Tailscale: the server and apps join a tailnet by themselves, so the server is reachable from anywhere without being public](todo/tailscale.md) |
-| Medium | L | [Send to device: done; Windows and web OS notifications left](todo/send-to-device.md) |
-| Medium | L | [macOS File Provider: Home Space in Finder with on-demand files, downloaded when opened](todo/macos-file-provider.md) |
-| Medium | L | [Windows Cloud Files: Home Space in File Explorer with on-demand files, downloaded when opened](todo/windows-cloud-files.md) |
-| Medium | L | [Mobile native file provider: done; Android rename, move and delete left](todo/mobile-file-provider.md) |
-| Medium | L | [Administration panel: done on the web; groups and reset links left](todo/admin-panel.md) |
-| Medium | L | [Linux on-demand files: the whole Home tree as a FUSE folder in the file manager, downloaded when opened](todo/linux-on-demand-files.md) |
-| Medium | L | [Multi-tenancy: one server for several groups of users, each on its own domain with its own users, signing key and identity provider](todo/multi-tenancy.md) |
-| Medium | L | [SQLite next to Postgres: a database backend for small servers such as a Raspberry Pi, Postgres stays the default](todo/sqlite.md) |
-| Medium | L | [Primary and secondary instances: replicate to a standby (a Raspberry Pi), promote it on disaster, switch back](todo/replication.md) |
-| Medium | L | [Protected folders: end-to-end encrypted with a security key (YubiKey) or a password](todo/protected-folders.md) |
-| Medium | L | [Object storage backends: S3 and Azure Blob next to the local file system](todo/object-storage.md) |
+| Medium | L | [macOS File Provider: port the iOS extension to macOS, desktop domain and session wiring, signing and notarization](todo/macos-file-provider.md) |
+| Medium | L | [Windows Cloud Files: on-demand files in File Explorer (cfapi provider, vfs-core, installer, signing)](todo/windows-cloud-files.md) |
+| Medium | L | [Linux on-demand files: FUSE mount of the Home tree (vfs-core, mount, writes, trash, file manager plugins)](todo/linux-on-demand-files.md) |
+| Medium | L | [Protected folders: Windows and macOS security keys, iOS, Android gaps, in-folder search, e2e tests](todo/protected-folders.md) |
+| Medium | L | [Object storage backends: blob journal, backend trait, S3 and Azure](todo/object-storage.md) |
+| Medium | L | [Administration: groups, OIDC admin group, reset links, default quota, usage counter, sync ignore list](todo/admin-panel.md) |
+| Medium | L | [Server manager: status, updates, settings schema and `config`, tenant commands, adopt](todo/server-manager.md) |
+| Medium | L | [Disk health (SMART): host collector, assessment, alerts and notifications](todo/disk-health.md) |
 | Medium | L | [Desktop automation: local opt-in control API for AI agents (MCP) and end-to-end tests, headless iced tests](todo/desktop-automation.md) |
-| Medium | M | [Storage limits: usage done on the web; optional upload limit and free-space check left](todo/storage-limits.md) |
-| Medium | M | [Registered devices: done on every client; device management on mobile is under parity](todo/devices.md) |
+| Medium | M | [Mobile native file provider: Android edit, delete, rename and move; iOS Recover; sign-out warning](todo/mobile-file-provider.md) |
+| Medium | M | [Multi-tenancy: tenant CLI, per-tenant storage roots and deletion, admin status scoping, operator docs](todo/multi-tenancy.md) |
+| Medium | M | [Local accounts: second-factor policy, provider MFA check, 1.0.0 password-form removal](todo/local-accounts.md) |
+| Medium | M | [Storage limits: optional upload limit, free-space reserve, usage on desktop and mobile](todo/storage-limits.md) |
+| Low | M | [Primary and secondary instances: content-unavailable after promote, transfers in flight, log size cap, tests, failover witness](todo/replication.md) |
+| Low | S | [Version check: e2e coverage, releases URL on mobile, site pin example](todo/version-check.md) |
+| Low | S | [Send to device: web browser notifications and auto-download](todo/send-to-device.md) |
+| Low | S | [Mobile recycle bin: Recover in iOS Files, restore to the original folder](todo/mobile-trash.md) |
+| Low | S | [SQLite next to Postgres: protected-folder query cost on large trees, backups of a running server, conversion question](todo/sqlite.md) |

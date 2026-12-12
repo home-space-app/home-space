@@ -60,7 +60,7 @@ It also gives us a baseline to compare against.
     a std then a tokio listener.
   - `status() -> {state: NeedsLogin | Starting | Running | Stopped, auth_url?, dns_name?, ips}`
   - `logout()`, `whois(peer_addr)`
-- **Serving:** `main.rs::serve` keeps the normal `HOMESPACE_BIND` listener (LAN and localhost)
+- **Serving:** `app/src/server.rs` `serve` keeps the normal `HOMESPACE_BIND` listener (LAN and localhost)
   and adds a second `axum::serve` on the tailnet listener with the same router. On the tailnet it
   serves HTTPS on 443 with the `ts.net` certificate when the tailnet allows it, and plain HTTP on
   80 otherwise. The admin can also turn the normal listener off (bind to `127.0.0.1` only) once the

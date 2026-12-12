@@ -26,23 +26,26 @@ The same as on macOS:
 
 ## What exists
 
-Checked in the repo on 2026-11-16:
-
-- **Desktop app.** iced 0.14 with tokio, a plain Rust binary. Linux packages: a `.tar.gz` with the
-  binary and a `.desktop` file (`release.yml`, job `desktop-linux`), and a Flatpak (PR #66, app id
+- **Desktop app.** iced 0.14 with tokio, a plain Rust binary in `iced::daemon` mode. It already
+  keeps running after its window closes with a tray icon (`ksni`,
+  `clients/desktop/src/tray/linux.rs`), shows desktop notifications
+  (`clients/desktop/src/notification/linux.rs`) and starts at login through `~/.config/autostart`
+  or the Background portal (`clients/desktop/src/autostart/linux.rs`).
+- **Packages.** A `.tar.gz`, a `.deb` and an `.rpm` (`release.yml`, job `desktop-linux`, from the
+  package metadata in `clients/desktop/Cargo.toml`), and a Flatpak (app id
   `app.home_space.HomeSpace`, `org.freedesktop.Platform` 26.08, `--filesystem=home`,
-  `--talk-name=org.freedesktop.secrets`). The Flatpak launcher points `XDG_DATA_HOME` at the host's
-  `~/.local/share` so sync can use the user's trash.
+  `--device=all`, `--talk-name=org.freedesktop.secrets`).
 - **Session.** One refresh token, in the Secret Service with the `keyring` feature (both Linux
   packages enable it) or in a file without it (`clients/desktop/src/session.rs`). Refresh tokens
   are single use, and a replayed one ends the whole session.
 - **Live updates.** The desktop keeps a websocket open (`clients/desktop/src/events.rs`) and gets
-  `NodeCreated`, `NodeUpdated`, `NodeDeleted` and `TrashChanged`. The server pings every 15 s.
+  `NodeCreated`, `NodeUpdated`, `NodeDeleted` and `TrashChanged`, and `Live::SignedOut` when the
+  session ends. The server pings every 15 s.
 - **Change journal.** `GET /changes?since=` pages with a cursor, returns the current cursor without
   `since`, answers `410 Gone` once the cursor is pruned, and reports a move to the bin as `Deleted`.
   Node ids survive moves and renames.
 - **Listing.** `GET /nodes?parent_id=` returns a folder's children in one answer, without paging.
-- **Content.** `GET /files/{id}/content` honours a single `Range` (`server/crates/api/src/routes/content.rs`).
+- **Content.** `GET /files/{id}/content` honours a single `Range` (`server/crates/api/src/support/download.rs`).
   Uploads go through the resumable `/uploads` API, which needs the total `size` up front. `node_id`
   replaces a file's content, `keep_both` picks a free name instead of adding a version, and
   `modified_at` older than the current file's `updated_at` archives the upload as a version instead
@@ -51,14 +54,15 @@ Checked in the repo on 2026-11-16:
   hash. There is no precondition on uploads or renames (no `If-Match` / expected version).
 - **Recycle bin.** A per-user hidden folder `.recycle-bin-{id}`. `DELETE /nodes/{id}` moves to the
   bin, `POST /trash/restore` brings back (with an `on_conflict`), `DELETE /trash/{id}` purges.
-- **Quota.** Uploads over the quota answer `507` with `quota_exceeded` (PR #65, merged).
+- **Quota.** Uploads over the quota answer `507` with `quota_exceeded`.
   `GET /storage` reports usage.
 - **Thumbnails.** The server has no thumbnail endpoint yet.
 - **sync-core** already has resumable downloads into `.part` files (`apply::part_path`,
   `apply::read_range`), the upload queue with saved upload sessions, and a SQLite store
   (`rusqlite`, bundled). Its tree logic is for full mirrors and is not reused as is.
 - **CI.** `flatpak.yml` builds the Flatpak on PRs that touch the desktop client; `release.yml`
-  builds the packages on tags. There is no workflow that runs the Rust tests on PRs.
+  builds the packages on tags. No workflow runs the clients' Rust tests on PRs
+  (`server-checks.yml` covers only `server/` and `shared/`).
 
 ## Options
 
@@ -94,10 +98,8 @@ clients/desktop/src/vfs/
   can be sent to another task, so slow calls (a download, a listing) don't block the loop. Unlike
   macOS, nothing else is started by the system, so there is no second process, no second session
   and no token hand-over.
-- **The app keeps running in the background** while the mount is on. Closing the window hides it;
-  a tray icon (StatusNotifierItem through `ksni`) offers Open, Pause and Quit. Quitting unmounts.
-  An optional autostart entry (`~/.config/autostart`, or the Background portal in the Flatpak)
-  mounts at login. This is the same open question as the macOS menu-bar mode.
+- **The app keeps running in the background** while the mount is on, with the existing tray icon
+  and autostart entry. Quitting from the tray unmounts; starting at login mounts.
 - **`vfs-core` does the work and is tested without FUSE**, with `wiremock` like the other clients.
   The FUSE adapter only translates inodes, file handles and errors. The Windows Cloud Files adapter
   uses the same core ([`windows-cloud-files.md`](windows-cloud-files.md)); its placeholders are real
@@ -124,7 +126,7 @@ Rejected inside the FUSE option:
 ### Sessions and storage
 
 - The mount uses the app's `Client`, so it shares the refresh logic and the Secret Service entry.
-  A session ended elsewhere (the websocket listener gets `None`) puts the mount in "signed out":
+  A session ended elsewhere (the websocket listener reports `Live::SignedOut`) puts the mount in "signed out":
   cached files stay readable, everything that needs the server answers `EACCES`, and the app shows
   "Sign in again". Sign-out unmounts after pending uploads are finished or the user confirms
   dropping them.
@@ -221,7 +223,7 @@ inode table maps both, so open handles keep working across the switch.
   file keeps its id, shares and versions.
 - **Temporary files** are kept local and never uploaded: `.~lock.*#`, `*.swp`, `*~`, `.goutputstream-*`,
   `.#*`, `*.part`, `*.crdownload`, `.directory`, `.Trash-*` (until phase 4). The list lives in
-  `vfs-core`, next to the one Windows will need.
+  `vfs-core`, shared with Windows; `sync-core`'s `scan::is_ignored` already has part of it.
 - **Stale base:** same as macOS. An optional `if_version` on `CreateUpload` would make it explicit;
   proposed as a server change shared with the macOS plan, not needed for phase 1.
 - **Metadata:** `rename` maps to `PATCH /nodes/{id}` (same folder) or `POST /nodes/move`. A name
@@ -233,7 +235,7 @@ inode table maps both, so open handles keep working across the switch.
   upload id.
 - **Errors after close.** An upload fails after the app that wrote the file got its `close()`.
   Most apps ignore `close()` errors anyway, so failures are shown by the app (a desktop
-  notification through the Notification portal, and the `error` badge), and the file stays dirty and
+  notification through `clients/desktop/src/notification.rs`, and the `error` badge), and the file stays dirty and
   is retried.
 
 ### Recycle bin
@@ -308,8 +310,9 @@ The mount and `sync-core` folder mappings do the same job in different ways. Bot
 
 ### Packaging and the Flatpak sandbox
 
-- **`.tar.gz` (and later `.deb`/`.rpm`):** the app mounts directly; it needs `fuse3` installed. A
-  `.deb`/`.rpm` can declare that dependency, which is a reason to add them (open question).
+- **`.tar.gz`, `.deb` and `.rpm`:** the app mounts directly; it needs `fuse3` installed. The `.deb`
+  and `.rpm` declare it (`depends` and `requires` in `clients/desktop/Cargo.toml`); for the tarball
+  it is documented.
 - **Flatpak:** a FUSE mount from inside the sandbox is not visible to the host. The app runs in its
   own mount namespace, so even with `/dev/fuse` (`--device=all`) the mount would exist only inside
   the sandbox, and `fusermount3` (setuid) is not available there. The options are:
@@ -346,11 +349,11 @@ The mount and `sync-core` folder mappings do the same job in different ways. Bot
    unmount from the app; websocket-driven updates; bookmarks. Writes answer `EROFS`. Behind a
    "Show Home Space as a folder" setting, off by default, not in the Flatpak.
 3. **Writes.** create, write, safe-save rename, rename, mkdir, unlink/rmdir to the server bin,
-   offline queue, quota and errors, the tray icon and background mode, notifications.
+   offline queue, quota and errors.
 4. **Polish.** The `.Trash-{uid}` trash backed by the server bin, pinning, Nautilus and Dolphin
    plugins, `home-space` CLI actions, thumbnails once the server has them, the `if_version`
-   precondition, autostart, then default on for native packages.
-5. **Packages.** `.deb`/`.rpm` with `fuse3` and the plugins; decide on the Flatpak (see open
+   precondition, then default on for native packages.
+5. **Packages.** `fuse3` and the plugins in the existing `.deb`/`.rpm`; decide on the Flatpak (see open
    questions).
 
 ## Platform details not yet confirmed
@@ -374,10 +377,8 @@ From documentation and other projects, not tried yet:
 
 - **Flatpak:** leave the mount out of the Flatpak (proposed), or try `flatpak-spawn --host` and
   accept that Flathub may refuse it?
-- **Distro packages:** add `.deb`/`.rpm` (and an AUR recipe) so `fuse3` and the file manager plugins
-  come as dependencies, or keep the `.tar.gz` and document `fuse3`?
-- **Background app:** may the app keep running after its window closes, with a tray icon and an
-  autostart entry? Needed for the mount to stay; the same question as the macOS menu-bar mode.
+- **AUR:** add an AUR recipe so `fuse3` and the file manager plugins come as dependencies on Arch,
+  or leave Arch users the `.tar.gz` and the documented `fuse3`?
 - **Mount point:** `~/Home Space` (with a space, like the app name), `~/HomeSpace`, or ask at
   first start?
 - **Cache size:** 10 % of the disk, at most 20 GiB, as default?
