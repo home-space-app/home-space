@@ -19,39 +19,40 @@ settings UI, per-user migration, and copying files between backends when they mo
 
 ## What is stored today
 
-`BlobStore` is the only code that touches content, and its API is small:
+Content is already immutable and addressed by id: `nodes.blob_id` and `file_versions.blob_id`
+point at `blobs/<owner>/<blob_id>`, which is never renamed, and overwrites and merges only change
+which row points at which blob (migration `0037_blob_ids.sql`). `BlobStore` is the only code
+that touches content:
 
 | Use | Methods | Local implementation |
 |---|---|---|
-| Single-request upload | `stage`, `commit`, `commit_version`, `discard` | write `tmp/<id>`, hash while writing, `rename` into place |
+| Single-request upload | `stage`, `stage_copy`, `receive`, `commit`, `discard` | write `tmp/<id>`, hash while writing, `rename` into place |
 | Resumable upload | `create_partial`, `append`, `partial_len`, `hash_partial`, `adopt_partial`, `remove_partial` | `uploads/<id>` grows with every chunk; offset = file length |
-| Download, search | `open_blob`, `open_version` | return a `tokio::fs::File` |
-| Versions and merges | `archive`, `promote` | `rename` between `blobs/<owner>/<node>` and `versions/<owner>/<version>` |
-| Delete | `remove`, `remove_version` | `remove_file` |
-| Clean-up | `sweep` | list `tmp/` and `uploads/`, remove old files |
+| Reading | `open_blob`, `has_blob`, `blob_path` | return a `tokio::fs::File` or a path |
+| Delete | `remove`, `remove_user` | `remove_file`, `remove_dir_all` |
+| Transfers | `link_into_transfer`, `commit_into_transfer`, `open_transfer_item`, `remove_transfer` | hard link (or copy) into `transfers/<id>/<item>` |
+| Clean-up | `sweep`, `sweep_transfers` | list `tmp/`, `uploads/` and `transfers/`, remove old entries |
 
-Three things in it do not carry over to object storage as they are:
+Two things in it do not carry over to object storage as they are:
 
-1. **Rename.** `archive` and `promote` (the `BlobOp`s that `db::nodes` returns for overwrites
-   and merges) are a free `rename` on disk. S3 and Azure have no rename: it is a server-side copy
-   plus a delete, which takes time on large files, and a single S3 `CopyObject` stops at 5 GB.
-2. **Append.** A resumable upload appends to a file and reads its length back as the offset.
+1. **Append.** A resumable upload appends to a file and reads its length back as the offset.
    Objects are immutable; S3 multipart parts must be at least 5 MiB (except the last), and a part
    is all or nothing.
-3. **`tokio::fs::File` in the API.** `download`, `download_version` and the search indexer get a
-   file handle. They need a byte stream (with `Range`) instead.
+2. **`tokio::fs::File` and paths in the API.** Downloads (`api::support::download::ranged`
+   seeks the file for `Range`), versions, the search indexer, share archives (`blob_path`),
+   transfers (hard links) and the cluster's blob sync (`server/crates/cluster`) get a file
+   handle or a path. They need a byte stream (with a range) instead.
 
 ## Proposal
 
-### Immutable blobs addressed by id
+### Blob journal
 
-Give every stored content its own id and never move it. The database points at blobs; changing
-which node or version owns some content is a database update, not a storage operation.
+Deleting already removes a blob only once no row points at it (`Db::unreferenced_blobs`), but it
+runs after the commit: a crash in between, or a failed delete (`"failed to remove blob"`, logged
+and forgotten), leaves an orphaned blob. A crash between writing a blob and the commit that
+references it does the same.
 
 ```sql
-ALTER TABLE nodes         ADD COLUMN blob_id UUID;   -- NULL for folders
-ALTER TABLE file_versions ADD COLUMN blob_id UUID NOT NULL;
-
 -- Content written but not yet referenced (an upload in flight), and content no longer referenced
 -- (deleted, or replaced in a merge). A worker finishes both.
 CREATE TABLE blob_journal (
@@ -62,26 +63,18 @@ CREATE TABLE blob_journal (
 );
 ```
 
-- Object key: `blobs/<owner_id>/<blob_id>` under an optional prefix. The local layout stays the
-  same for nodes, because the migration sets `blob_id = id` for existing files: their path does
-  not change. Existing version files move once from `versions/<owner>/<version>` to
-  `blobs/<owner>/<version>` (with `blob_id = id`), a `rename` on the same disk.
-- `BlobOp::Archive` becomes "the new version row takes the node's `blob_id`, the node gets the
-  new one". `BlobOp::Promote` becomes "`to.blob_id = from.blob_id`". `BlobOp::Remove` becomes a
-  `blob_journal` row with `state = 'delete'`, written **in the same transaction** that drops the
-  reference. `apply_blob_ops` goes away.
 - Writing: insert a `pending` journal row, write the object, then the transaction that creates
   the node or version deletes the journal row. A crash in between leaves a `pending` row that the
   worker removes (with the object) after `HOMESPACE_UPLOAD_EXPIRY_HOURS`. No bucket listing is
   needed to find orphans.
-- Deleting: the worker takes `delete` rows, checks that no `nodes`, `file_versions` or
-  `transfer_items` row still references the blob, deletes the object, then the row. A failed
-  delete is retried on the next run instead of being logged and forgotten as today.
-
-This is worth doing on its own: today the `BlobOp`s run after the commit and a failure leaves the
-database and the disk out of step (`"failed to apply blob operation"`). It also makes
-deduplication by SHA-256 possible later (several rows, one blob), which the delete check already
-handles.
+- Deleting: the transaction that drops the last reference writes a `delete` row. The worker takes
+  `delete` rows, checks that no `nodes`, `file_versions` or `transfer_items` row still
+  references the blob, deletes the object, then the row. A failed delete is retried on the next
+  run.
+- Empty trash and purge write `delete` rows the same way.
+- It needs a migration for both Postgres and SQLite (`server/migrations/postgres` and
+  `server/migrations/sqlite`). It also makes deduplication by SHA-256 possible later (several
+  rows, one blob), which the delete check already handles.
 
 ### Storage trait
 
@@ -110,12 +103,13 @@ pub trait Backend: Send + Sync {
 - Keep our own `LocalBackend` (today's code) for the local file system rather than
   `object_store::local`, so local installs keep `rename`-based atomic writes, the existing
   resumable-upload files and `fsync` behaviour.
-- `download` and `download_version` return a `Blob { size, stream }`. The API wraps the stream in
-  `Body::from_stream`. Implement `Range` here once, for downloads, shares
-  ([sharing.md](sharing.md)) and transfers ([send-to-device.md](send-to-device.md)).
+- Object key: `blobs/<owner_id>/<blob_id>` under an optional prefix, the layout the local
+  backend already uses.
+- Reads return a `Blob { size, stream }`. `ranged` asks the backend for the range instead of
+  seeking a file, for downloads, shares ([sharing.md](sharing.md)) and transfers.
 - The search indexer reads through `tokio_util::io::SyncIoBridge` over the stream inside
-  `spawn_blocking`, so `ContentProvider::extract(&mut dyn Read)` does not change. It already
-  stops at `MAX_CONTENT_BYTES`; with a range request it fetches only that much.
+  `spawn_blocking`, so the extractor still gets a `Read`. It already stops at
+  `MAX_CONTENT_BYTES`; with a range request it fetches only that much.
 
 ### Uploads
 
@@ -134,10 +128,10 @@ pub trait Backend: Send + Sync {
   - S3 parts must be at least 5 MiB except the last. `HOMESPACE_UPLOAD_CHUNK_BYTES` must be at least
     5 MiB with an S3 backend (checked at start-up), and a non-final chunk smaller than that is
     refused with 409 and the current offset.
-  - The SHA-256 can no longer be rebuilt by reading the partial file, because S3 parts cannot be
-    read before completion. Store the hasher state after each part (`sha2` 0.11 implements
-    `digest::SerializableState`, about 100 bytes) in `uploads.hash_state`. This also removes the
-    re-read after a restart on the local backend.
+  - The SHA-256 can no longer be rebuilt by reading the partial file (`hash_partial`), because
+    S3 parts cannot be read before completion. Store the hasher state after each part (`sha2`
+    0.11 implements `digest::SerializableState`, about 100 bytes) in `uploads.hash_state`. This
+    also removes the re-read after a restart on the local backend.
   - Expiry and cancel call `abort_parts`. Also set a bucket lifecycle rule ("abort incomplete
     multipart uploads after 2 days") as a safety net; the README documents it.
 
@@ -161,37 +155,31 @@ pub trait Backend: Send + Sync {
 
 ### Interaction with other features
 
-- **Recycle bin**: trashing only changes `parent_id`; no content moves, on any backend. Empty
-  trash and purge write `delete` journal rows in their transaction; the worker deletes the
-  objects. Restore with Override reuses the merge code, which now updates `blob_id`s.
-- **Versions**: overwrite and merge become pointer updates, so a 20 GB file is versioned as
-  quickly on S3 as on disk.
-- **Send to device** ([send-to-device.md](send-to-device.md)): the plan uses a hard link to
-  `blobs/<owner>/<node>` as a free snapshot. With immutable blobs, `transfer_items.blob_id`
-  simply references the node's current blob on every backend; the delete check above keeps it
-  alive until the transfer finishes. Local items upload into a new blob like any upload. The
-  `transfers/<id>/` directory is no longer needed. If this item ships first, change that plan's
-  storage section before it is built.
-- **Sharing** ([sharing.md](sharing.md)): share downloads go through the same `Blob` stream
-  with `Range`. No change to the plan.
-- **Storage limits** ([storage-limits.md](storage-limits.md)): `statvfs` free space only means
-  something for the local backend. The backend reports `capacity() -> Option<u64>`; S3/Azure
-  return `None`, so the free-space reserve is skipped there and the UI shows usage only (sum of
-  `size` from the database, which already counts versions and the bin). Per-user quotas work
-  the same on every backend.
+- **Send to device** ([../send-to-device.md](../send-to-device.md)): a file sent from the tree is
+  hard-linked into `transfers/<id>/<item>` (`BlobStore::link_into_transfer`), which only works on
+  a local disk. With a remote backend, `transfer_items.blob_id` references the node's current
+  blob instead; the journal's delete check keeps it alive until the transfer finishes. Local
+  items upload into a new blob like any upload, and the `transfers/<id>/` directory is no longer
+  needed.
+- **Storage limits** ([storage-limits.md](storage-limits.md)): `statvfs` free space
+  (`BlobStore::disk_space`) only means something for the local backend. S3/Azure report none, so
+  a free-space reserve is skipped there and the UI shows usage only (sum of `size` from the
+  database, which already counts versions and the bin). Per-user quotas work the same on every
+  backend.
 - **Search**: content extraction reads through the backend (see the trait). Re-indexing
-  everything on S3 downloads every indexed file once; `search reindex --all` warns about that.
+  everything on S3 downloads every indexed file once; `homespace-ctl search reindex --all` warns
+  about that.
 - **Sync, changes, devices, auth**: not affected; they only touch the database.
 
 ### Moving existing data
 
-- `homespace storage migrate --to <url>`: copies every blob referenced by `nodes` and
+- `homespace-ctl storage migrate --to <url>`: copies every blob referenced by `nodes` and
   `file_versions` from the configured backend to the target, verifies size (and SHA-256 for
   nodes), and prints a summary. It is resumable (skips objects whose size already matches) and
   works while the server runs; a final run with the server stopped picks up the last changes.
   The operator then switches `HOMESPACE_STORAGE` and restarts. The old data is left in place
   until the operator deletes it.
-- `homespace storage verify`: lists blobs referenced in the database that are missing in the
+- `homespace-ctl storage verify`: lists blobs referenced in the database that are missing in the
   backend, and objects in the backend that nothing references.
 
 ### Download path
@@ -213,11 +201,10 @@ proxied, because the server must hash and count the bytes.
 
 ### Steps
 
-1. Immutable blobs on the local backend: migration (`blob_id`, `blob_journal`, moving version
-   files), `BlobOp` replaced by pointer updates and journal rows, the journal worker next to
-   `expire_uploads`. No new backend yet, all existing tests green.
-2. The `Backend` trait, `LocalBackend` from today's code, `Blob` stream in `download`,
-   `download_version` and search, `Range` support on the download routes.
+1. The blob journal on the local backend: migration, `pending` and `delete` rows, the journal
+   worker next to `expire_uploads`.
+2. The `Backend` trait, `LocalBackend` from today's code, a `Blob` stream for every reader of
+   `open_blob` and `blob_path`, and `ranged` on the stream.
 3. Resumable uploads on parts: `upload_parts`, persisted hash state, chunk buffering.
 4. `object_store` S3 and Azure backends, configuration, start-up probe, MinIO/Azurite tests.
 5. `storage migrate` and `storage verify` commands.

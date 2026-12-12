@@ -25,23 +25,22 @@ Home Space appears in File Explorer's navigation pane, like OneDrive or other cl
 
 ## What exists
 
-Checked in the repo on 2026-11-16. The server side is the same as in the macOS plan (see "What
-exists" there): `GET /changes?since=` with cursor and `410 Gone`, `Range` on
-`GET /files/{id}/content`, resumable `/uploads` with `node_id`, `keep_both` and `modified_at`,
-`Node.version` and `Node.sha256`, the recycle bin API, and `507 quota_exceeded`. On the Windows
-side:
+The server side is the same as in the macOS plan (see "What exists" there): `GET /changes?since=`
+with cursor and `410 Gone`, `Range` on `GET /files/{id}/content`, resumable `/uploads` with
+`node_id`, `keep_both` and `modified_at`, `Node.version` and `Node.sha256`, the recycle bin API, and
+`507 quota_exceeded`. On the Windows side:
 
-- **Desktop app.** iced 0.14, a plain Rust binary, `windows_subsystem = "windows"` in release
-  (`clients/desktop/src/main.rs`). There is no Windows-specific code besides the platform id, the
-  theme and the "open in Explorer" call; no `windows` crate dependency yet.
-- **Packaging.** `build-release.sh windows` zips `HomeSpace.exe`. There is no installer, no code
-  signing, and `release.yml` has no Windows job (it builds macOS, Linux and Android).
-- **Data directory.** `session::data_dir()` is `%LOCALAPPDATA%\HomeSpace` on Windows, which has no
-  `HOME`, and `$HOME/.local/share/home-space` elsewhere.
-- **Session.** One refresh token, in the Credential Manager with the `keyring` feature or in a file
-  without it. Refresh tokens are single use.
+- **Desktop app.** iced 0.14 in `iced::daemon` mode (`clients/desktop/src/main.rs`): it keeps
+  running with a tray icon after its window closes (`clients/desktop/src/tray/windows.rs`,
+  Shell_NotifyIcon through `windows-sys`), and notifications are the tray icon's balloons. There is
+  no cfapi code and no `windows` crate yet, and start at login (`clients/desktop/src/autostart.rs`)
+  is only implemented for Linux and macOS.
+- **Packaging.** The `desktop-windows` job in `release.yml` builds `HomeSpace.exe` with `keyring`
+  and zips it. There is no installer and no code signing.
+- **Data directory.** `session::data_dir()` is `%LOCALAPPDATA%\HomeSpace`.
+- **Session.** One refresh token, in the Credential Manager. Refresh tokens are single use.
 - **Live updates.** The websocket (`clients/desktop/src/events.rs`) delivers `NodeCreated`,
-  `NodeUpdated`, `NodeDeleted` and `TrashChanged`.
+  `NodeUpdated`, `NodeDeleted` and `TrashChanged`, and `Live::SignedOut` when the session ends.
 - **Folder sync.** `sync-core` keeps a SQLite mirror of the remote tree (`remote` table, from the
   journal), a `base` table (node id → local path, last synced state), saved uploads for resume,
   and plans actions (`Download`, `Upload`, `MoveLocal`, `MoveRemote`, `TrashLocal`, …) through a
@@ -84,7 +83,7 @@ like the folder sync already does.
 
 ```
 HomeSpace.exe                  iced app (Rust), unchanged UI, now also:
-  ├─ tray icon, runs without a window, starts at login
+  ├─ tray icon, runs without a window (exists), starts at login
   └─ vfs/windows.rs, connected to the sync root
        ├─ callbacks (cfapi threads)  ── fetch data, fetch placeholders, delete, rename
        ├─ watcher (notify)           ── new files, writes, pin / unpin
@@ -92,8 +91,9 @@ HomeSpace.exe                  iced app (Rust), unchanged UI, now also:
 ```
 
 - **One process, in-process provider.** The iced app connects to the sync root itself and keeps
-  running when its window is closed (iced's `daemon` mode plus a tray icon via `tray-icon`), and
-  starts at login (`HKCU\...\Run`, or a startup task with a package). One process means one
+  running when its window is closed (the existing daemon mode and tray icon), and must start at
+  login, which `autostart.rs` doesn't do on Windows yet (`HKCU\...\Run`, or a startup task with a
+  package). One process means one
   session and one websocket, so the second-session endpoint of the macOS and iOS plans is not
   needed on Windows.
 - **The logic is a shared `vfs-core` crate.** The Linux plan
@@ -157,7 +157,7 @@ Rejected options:
   first release, see Phases). On sign-out the app disconnects and unregisters
   (`StorageProviderSyncRootManager.Unregister`); files not yet uploaded are moved to
   `%USERPROFILE%\Home Space (not uploaded)` first, and placeholders without data are deleted.
-- A session ended elsewhere (the listener gets `None`): the provider stays connected but fails
+- A session ended elsewhere (the listener reports `Live::SignedOut`): the provider stays connected but fails
   fetches with `STATUS_CLOUD_FILE_AUTHENTICATION_FAILED`, and the app shows "Sign in again". The
   sync root and pinned files stay.
 
@@ -179,8 +179,8 @@ finishes.
 
 ### Enumeration and changes
 
-- **Listing a folder:** `FETCH_PLACEHOLDERS` pages `GET /nodes?parent=` (or reads the store when the
-  mirror has the folder), answers with `TRANSFER_PLACEHOLDERS` and the
+- **Listing a folder:** `FETCH_PLACEHOLDERS` fetches `GET /nodes?parent_id=` (one unpaged answer, or the
+  store when the mirror has the folder), answers with `TRANSFER_PLACEHOLDERS` and the
   `DISABLE_ON_DEMAND_POPULATION` flag, so the folder is filled once and later kept current by the
   journal.
 - **Remote changes:** `vfs-core` follows `GET /changes?since={cursor}`, with the cursor in its
@@ -247,7 +247,7 @@ finishes.
 - **Big files:** chunked `/uploads`, with the upload id in `vfs-core`'s store, so a restart
   resumes.
 - **Ignored files:** Office lock files (`~$*`), `desktop.ini`, `Thumbs.db` and `*.tmp` are not
-  uploaded, as folder sync should already skip them.
+  uploaded, as folder sync already skips them (`sync-core`'s `scan::is_ignored`).
 
 ### Recycle bin
 
@@ -323,8 +323,6 @@ handlers registered the modern way). Proposed:
     so CI signing needs a cloud HSM.
   - Unsigned at first, like the macOS app today: works, with SmartScreen's "More info → Run anyway".
     Fine for phase 2, not for default on.
-- **Data and settings:** `%LOCALAPPDATA%\HomeSpace` for the store and logs (the `data_dir` fix
-  above), the session in the Credential Manager (`keyring` on in Windows builds).
 
 ### CI
 
@@ -335,23 +333,23 @@ handlers registered the modern way). Proposed:
   `wiremock` server, lists it, reads a file (hydration), writes one (upload) and deletes one, then
   unregisters. GitHub's Windows runners have NTFS and the Cloud Files filter, so this can run in CI;
   to be confirmed in phase 2.
-- **Release:** a new Windows job in `release.yml` runs `build-release.sh windows`, builds the
-  installer, and signs exe and installer when the secrets are set (`AZURE_SIGNING_*` or
-  `WINDOWS_CERTIFICATE_*`); otherwise it ships unsigned, like the unsigned APK fallback.
+- **Release:** the `desktop-windows` job in `release.yml` also builds the installer, and signs exe
+  and installer when the secrets are set (`AZURE_SIGNING_*` or `WINDOWS_CERTIFICATE_*`); otherwise
+  it ships unsigned, like the unsigned APK fallback.
 - **Arch:** x86_64 first; aarch64 (`aarch64-pc-windows-msvc`) is a matrix entry once x86_64 works.
 - None of this can be run in the cloud container; it needs a Windows machine or the runner.
 
 ### Phases
 
-1. **Groundwork.** `data_dir` on Windows, a Windows CI job, `vfs-core` (shared with the Linux plan)
+1. **Groundwork.** A Windows CI job, `vfs-core` (shared with the Linux plan)
    with the placeholder adapter trait, a fake and `wiremock` tests, the choice between
    `cloud-filter` and `windows`.
 2. **Read-only sync root.** Register and connect, on-demand folder listing, hydration with `Range`,
    remote changes as placeholder updates, free up space and pinning. Local writes, renames and
-   deletes are refused. Tray icon, start at login. Behind a "Show in File Explorer" setting, off by
+   deletes are refused. Start at login. Behind a "Show in File Explorer" setting, off by
    default. Unsigned zip and installer.
 3. **Writes.** New files, edits, folders, renames, moves, deletes to the server bin, restore from
-   the Windows Recycle Bin, quota faults, progress. Windows job in `release.yml` with signing.
+   the Windows Recycle Bin, quota faults, progress. Signing in the `desktop-windows` release job.
 4. **Polish.** Sparse package with custom states and the status flyout, thumbnails, converting an
    existing full mapping in place, the `if_version` precondition, then default on.
 
@@ -374,9 +372,6 @@ From Microsoft's documentation, the Cloud Mirror sample and other providers, not
 
 ## Open questions
 
-- **Background app:** may the app keep running with a tray icon after its window closes and start
-  at login? Proposed: yes, on by default when the sync root is on, since files can't be opened
-  otherwise.
 - **Engine:** a shared `vfs-core` for Windows and Linux (proposed, aligned with the Linux plan), or
   an on-demand mode inside `sync-core`, which suits Windows placeholders but not FUSE?
 - **Crate:** start with `cloud-filter` (pre-1.0) or `windows` directly?

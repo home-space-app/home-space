@@ -122,9 +122,10 @@ Rules for running it:
 
 Device names (`/dev/sda`) change when USB disks are replugged, so a disk's **identity** is its
 WWN when present, otherwise `model + serial`. The collector also maps the install's data and
-database directories (from `ctl.toml`, or `--data-dir/--db-dir`) to the physical disks behind
-them, through `findmnt` and `lsblk -s` (so LVM, LUKS, mdraid and multi-device btrfs resolve to
-all their member disks). Each disk gets roles: `data`, `database`, `system`, or none.
+database directories (`HOMESPACE_DATA_DIR` and `HOMESPACE_DB_DIR` in the `.env` of the
+installation that `~/.config/home-space/installation.toml` records, or `--data-dir/--db-dir`)
+to the physical disks behind them, through `findmnt` and `lsblk -s` (so LVM, LUKS, mdraid and
+multi-device btrfs resolve to all their member disks). Each disk gets roles: `data`, `database`, `system`, or none.
 
 By default every disk smartctl finds is reported; alerts for disks with no role are lower
 priority (open question 6).
@@ -138,8 +139,8 @@ as "not monitorable".
 
 The collector writes `/var/lib/homespace/health/disks.json` (write to a temp file, `fsync`,
 rename) with mode 0644: it holds no secrets, only disk models and serials, and under rootless
-Podman the server's uid is a subuid on the host, so world-readable is simplest. The compose template (owned by
-`homespace-ctl`, `server-manager.md` D4) bind-mounts the directory read-only at
+Podman the server's uid is a subuid on the host, so world-readable is simplest. The compose file written by
+`homespace-ctl install` (`server/crates/ctl/src/install/render.rs`) bind-mounts the directory read-only at
 `/run/homespace/health`. The server polls the file's mtime every minute.
 
 ```json
@@ -274,9 +275,9 @@ CREATE TABLE disk_samples (
 
 - Server-wide tables with no `tenant_id`: disks belong to the host, not to a tenant
   (`multi-tenancy.md`, Administration). Written as portable SQL for both migration sets
-  (`migrations/postgres`, `migrations/sqlite`, see `sqlite.md`); JSON stored as `TEXT`.
+  (`server/migrations/postgres`, `server/migrations/sqlite`, see `sqlite.md`); JSON stored as `TEXT`.
 - Every report adds one sample per disk (4 a day). Samples older than 90 days are thinned to
-  one a day by the existing daily `prune` job in `app/src/jobs.rs`; daily samples are kept for
+  one a day by the existing daily `prune` job in `server/crates/app/src/jobs.rs`; daily samples are kept for
   3 years. That is roughly 1,500 rows per disk.
 - Trend rules ("grew in the last 30 days") read the samples. Projection: a least-squares line
   through `percentage_used` (or the ATA endurance value) over the last 90 days gives "rated
