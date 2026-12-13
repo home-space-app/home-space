@@ -19,8 +19,8 @@ android {
         applicationId = "app.homespace.android"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = providers.gradleProperty("homespace.versionCode").orNull?.toInt() ?: 13
-        versionName = providers.gradleProperty("homespace.versionName").orNull ?: "0.16.0"
+        versionCode = providers.gradleProperty("homespace.versionCode").orNull?.toInt() ?: 14
+        versionName = providers.gradleProperty("homespace.versionName").orNull ?: "0.16.1"
     }
 
     buildFeatures {
