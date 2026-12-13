@@ -16,6 +16,7 @@ db.workspace = true
 events.workspace = true
 files.workspace = true
 futures-util.workspace = true
+monitoring.workspace = true
 notifications.workspace = true
 protocol.workspace = true
 search.workspace = true
@@ -37,6 +38,7 @@ db = { workspace = true, features = ["testing"] }
 rand.workspace = true
 p256 = { version = "0.14.0", features = ["ecdsa"] }
 data-encoding.workspace = true
+disk-health.workspace = true
 hmac.workspace = true
 http-body-util.workspace = true
 jsonwebtoken = { workspace = true, features = ["use_pem"] }

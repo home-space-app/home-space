@@ -53,7 +53,18 @@ async fn main() -> Result<()> {
         Command::Cluster(command) => {
             commands::run_cluster(command, &database.connect().await?).await
         }
+        Command::Disks(args) => run_disks(args),
     }
+}
+
+#[cfg(target_os = "linux")]
+fn run_disks(args: cli::DisksArgs) -> Result<()> {
+    commands::run_disks(args)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn run_disks(_: cli::DisksArgs) -> Result<()> {
+    anyhow::bail!("`homespace-ctl disks` reads SMART data on Linux only")
 }
 
 #[cfg(target_os = "linux")]

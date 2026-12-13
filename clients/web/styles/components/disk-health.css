@@ -1,0 +1,108 @@
+/* Administration → Server status: the Disks and Alerts cards. */
+
+.pill--warning {
+  background: color-mix(in oklab, var(--color-warning) 14%, transparent);
+  color: var(--color-warning);
+}
+
+.disk-list,
+.server-alerts,
+.channel-results {
+  display: grid;
+  gap: var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.disk-list:empty,
+.server-alerts:empty {
+  display: none;
+}
+
+.disk {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.disk__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.disk__title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.disk__details,
+.disk__note {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.disk__note {
+  font-style: italic;
+}
+
+.disk__findings {
+  display: grid;
+  gap: var(--space-1);
+  padding-left: var(--space-5);
+  font-size: var(--text-sm);
+}
+
+.disk__findings:empty {
+  display: none;
+}
+
+.disk__finding--warning::marker {
+  color: var(--color-warning);
+}
+
+.disk__finding--danger {
+  color: var(--color-danger);
+}
+
+.disk__report {
+  max-height: 360px;
+  overflow: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-hover);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  white-space: pre;
+}
+
+.server-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.server-alert__text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.server-alert__message {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.server-alert__times {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}

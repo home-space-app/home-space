@@ -151,7 +151,8 @@ impl Mirror {
             | Event::DevicesChanged
             | Event::TransferReceived { .. }
             | Event::TransferChanged { .. }
-            | Event::ProtectionChanged { .. } => true,
+            | Event::ProtectionChanged { .. }
+            | Event::ServerAlertsChanged => true,
             Event::Resync => false,
         }
     }

@@ -1,0 +1,27 @@
+[package]
+name = "monitoring"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+db.workspace = true
+disk-health.workspace = true
+notifications.workspace = true
+protocol.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time = { workspace = true, features = ["formatting", "macros"] }
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+db = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+wiremock.workspace = true
+
+[lints]
+workspace = true

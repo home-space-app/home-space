@@ -4,6 +4,7 @@ mod browser_login;
 mod capabilities;
 mod changes;
 mod devices;
+mod disks;
 mod duplicates;
 mod nodes;
 mod search;
@@ -33,6 +34,7 @@ pub fn routes() -> Router<AppState> {
         .merge(capabilities::routes())
         .merge(changes::routes())
         .merge(devices::routes())
+        .merge(disks::routes())
         .merge(duplicates::routes())
         .merge(nodes::routes())
         .merge(trash::routes())

@@ -32,6 +32,8 @@ pub enum Event {
         state: Option<ProtectionState>,
     },
     Resync,
+    /// Server alerts were raised, changed or resolved; sent to administrators.
+    ServerAlertsChanged,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +67,14 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&Event::DevicesChanged).expect("json"),
             r#"{"type":"devices_changed"}"#
+        );
+    }
+
+    #[test]
+    fn server_alerts_changed_serializes_as_a_bare_tag() {
+        assert_eq!(
+            serde_json::to_string(&Event::ServerAlertsChanged).expect("json"),
+            r#"{"type":"server_alerts_changed"}"#
         );
     }
 

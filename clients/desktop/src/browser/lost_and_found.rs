@@ -47,7 +47,8 @@ impl LostAndFound {
             | Event::DevicesChanged
             | Event::TransferReceived { .. }
             | Event::TransferChanged { .. }
-            | Event::ProtectionChanged { .. } => false,
+            | Event::ProtectionChanged { .. }
+            | Event::ServerAlertsChanged => false,
         }
     }
 }

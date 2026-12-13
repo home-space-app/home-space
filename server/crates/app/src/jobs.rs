@@ -7,6 +7,7 @@ use api::AppState;
 use cluster::ClusterRole;
 use db::{Db, replication::Role};
 use files::FileServices;
+use monitoring::Monitor;
 use search::SearchIndex;
 
 use crate::config::Config;
@@ -33,6 +34,38 @@ pub fn spawn(db: &Db, state: &AppState, config: &Config, role: &ClusterRole) {
     tokio::spawn(expire_transfers(state.files.clone(), role.clone()));
     tokio::spawn(delete_users(state.files.clone(), role.clone()));
     tokio::spawn(prune_replication_log(db.clone(), role.clone()));
+    tokio::spawn(watch_disks(state.monitor.clone()));
+    tokio::spawn(thin_disk_history(state.monitor.clone()));
+}
+
+/// On every instance, whatever its role: each one checks the disks of its own host.
+async fn watch_disks(monitor: Monitor) {
+    let mut every_minute = interval(MINUTE);
+    every_minute.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        every_minute.tick().await;
+        let now = OffsetDateTime::now_utc();
+        if let Err(err) = monitor.read_drop_file(now).await {
+            tracing::error!(error = %err, "reading the disk health report failed");
+        }
+        if let Err(err) = monitor.check(now).await {
+            tracing::error!(error = %err, "checking for disk health reports failed");
+        }
+    }
+}
+
+async fn thin_disk_history(monitor: Monitor) {
+    let mut daily = interval(DAY);
+    loop {
+        daily.tick().await;
+        report(
+            (
+                "thinned the disk history",
+                "thinning the disk history failed",
+            ),
+            monitor.thin_history(OffsetDateTime::now_utc()).await,
+        );
+    }
 }
 
 async fn prune_replication_log(db: Db, role: ClusterRole) {

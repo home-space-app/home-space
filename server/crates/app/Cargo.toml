@@ -20,6 +20,7 @@ db.workspace = true
 events.workspace = true
 dotenvy.workspace = true
 files.workspace = true
+monitoring.workspace = true
 notifications.workspace = true
 search.workspace = true
 protocol.workspace = true

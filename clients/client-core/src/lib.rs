@@ -1,5 +1,6 @@
 pub mod accounts;
 pub mod app_link;
+pub mod disk_health;
 pub mod duplicates;
 pub mod format;
 pub mod gallery;

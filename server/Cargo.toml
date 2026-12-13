@@ -11,11 +11,13 @@ publish = false
 [workspace.dependencies]
 db = { path = "crates/db" }
 db-macros = { path = "crates/db-macros" }
+disk-health = { path = "crates/disk-health" }
 events = { path = "crates/events" }
 accounts = { path = "crates/accounts" }
 cluster = { path = "crates/cluster" }
 auth = { path = "crates/auth" }
 files = { path = "crates/files" }
+monitoring = { path = "crates/monitoring" }
 notifications = { path = "crates/notifications" }
 search = { path = "crates/search" }
 shares = { path = "crates/shares" }

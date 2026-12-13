@@ -18,6 +18,12 @@ pub enum StorageBackend {
     Local,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum AlertWebhookFormat {
+    Json,
+    Ntfy,
+}
+
 #[derive(Args, Debug)]
 pub struct Config {
     #[arg(long, env = "DATABASE_URL")]
@@ -152,6 +158,23 @@ pub struct Config {
 
     #[arg(long, env = "HOMESPACE_CHANGES_RETENTION_DAYS")]
     pub changes_retention_days: Option<i64>,
+
+    #[arg(long, env = "HOMESPACE_DISK_HEALTH_DIR", default_value = monitoring::DEFAULT_DROP_DIR)]
+    pub disk_health_dir: PathBuf,
+
+    #[arg(long, env = "HOMESPACE_ALERT_WEBHOOK_URL", hide_env_values = true)]
+    pub alert_webhook_url: Option<String>,
+
+    #[arg(long, env = "HOMESPACE_ALERT_WEBHOOK_URL_FILE")]
+    pub alert_webhook_url_file: Option<PathBuf>,
+
+    #[arg(
+        long,
+        env = "HOMESPACE_ALERT_WEBHOOK_FORMAT",
+        value_enum,
+        default_value_t = AlertWebhookFormat::Json
+    )]
+    pub alert_webhook_format: AlertWebhookFormat,
 }
 
 impl Config {
@@ -195,6 +218,23 @@ impl Config {
             "HOMESPACE_DB_PASSWORD_FILE",
             self.db_password_file.as_deref(),
         )?)
+    }
+
+    pub fn monitor(&self) -> Result<monitoring::MonitorConfig> {
+        let url = auth::secrets::value_or_file(
+            "HOMESPACE_ALERT_WEBHOOK_URL",
+            self.alert_webhook_url.as_deref(),
+            "HOMESPACE_ALERT_WEBHOOK_URL_FILE",
+            self.alert_webhook_url_file.as_deref(),
+        )?;
+        let format = match self.alert_webhook_format {
+            AlertWebhookFormat::Json => monitoring::WebhookFormat::Json,
+            AlertWebhookFormat::Ntfy => monitoring::WebhookFormat::Ntfy,
+        };
+        Ok(monitoring::MonitorConfig {
+            drop_dir: self.disk_health_dir.clone(),
+            webhook: url.map(|url| monitoring::WebhookConfig { url, format }),
+        })
     }
 
     pub fn oidc(&self) -> Result<Option<auth::OidcConfig>> {

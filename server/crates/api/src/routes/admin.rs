@@ -145,10 +145,21 @@ async fn status(
 ) -> Result<Json<ServerStatus>, ApiError> {
     let report = tenant.accounts.storage_report().await?;
     // The instances are the operator's, like the disk; a hosted site's admins do not see them.
-    let cluster = if tenant.id == TenantId::DEFAULT {
+    let operator = tenant.id == TenantId::DEFAULT;
+    let cluster = if operator {
         cluster_status(&state.cluster.db)
             .await
             .map_err(files::FilesError::from)?
+    } else {
+        None
+    };
+    let disk_health = if operator {
+        Some(
+            state
+                .monitor
+                .summary(time::OffsetDateTime::now_utc())
+                .await?,
+        )
     } else {
         None
     };
@@ -177,6 +188,7 @@ async fn status(
             migrations: report.database.migrations,
         },
         cluster,
+        disk_health,
     }))
 }
 

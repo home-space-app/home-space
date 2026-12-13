@@ -1,7 +1,7 @@
 mod admin;
 mod disk;
 mod plan;
-mod render;
+pub mod render;
 mod runtime;
 mod summary;
 pub mod system;
@@ -13,12 +13,12 @@ use anyhow::{Context, Result};
 
 use crate::{
     cli::InstallArgs,
-    installation::{self, Installation},
+    installation::{self, HEALTH_DIR, HEALTH_DIR_MODE, Installation},
 };
 use plan::{InstallPlan, Owner, Proxy, SecretStore, ServiceUser, Storage};
 
-const COMPOSE_FILE: &str = "compose.yaml";
-const ENV_FILE: &str = ".env";
+pub const COMPOSE_FILE: &str = "compose.yaml";
+pub const ENV_FILE: &str = ".env";
 const NGINX_DIR: &str = "nginx";
 
 pub fn run(args: &InstallArgs) -> Result<()> {
@@ -97,6 +97,8 @@ fn write_files(
     system::write_own_file(&plan.dir.join(COMPOSE_FILE), &render::compose(plan), 0o644)?;
     let env = render::env_file(&render::env_vars(plan, owner), false);
     system::write_own_file(&plan.dir.join(ENV_FILE), &env, 0o600)?;
+    println!("• Creating the disk health drop directory {HEALTH_DIR}");
+    system::create_dir(&plan.dir.join(HEALTH_DIR), &me, HEALTH_DIR_MODE)?;
     if plan.secrets == SecretStore::Files {
         let dir = plan.dir.join(render::SECRETS_DIR);
         println!("• Writing the secrets to {}", dir.display());
@@ -197,6 +199,10 @@ fn show(
             render::nginx(server_name, plan.port)
         );
     }
+    println!(
+        "--- {}/{HEALTH_DIR}/ (empty until `homespace-ctl disks setup`)",
+        plan.dir.display()
+    );
     println!("--- {}\n{}", record.display(), installation.to_toml()?);
     println!(
         "Would run `{} compose up -d` in {}. Nothing was changed.",

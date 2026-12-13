@@ -7,9 +7,12 @@ use client_core::storage::{
     UserColumn, UserSort, bytes, database_summary, disk_breakdown, duration, fraction, uptime,
     usage_breakdown, users_total,
 };
-use protocol::{ClusterStatus, ErrorCode, ServerConfig, ServerStatus, StorageBackend, UserStorage};
+use protocol::{
+    ClusterStatus, ErrorCode, ServerConfig, ServerStatus, StorageBackend, UserStorage, features,
+};
 
 use super::{
+    admin_disks::{AlertsCard, DisksCard},
     admin_users::UsersTab,
     shell::{Tab, Tabs},
 };
@@ -290,6 +293,10 @@ fn now() -> OffsetDateTime {
     OffsetDateTime::from_unix_timestamp_nanos(nanos).unwrap_or(OffsetDateTime::UNIX_EPOCH)
 }
 
+fn supports(feature: &str) -> bool {
+    session::client().supports(feature)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdminTab {
     Status,
@@ -364,7 +371,11 @@ pub fn AdminPage(auth: Auth, tab: AdminTab) -> impl IntoView {
                                             .cluster
                                             .clone()
                                             .map(|cluster| view! { <ClusterCard cluster /> })}
+                                        {supports(features::SERVER_ALERTS)
+                                            .then(|| view! { <AlertsCard auth /> })}
                                         <DiskCard status=status.clone() />
+                                        {supports(features::DISK_HEALTH)
+                                            .then(|| view! { <DisksCard auth /> })}
                                         <UsersCard status=status.clone() me=me() />
                                         <ConfigCard status />
                                     }

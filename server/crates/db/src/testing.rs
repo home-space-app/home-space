@@ -1,4 +1,7 @@
-use std::future::Future;
+use std::{
+    future::Future,
+    sync::{Condvar, Mutex, PoisonError},
+};
 
 use sqlx::{
     PgPool,
@@ -20,12 +23,59 @@ pub use rows::{
 
 const UNREACHABLE_DATABASE_URL: &str = "postgres://unused:unused@localhost/unused";
 
+const SQLX_SHARED_CONNECTIONS_PER_PROCESS: usize = 20;
+const SQLX_CONNECTIONS_PER_TEST: usize = 5;
+const CONCURRENT_POSTGRES_TESTS: usize =
+    SQLX_SHARED_CONNECTIONS_PER_PROCESS / SQLX_CONNECTIONS_PER_TEST;
+
+static POSTGRES_TEST_SLOTS: TestSlots = TestSlots::new(CONCURRENT_POSTGRES_TESTS);
+
+struct TestSlots {
+    free: Mutex<usize>,
+    released: Condvar,
+}
+
+impl TestSlots {
+    const fn new(count: usize) -> Self {
+        Self {
+            free: Mutex::new(count),
+            released: Condvar::new(),
+        }
+    }
+
+    fn take(&self) -> TestSlot<'_> {
+        let free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut free = self
+            .released
+            .wait_while(free, |free| *free == 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        *free -= 1;
+        TestSlot { slots: self }
+    }
+
+    fn give_back(&self) {
+        *self.free.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.released.notify_one();
+    }
+}
+
+struct TestSlot<'a> {
+    slots: &'a TestSlots,
+}
+
+impl Drop for TestSlot<'_> {
+    fn drop(&mut self) {
+        self.slots.give_back();
+    }
+}
+
 #[doc(hidden)]
 pub fn run_on_postgres<Fut>(test_path: &'static str, test: fn(PgPool) -> Fut) -> Fut::Output
 where
     Fut: Future,
     Fut::Output: TestTermination,
 {
+    let _slot = POSTGRES_TEST_SLOTS.take();
     let mut args = TestArgs::new(test_path);
     args.migrator(&POSTGRES_MIGRATOR);
     test.run_test(args)

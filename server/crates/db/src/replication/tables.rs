@@ -58,6 +58,11 @@ pub(crate) const LOCAL: &[&str] = &[
     "browser_logins",
     // Resumable uploads point at partial files on this instance's disk.
     "uploads",
+    // Each instance checks the disks of its own host and keeps their alerts.
+    "disks",
+    "disk_samples",
+    "disk_collector",
+    "server_alerts",
     // Backend bookkeeping.
     "change_device",
     "_sqlx_migrations",

@@ -8,6 +8,7 @@ use protocol::{AsProblem, FieldError, Problem, ProblemType};
 use accounts::AccountError;
 use auth::AuthError;
 use files::FilesError;
+use monitoring::MonitorError;
 use search::SearchError;
 use shares::ShareError;
 
@@ -55,6 +56,8 @@ pub enum ApiError {
     Accounts(#[from] AccountError),
     #[error(transparent)]
     Shares(#[from] ShareError),
+    #[error(transparent)]
+    Monitor(#[from] MonitorError),
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -110,6 +113,7 @@ impl AsProblem for ApiError {
             Self::Search(err) => err.problem_type(),
             Self::Accounts(err) => err.problem_type(),
             Self::Shares(err) => err.problem_type(),
+            Self::Monitor(err) => err.problem_type(),
             Self::Internal(_) => ProblemType::Internal,
         }
     }

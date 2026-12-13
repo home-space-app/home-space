@@ -14,14 +14,20 @@ pub const DATABASE_SIZE: &str = "database_size";
 
 pub const CLUSTER: &str = "cluster";
 
+pub const DISK_HEALTH: &str = "disk_health";
+
+pub const SERVER_ALERTS: &str = "server_alerts";
+
 pub const ALL: &[&str] = &[
     BROWSER_LOGIN,
     CLUSTER,
     DATABASE_SIZE,
     DEVICE_UNLOCKERS,
+    DISK_HEALTH,
     PASSKEYS,
     PROTECTED_FOLDERS,
     REAUTHENTICATION,
+    SERVER_ALERTS,
     TWO_FACTOR,
 ];
 
@@ -30,9 +36,11 @@ const DISPLAY_NAMES: &[(&str, &str)] = &[
     (CLUSTER, "Primary and secondary instances"),
     (DATABASE_SIZE, "Database size on the administration page"),
     (DEVICE_UNLOCKERS, "Phones as encryption keys"),
+    (DISK_HEALTH, "Disk health on the administration page"),
     (PASSKEYS, "Passkeys"),
     (PROTECTED_FOLDERS, "Protected folders"),
     (REAUTHENTICATION, "Confirming sensitive changes"),
+    (SERVER_ALERTS, "Server alerts for administrators"),
     (TWO_FACTOR, "Two-factor sign-in"),
 ];
 

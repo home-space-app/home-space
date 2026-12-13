@@ -38,6 +38,45 @@ pub enum Command {
     /// Primary and secondary instances that keep the same data.
     #[command(subcommand)]
     Cluster(ClusterCommand),
+    /// The SMART health of this host's disks; reading it needs root.
+    Disks(DisksArgs),
+}
+
+#[derive(clap::Args)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct DisksArgs {
+    #[command(subcommand)]
+    pub command: Option<DisksCommand>,
+    #[command(flatten)]
+    pub dirs: RoleDirs,
+}
+
+#[derive(Subcommand)]
+pub enum DisksCommand {
+    /// Write a report for the server into OUT; the timer `disks setup` installs runs this as
+    /// root.
+    Collect {
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+        #[command(flatten)]
+        dirs: RoleDirs,
+    },
+    /// Install a systemd timer that writes a report every 6 hours (Linux, asks for sudo once).
+    Setup {
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+/// The server's directories, so the disks that hold them are named after what they hold.
+#[derive(clap::Args, Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoleDirs {
+    /// The directory of the stored files.
+    #[arg(long, value_name = "PATH")]
+    pub data_dir: Option<PathBuf>,
+    /// The database's directory.
+    #[arg(long, value_name = "PATH")]
+    pub db_dir: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -187,4 +226,51 @@ pub enum UserCommand {
 pub struct TenantArg {
     #[arg(long)]
     pub tenant: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    fn parse(args: &[&str]) -> Command {
+        Cli::try_parse_from(std::iter::once("homespace-ctl").chain(args.iter().copied()))
+            .expect("parses")
+            .command
+    }
+
+    #[test]
+    fn the_command_line_is_consistent() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn disks_collect_takes_the_drop_directory_and_the_role_directories() {
+        let Command::Disks(args) = parse(&[
+            "disks",
+            "collect",
+            "--out",
+            "/opt/homespace/health",
+            "--data-dir",
+            "/srv/files",
+        ]) else {
+            panic!("not the disks command");
+        };
+        let Some(DisksCommand::Collect { out, dirs }) = args.command else {
+            panic!("not disks collect");
+        };
+        assert_eq!(out, PathBuf::from("/opt/homespace/health"));
+        assert_eq!(dirs.data_dir, Some(PathBuf::from("/srv/files")));
+        assert_eq!(dirs.db_dir, None);
+    }
+
+    #[test]
+    fn disks_alone_shows_the_disks_now() {
+        let Command::Disks(args) = parse(&["disks", "--db-dir", "/srv/db"]) else {
+            panic!("not the disks command");
+        };
+        assert!(args.command.is_none());
+        assert_eq!(args.dirs.db_dir, Some(PathBuf::from("/srv/db")));
+    }
 }
