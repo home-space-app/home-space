@@ -252,7 +252,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "api-client"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -1140,7 +1140,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "client-core"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "protocol",
  "thiserror 2.0.21",
@@ -1796,7 +1796,7 @@ dependencies = [
 
 [[package]]
 name = "desktop"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "api-client",
  "block2 0.6.2",
@@ -4793,7 +4793,7 @@ dependencies = [
 
 [[package]]
 name = "mobile-core"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "api-client",
  "client-core",
@@ -5664,7 +5664,7 @@ dependencies = [
 
 [[package]]
 name = "pdf-core"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "hayro",
  "serde",
@@ -5673,7 +5673,7 @@ dependencies = [
 
 [[package]]
 name = "pdf-worker"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
@@ -6043,7 +6043,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "protocol"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -7604,7 +7604,7 @@ dependencies = [
 
 [[package]]
 name = "sync-core"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "api-client",
  "client-core",
@@ -8583,7 +8583,7 @@ dependencies = [
 
 [[package]]
 name = "vault-core"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "aes-siv",
  "age",
@@ -8916,7 +8916,7 @@ dependencies = [
 
 [[package]]
 name = "web"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "api-client",
  "base64 0.23.1",
