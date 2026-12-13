@@ -225,6 +225,35 @@ one.
 |---|---|---|
 | `HOMESPACE_CHANGES_RETENTION_DAYS` | unset | Also drop journal entries older than this. A client offline for longer then reads its folders again in full. |
 
+### Disk health
+
+The server watches the SMART health of its host's disks and tells the administrators of the
+operator's site before a disk fails. Reading SMART needs root, so a collector runs on the host,
+outside the container: `homespace-ctl disks setup` installs `smartmontools`' check as a systemd
+timer (`homespace-disks.timer`, every six hours, as root with only the capabilities smartctl
+needs) that writes `disks.json` into the installation's `health` directory. The compose file
+mounts that directory read-only at `/run/homespace/health`, where the server reads each new report
+within a minute. `homespace-ctl disks` prints what the last check found.
+
+The server keeps each disk's history and decides from the counters and how they grow whether a
+disk is fine, worth watching, due for replacement or failing (SMART's own verdict, reallocated and
+pending sectors, uncorrectable errors, NVMe critical warnings, wear, temperature). Cable and USB
+bridge problems (growing CRC errors) are reported apart from the disk's own health. The Server
+status page lists the disks and open alerts; administrators see a banner on every page while one
+needs action. Alerts at Replace and Failing are repeated weekly and daily until someone
+acknowledges them, and one is raised when the collector stops reporting for 13 hours or a disk the
+server uses disappears. Disk health is local to each instance of a cluster.
+
+Outside the apps, alerts go to a webhook. ntfy (`HOMESPACE_ALERT_WEBHOOK_FORMAT=ntfy`) pushes them
+to a phone; the JSON form (`{title, message, kind, level, reason}`) suits Gotify, Home Assistant
+or a script. Watch alerts about a disk the server does not use stay in the apps.
+
+| Variable | Default | |
+|---|---|---|
+| `HOMESPACE_DISK_HEALTH_DIR` | `/run/homespace/health` | Where the collector's `disks.json` is read. |
+| `HOMESPACE_ALERT_WEBHOOK_URL`, `HOMESPACE_ALERT_WEBHOOK_URL_FILE` | unset | Where alerts are posted, such as `https://ntfy.sh/<topic>`. The URL can hold a token, so it can come from a file. |
+| `HOMESPACE_ALERT_WEBHOOK_FORMAT` | `json` | `json` or `ntfy`. |
+
 ### API (`/api/v1`)
 
 | Method | Path | Purpose |
@@ -244,6 +273,13 @@ one.
 | GET | `/admin/users/{id}/devices` | the account's devices, most recently seen first |
 | DELETE | `/admin/users/{id}` | marks the account for deletion `HOMESPACE_USER_DELETION_DELAY_MINUTES` from now and signs it out; a background job then deletes it with all its files |
 | DELETE | `/admin/users/{id}/deletion` | cancels a pending deletion |
+| GET | `/admin/disks` | the operator's administrators only (404 on a hosted site): the collector's state (`not_set_up`, `waiting`, `current`, `stale`), its last report and every disk with its health, findings and roles. See [Disk health](#disk-health) |
+| GET, PATCH | `/admin/disks/{id}` | one disk; `{retired: true}` marks a disk that was taken out (its alerts resolve and it leaves the list), `false` takes that back |
+| GET | `/admin/disks/{id}/samples?since=` | the disk's counters at each check, oldest first (a year by default) |
+| GET | `/admin/disks/{id}/report` | smartctl's JSON of the disk's last check that had data |
+| GET | `/admin/alerts` | open server alerts (`disk_health`, `disk_missing`, `health_stale`, `disk_connection`) at `watch`, `replace` or `failing` |
+| POST | `/admin/alerts/{id}/acknowledgement` | marks an alert as seen: reminders stop until it gets worse |
+| POST | `/admin/alerts/test` | sends a test through every notification channel and says how each went |
 | GET | `/capabilities` | what the server supports: `{upload_chunk_bytes, stream_tickets, version, features}`; see [docs/versioning.md](docs/versioning.md) |
 | GET | `/nodes?parent_id=` | list folder (root when omitted) |
 | GET / PATCH / DELETE | `/nodes/{id}` | metadata / rename or move / delete (to the recycle bin; 409 for Lost & Found) |

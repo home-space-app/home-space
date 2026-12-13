@@ -55,6 +55,7 @@ pub fn apply_event(nodes: &mut Vec<Node>, folder: Option<NodeId>, event: &Event,
         | Event::TransferReceived { .. }
         | Event::TransferChanged { .. }
         | Event::ProtectionChanged { .. }
+        | Event::ServerAlertsChanged
         | Event::Resync => {}
     }
 }
@@ -69,6 +70,7 @@ pub fn affects_path(path: &[Node], event: &Event) -> bool {
         | Event::TransferReceived { .. }
         | Event::TransferChanged { .. }
         | Event::ProtectionChanged { .. }
+        | Event::ServerAlertsChanged
         | Event::Resync => false,
     }
 }
@@ -89,6 +91,7 @@ pub fn reveals_lost_and_found(
             | Event::TransferReceived { .. }
             | Event::TransferChanged { .. }
             | Event::ProtectionChanged { .. }
+            | Event::ServerAlertsChanged
             | Event::Resync => false,
         }
 }

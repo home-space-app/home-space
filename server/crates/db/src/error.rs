@@ -16,6 +16,9 @@ pub enum DbError {
     /// A write on a primary that was fenced: it is handing over or was replaced.
     #[error("{}", crate::replication::FENCED)]
     Fenced,
+    /// A stored value the server cannot read back, such as malformed JSON.
+    #[error("stored value is unreadable: {0}")]
+    Unreadable(String),
     #[error("migration failed: {0}")]
     Migrate(#[from] sqlx::migrate::MigrateError),
     #[error("database error: {0}")]

@@ -57,6 +57,7 @@ pub async fn serve(db: Db, config: &Config) -> Result<()> {
         role: role.clone(),
         settings,
     };
+    let monitor = monitoring::Monitor::new(db.clone(), hub.clone(), config.monitor()?);
     let state = AppState {
         tenants,
         files,
@@ -70,6 +71,7 @@ pub async fn serve(db: Db, config: &Config) -> Result<()> {
         trust_forwarded_for: config.trust_forwarded_for,
         serves_web: false,
         cluster,
+        monitor,
     };
     jobs::spawn(&db, &state, config, &role);
 

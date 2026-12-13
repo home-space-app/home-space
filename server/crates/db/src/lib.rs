@@ -68,6 +68,7 @@ mod blobs;
 mod browser_logins;
 mod changes;
 mod devices;
+mod disk_health;
 mod duplicates;
 mod error;
 mod login_attempts;
@@ -84,6 +85,7 @@ mod schema_parity;
 mod search;
 mod second_factors;
 mod secrets_keys;
+mod server_alerts;
 mod sessions;
 mod shares;
 mod storage;
@@ -105,6 +107,7 @@ pub use changes::{ChangeBatch, ChangesSince, NodeChange};
 #[cfg(any(test, feature = "testing"))]
 pub use db_macros::test;
 pub use devices::{Device, NewDevice, TargetDevice};
+pub use disk_health::{CollectorRecord, DiskCheck, StoredDisk};
 pub use duplicates::OutdatedRow;
 pub use error::DbError;
 pub use login_codes::LoginCode;
@@ -115,6 +118,7 @@ pub use protocol::{NodeId, NodeKind, OnConflict, Patch, SharePermission, UserId}
 pub use search::{ContentState, IndexedContent, PrefixQuery, RankedNode};
 pub use second_factors::{PendingLogin, SecondFactorState, StoredTotp};
 pub use secrets_keys::{SealedSecrets, SealedTotp, SecretsRotation};
+pub use server_alerts::{AlertWrite, StoredAlert};
 pub use sessions::{Authentication, Confirmation, LiveSession};
 pub use shares::{
     NewShareLink, NewUserShare, OwnedShare, ReceivedShare, ShareLink, ShareRecipient, ShareUpdate,

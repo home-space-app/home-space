@@ -81,3 +81,60 @@ async fn a_folder_has_no_blob(db: Db) {
     tx.commit().await.expect("commit");
     assert_eq!(folder.blob_id, None);
 }
+
+#[sqlx::test(migrations = false)]
+async fn upgrade_gives_existing_files_and_versions_their_own_blob_id(pool: sqlx::PgPool) {
+    const BLOB_IDS: i64 = 37;
+    let mut before = sqlx::migrate!("../../migrations/postgres");
+    let upto = before
+        .migrations
+        .iter()
+        .position(|migration| migration.version == BLOB_IDS)
+        .expect("0037");
+    before.migrations = before.migrations[..upto].to_vec().into();
+    before.run(&pool).await.expect("migrate");
+    let (owner, file, version) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO users (id, tenant_id, username, password_hash) VALUES ($1, 1, 'alice', 'x')",
+    )
+    .bind(owner)
+    .execute(&pool)
+    .await
+    .expect("user");
+    sqlx::query(
+        "INSERT INTO nodes (id, owner_id, kind, name, size, sha256, mime) \
+         VALUES ($1, $2, 'file', 'a.txt', 1, '\\x01', 'text/plain')",
+    )
+    .bind(file)
+    .bind(owner)
+    .execute(&pool)
+    .await
+    .expect("file");
+    sqlx::query(
+        "INSERT INTO file_versions (id, node_id, owner_id, version, size, sha256, mime, modified_at) \
+         VALUES ($1, $2, $3, 1, 1, '\\x02', 'text/plain', now())",
+    )
+    .bind(version)
+    .bind(file)
+    .bind(owner)
+    .execute(&pool)
+    .await
+    .expect("version");
+
+    Db::from_pool(pool.clone())
+        .migrate()
+        .await
+        .expect("upgrade");
+
+    let file_blob: Uuid = sqlx::query_scalar("SELECT blob_id FROM nodes WHERE id = $1")
+        .bind(file)
+        .fetch_one(&pool)
+        .await
+        .expect("file blob");
+    let version_blob: Uuid = sqlx::query_scalar("SELECT blob_id FROM file_versions WHERE id = $1")
+        .bind(version)
+        .fetch_one(&pool)
+        .await
+        .expect("version blob");
+    assert_eq!((file_blob, version_blob), (file, version));
+}

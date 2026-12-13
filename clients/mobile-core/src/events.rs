@@ -62,6 +62,7 @@ impl LiveEvent {
             Event::TransferReceived { .. } | Event::TransferChanged { .. } => {
                 Self::TransfersChanged
             }
+            Event::ServerAlertsChanged => return None,
         })
     }
 }

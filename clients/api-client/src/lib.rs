@@ -3,6 +3,7 @@ mod browser_login;
 mod capabilities;
 mod client;
 mod devices;
+mod disk_health;
 mod duplicates;
 mod error;
 mod password;

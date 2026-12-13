@@ -4,6 +4,7 @@ mod capabilities;
 mod change;
 pub mod compat;
 mod device;
+mod disk_health;
 mod duplicates;
 pub mod encoding;
 mod error;
@@ -46,6 +47,11 @@ pub use device::{
     Device, DeviceInfo, DeviceVisibility, PLATFORM_ANDROID, PLATFORM_IOS, PLATFORM_LINUX,
     PLATFORM_MACOS, PLATFORM_WEB, PLATFORM_WINDOWS, RenameDevice, SetDeviceVisibility,
     TargetDevice, TransferTarget, UserRef,
+};
+pub use disk_health::{
+    AlertKind, AlertLevel, AlertTestResult, ChannelResult, CollectorState, Disk, DiskCollector,
+    DiskHealth, DiskHealthSummary, DiskKind, DiskReading, DiskRole, DiskSample, DiskSamplesQuery,
+    DisksOverview, Finding, FindingLevel, ServerAlert, UpdateDisk,
 };
 pub use duplicates::{DuplicateFile, DuplicateGroup, DuplicatesReport, OutdatedMatch};
 pub use error::ErrorCode;

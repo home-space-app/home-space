@@ -155,12 +155,14 @@ dependencies = [
  "cluster",
  "data-encoding",
  "db",
+ "disk-health",
  "events",
  "files",
  "futures-util",
  "hmac 0.13.0",
  "http-body-util",
  "jsonwebtoken",
+ "monitoring",
  "notifications",
  "p256",
  "protocol",
@@ -201,6 +203,7 @@ dependencies = [
  "dotenvy",
  "events",
  "files",
+ "monitoring",
  "notifications",
  "protocol",
  "search",
@@ -882,6 +885,7 @@ dependencies = [
  "clap",
  "cluster",
  "db",
+ "disk-health",
  "dotenvy",
  "files",
  "inquire",
@@ -891,6 +895,7 @@ dependencies = [
  "rustix",
  "search",
  "serde",
+ "serde_json",
  "tempfile",
  "time",
  "tokio",
@@ -1140,6 +1145,17 @@ dependencies = [
  "crypto-common 0.2.2",
  "ctutils",
  "zeroize",
+]
+
+[[package]]
+name = "disk-health"
+version = "0.15.2"
+dependencies = [
+ "protocol",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "time",
 ]
 
 [[package]]
@@ -2291,6 +2307,25 @@ dependencies = [
  "log",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "monitoring"
+version = "0.15.2"
+dependencies = [
+ "db",
+ "disk-health",
+ "notifications",
+ "protocol",
+ "reqwest",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid",
+ "wiremock",
 ]
 
 [[package]]

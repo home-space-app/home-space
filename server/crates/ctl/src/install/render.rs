@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 
 use super::plan::{Database, InstallPlan, Owner, SecretStore, Storage, defaults};
+use crate::installation::health_volume;
 
 const NGINX_TEMPLATE: &str = include_str!("../../../../../docs/nginx/example.domain.com.conf");
 const NGINX_EXAMPLE_NAME: &str = "example.domain.com";
@@ -8,8 +9,9 @@ const NGINX_EXAMPLE_UPSTREAM: &str = "server 127.0.0.1:8080;";
 
 pub const SECRETS_DIR: &str = "secrets";
 const SECRETS_MOUNT: &str = "/run/secrets";
-const POSTGRES_VOLUME: &str = "pgdata";
-const SQLITE_VOLUME: &str = "db";
+pub const POSTGRES_VOLUME: &str = "pgdata";
+pub const SQLITE_VOLUME: &str = "db";
+pub const FILES_VOLUME: &str = "files";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SecretName {
@@ -162,7 +164,7 @@ pub fn compose(plan: &InstallPlan) -> String {
     };
     app_service(&mut out, plan, files_mode, host_dirs, &secret_names);
     if !host_dirs {
-        let _ = write!(out, "\nvolumes:\n  {database_volume}:\n  files:\n");
+        let _ = write!(out, "\nvolumes:\n  {database_volume}:\n  {FILES_VOLUME}:\n");
     }
     out
 }
@@ -264,7 +266,7 @@ fn app_service(
     if host_dirs {
         out.push_str("      - ${HOMESPACE_DATA_DIR}:/data:Z\n");
     } else {
-        out.push_str("      - files:/data\n");
+        let _ = writeln!(out, "      - {FILES_VOLUME}:/data");
     }
     if plan.database == Database::Sqlite {
         sqlite_mount(out, host_dirs);
@@ -274,6 +276,7 @@ fn app_service(
             secret_mount(out, name);
         }
     }
+    let _ = writeln!(out, "      - {}", health_volume());
 }
 
 fn sqlite_mount(out: &mut String, host_dirs: bool) {
@@ -529,6 +532,19 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("HOMESPACE_UID"));
+    }
+
+    #[test]
+    fn the_app_reads_the_disk_health_drop_directory_read_only() {
+        let plan = plan(SecretStore::Files, host_dirs(), Auth::Passwords);
+        let compose = compose(&plan);
+        assert_eq!(
+            compose
+                .matches("      - ./health:/run/homespace/health:ro,z\n")
+                .count(),
+            1,
+            "only the app: {compose}"
+        );
     }
 
     #[test]

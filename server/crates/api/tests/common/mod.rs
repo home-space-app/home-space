@@ -19,6 +19,7 @@ use cluster::{ClusterRole, ClusterServer, Unchecked};
 use db::{Db, TenantDomain, TenantId};
 use events::Events;
 use files::{BlobStore, FileServices, FilesConfig};
+use monitoring::{Monitor, MonitorConfig};
 use notifications::Hub;
 use search::SearchIndex;
 
@@ -178,6 +179,7 @@ async fn build(
 ) -> TestApp {
     let storage = tempfile::tempdir().expect("tempdir");
     let store = BlobStore::open(storage.path()).await.expect("store");
+    let health_dir = storage.path().join("health");
     let (search, _worker) = SearchIndex::start(db.clone(), store.clone(), Vec::new());
     let hub = Hub::new();
     let events = Events::new(api::EventDispatcher::new(hub.clone(), search.clone()));
@@ -200,6 +202,14 @@ async fn build(
         role: ClusterRole::fixed(None),
         settings: Arc::new(Unchecked),
     };
+    let monitor = Monitor::new(
+        db.clone(),
+        hub.clone(),
+        MonitorConfig {
+            drop_dir: health_dir,
+            webhook: None,
+        },
+    );
     let state = AppState {
         tenants,
         files,
@@ -230,6 +240,7 @@ async fn build(
         trust_forwarded_for: true,
         serves_web: false,
         cluster,
+        monitor,
     };
     TestApp {
         router: api::router(state.clone()),

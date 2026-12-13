@@ -15,7 +15,6 @@ Future improvements. Each item links to its write-up in [`todo/`](todo/).
 | Medium | L | [Object storage backends: blob journal, backend trait, S3 and Azure](todo/object-storage.md) |
 | Medium | L | [Administration: groups, OIDC admin group, reset links, default quota, usage counter, sync ignore list](todo/admin-panel.md) |
 | Medium | L | [Server manager: status, updates, settings schema and `config`, tenant commands, adopt](todo/server-manager.md) |
-| Medium | L | [Disk health (SMART): host collector, assessment, alerts and notifications](todo/disk-health.md) |
 | Medium | L | [Desktop automation: local opt-in control API for AI agents (MCP) and end-to-end tests, headless iced tests](todo/desktop-automation.md) |
 | Medium | M | [Sync direction per folder on the desktop: two-way, upload only (desktop auto-upload) or download only](todo/sync-modes.md) |
 | Medium | L | [Server backup: scheduled incremental backup of the server's files to an S3 bucket (Glacier), with an index and restore](todo/server-backup.md) |
@@ -23,6 +22,7 @@ Future improvements. Each item links to its write-up in [`todo/`](todo/).
 | Medium | M | [Multi-tenancy: tenant CLI, per-tenant storage roots and deletion, admin status scoping, operator docs](todo/multi-tenancy.md) |
 | Medium | M | [Local accounts: second-factor policy, provider MFA check, 1.0.0 password-form removal](todo/local-accounts.md) |
 | Medium | M | [Storage limits: optional upload limit, free-space reserve, usage on desktop and mobile](todo/storage-limits.md) |
+| Low | M | [Disk health: e-mail, desktop and mobile alerts, charts, self-tests](todo/disk-health.md) |
 | Low | M | [Primary and secondary instances: content-unavailable after promote, transfers in flight, log size cap, tests, failover witness](todo/replication.md) |
 | Low | S | [Version check: e2e coverage, releases URL on mobile, site pin example](todo/version-check.md) |
 | Low | S | [Send to device: web browser notifications and auto-download](todo/send-to-device.md) |

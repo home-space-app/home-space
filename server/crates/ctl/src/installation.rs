@@ -13,6 +13,17 @@ const CONFIG_DIR: &str = "home-space";
 const CONFIG_FILE: &str = "installation.toml";
 const APP_SERVICE: &str = "app";
 const CTL_IN_IMAGE: &str = "homespace-ctl";
+/// The drop directory next to compose.yaml where the host's disk collector writes its report.
+pub const HEALTH_DIR: &str = "health";
+/// Where the app container sees [`HEALTH_DIR`], read-only.
+pub const HEALTH_MOUNT: &str = "/run/homespace/health";
+/// World-readable: the app container reads the report as a uid of its own.
+pub const HEALTH_DIR_MODE: u32 = 0o755;
+
+/// The app service's volume entry for the disk health drop directory.
+pub fn health_volume() -> String {
+    format!("./{HEALTH_DIR}:{HEALTH_MOUNT}:ro,z")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -58,6 +69,10 @@ impl Installation {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err).with_context(|| format!("reading {}", path.display())),
         }
+    }
+
+    pub fn health_dir(&self) -> PathBuf {
+        self.dir.join(HEALTH_DIR)
     }
 
     pub fn to_toml(&self) -> Result<String> {

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::UserId;
+use crate::{DiskHealthSummary, UserId};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageUsage {
@@ -103,6 +103,10 @@ pub struct ServerStatus {
     /// Set when the server is one instance of a cluster (feature `cluster`).
     #[serde(default)]
     pub cluster: Option<ClusterStatus>,
+    /// Set for the operator's administrators when the server checks its disks (feature
+    /// `disk_health`).
+    #[serde(default)]
+    pub disk_health: Option<DiskHealthSummary>,
 }
 
 /// This instance and the others of its cluster, as this one knows them.
@@ -208,6 +212,7 @@ mod tests {
                 storage: StorageBackend::Local,
             },
             cluster: None,
+            disk_health: None,
             database: DatabaseStatus {
                 version: String::new(),
                 size_bytes: None,

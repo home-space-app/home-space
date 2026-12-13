@@ -1,0 +1,38 @@
+{
+  "json_format_version": [
+    1,
+    0
+  ],
+  "smartctl": {
+    "version": [
+      7,
+      3
+    ],
+    "svn_revision": "5338",
+    "platform_info": "aarch64-linux-6.1.0-rpi7-rpi-v8",
+    "build_info": "(local build)",
+    "argv": [
+      "smartctl",
+      "--json=c",
+      "-x",
+      "-n",
+      "standby,0",
+      "/dev/sdb"
+    ],
+    "messages": [
+      {
+        "string": "/dev/sdb: Unknown USB bridge [0x152d:0x0578 (0x508)]",
+        "severity": "error"
+      },
+      {
+        "string": "Please specify device type with the -d option.",
+        "severity": "error"
+      }
+    ],
+    "exit_status": 1
+  },
+  "local_time": {
+    "time_t": 1796212800,
+    "asctime": "Wed Dec  2 12:00:00 2026 UTC"
+  }
+}

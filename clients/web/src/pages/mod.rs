@@ -1,4 +1,5 @@
 mod admin;
+mod admin_disks;
 mod admin_users;
 mod authorize;
 mod browser;
