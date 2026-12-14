@@ -182,7 +182,10 @@ impl CoreClient {
             };
             require_file(&node)?;
             let target = offline.place_for(&node)?;
-            let synced = !sync_core::is_ignored(&sync_core::local_name(&node.name));
+            let synced = !sync_core::IgnoreRules::defaults().ignores(
+                Path::new(&sync_core::local_name(&node.name)),
+                NodeKind::File,
+            );
             match crate::offline::decide(&offline, &node, &target) {
                 MarkedFile::Current => {}
                 MarkedFile::SameContent(sha256) => {

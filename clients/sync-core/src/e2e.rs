@@ -341,6 +341,58 @@ async fn a_server_file_with_a_name_the_sync_ignores_is_left_alone() {
     assert!(!s.local.join("notes.tmp").exists());
 }
 
+#[tokio::test]
+#[ignore = "needs a running server, see the module docs"]
+async fn files_that_become_ignored_are_left_on_both_sides() {
+    let mut s = setup("newly-ignored").await;
+    let file = s.upload(s.remote, "draft.bak", "keep me").await;
+    s.sync().await;
+    assert_eq!(read(&s.local.join("draft.bak")), "keep me");
+
+    s.engine
+        .handle(
+            Command::SetIgnoreRules(Some("*.bak".to_owned())),
+            &mut s.output,
+        )
+        .await;
+    write(
+        &s.local.join("draft.bak"),
+        "changed here",
+        Duration::from_secs(5),
+    );
+    s.sync().await;
+
+    assert_eq!(s.content(file.id).await, "keep me");
+    assert_eq!(read(&s.local.join("draft.bak")), "changed here");
+    assert!(s.engine.store.bases().expect("bases").is_empty());
+}
+
+#[tokio::test]
+#[ignore = "needs a running server, see the module docs"]
+async fn dotfiles_sync_and_git_folders_do_not() {
+    let mut s = setup("dotfiles").await;
+    fs::create_dir_all(s.local.join(".git")).expect("git folder");
+    write(&s.local.join(".git/HEAD"), "ref", Duration::from_secs(5));
+    write(
+        &s.local.join(".bashrc"),
+        "alias ll='ls -l'",
+        Duration::from_secs(5),
+    );
+
+    s.sync().await;
+
+    assert!(s.remote_file(".bashrc").await.is_some());
+    let names: Vec<String> = s
+        .other
+        .list(Some(s.remote))
+        .await
+        .expect("list")
+        .into_iter()
+        .map(|node| node.name)
+        .collect();
+    assert!(!names.iter().any(|name| name == ".git"), "{names:?}");
+}
+
 async fn app_owned(name: &str) -> Setup {
     let mine = client().await;
     let other = client().await;

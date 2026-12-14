@@ -678,6 +678,7 @@ mod tests {
                 remote: None,
                 local: Some(PathBuf::from(ROOT)),
             }],
+            crate::ignore::IgnoreRules::defaults(),
         )
     }
 
@@ -1213,6 +1214,7 @@ mod tests {
                     local: Some(PathBuf::from("/elsewhere")),
                 },
             ],
+            crate::ignore::IgnoreRules::defaults(),
         );
         let actions = plan(&layout, &scan(vec![]), &[folder_base(1, "dir")]);
         assert_eq!(actions, []);
@@ -1231,7 +1233,7 @@ mod tests {
 
     #[test]
     fn removing_a_mapping_forgets_its_files_without_touching_them() {
-        let layout = Layout::new(&tree(vec![]), &[]);
+        let layout = Layout::new(&tree(vec![]), &[], crate::ignore::IgnoreRules::defaults());
         let actions = plan(
             &layout,
             &scan(vec![("a.txt", file("x", 0))]),
@@ -1349,6 +1351,7 @@ mod tests {
                 remote: Some(id(1)),
                 local: Some(PathBuf::from("/pins/1")),
             }],
+            crate::ignore::IgnoreRules::defaults(),
         )
     }
 

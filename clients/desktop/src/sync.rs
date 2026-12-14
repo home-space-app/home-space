@@ -16,8 +16,9 @@ use tokio::sync::mpsc;
 use api_client::Client;
 use protocol::UserId;
 pub use sync_core::{
-    Activity, BODY_READ_BYTES, Badge, Command, Commands, Fault, Gate, Item, ItemState, LocalFiles,
-    Mapping, Operation, Outage, Status, Summary, Update, part_path, read_range,
+    Activity, BODY_READ_BYTES, Badge, Command, Commands, DEFAULT_IGNORE_RULES, Fault, Gate,
+    IgnoreRules, Item, ItemState, LocalFiles, Mapping, Operation, Outage, REQUIRED_IGNORE_RULES,
+    Status, Summary, Update, part_path, read_range,
 };
 use sync_core::{Platform, Store};
 

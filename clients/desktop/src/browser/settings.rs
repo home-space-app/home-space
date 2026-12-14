@@ -19,13 +19,14 @@ use protocol::{
 };
 
 mod computer;
+mod ignored_files;
 
 use super::{parts, protect};
 use crate::{
     icons::{ICON_SIZE, Icon, Tint},
     locale::short_date,
     protected::security_key,
-    theme,
+    sync, theme,
 };
 
 const GAP: f32 = 12.0;
@@ -95,6 +96,7 @@ pub enum Tab {
 pub enum Message {
     Tab(Tab),
     Computer(computer::Message),
+    IgnoredFiles(ignored_files::Message),
     Input(Field, String),
     ChangePassword,
     PasswordChanged(Result<(), ApiError>),
@@ -130,6 +132,7 @@ pub enum Outcome {
     MeChanged(Task<Message>),
     KeyDialog(Box<protect::Dialog>, Task<protect::Message>),
     OpenWeb,
+    Sync(Box<sync::Command>),
 }
 
 enum App {
@@ -172,6 +175,7 @@ struct Password {
 pub struct State {
     tab: Tab,
     computer: computer::State,
+    ignored_files: ignored_files::State,
     host: String,
     two_factor: bool,
     passkeys: bool,
@@ -189,7 +193,8 @@ pub struct State {
 }
 
 impl State {
-    pub fn open(client: &Client) -> (Self, Task<Message>) {
+    /// `own_ignore_rules` are the user's sync ignore rules, or `None` for the built-in ones.
+    pub fn open(client: &Client, own_ignore_rules: Option<&str>) -> (Self, Task<Message>) {
         let host = url::Url::parse(client.base_url())
             .ok()
             .and_then(|url| url.host_str().map(str::to_owned))
@@ -197,6 +202,7 @@ impl State {
         let state = Self {
             tab: Tab::Account,
             computer: computer::State::new(),
+            ignored_files: ignored_files::State::new(own_ignore_rules),
             host,
             two_factor: client.supports(features::TWO_FACTOR),
             passkeys: client.supports(features::PASSKEYS),
@@ -253,6 +259,12 @@ impl State {
                 Task::none()
             }
             Message::Computer(message) => self.computer.update(message).map(Message::Computer),
+            Message::IgnoredFiles(message) => {
+                if let Some(command) = self.ignored_files.update(message) {
+                    return Outcome::Sync(Box::new(command));
+                }
+                Task::none()
+            }
             Message::Input(field, value) => {
                 self.input(field, value);
                 Task::none()
@@ -531,7 +543,10 @@ impl State {
     pub fn view<'a>(&'a self, me: &'a Me) -> Element<'a, Message> {
         let cards = match self.tab {
             Tab::Account => self.account(me),
-            Tab::Computer => column![self.computer.view().map(Message::Computer)],
+            Tab::Computer => column![
+                self.computer.view().map(Message::Computer),
+                self.ignored_files.view().map(Message::IgnoredFiles),
+            ],
         };
         column![
             tabs(self.tab),
@@ -1259,6 +1274,7 @@ mod tests {
         State {
             tab: Tab::Account,
             computer: computer::State::new(),
+            ignored_files: ignored_files::State::new(None),
             host: "files.example.com".to_owned(),
             two_factor: true,
             passkeys: true,

@@ -1,6 +1,7 @@
 mod apply;
 #[cfg(test)]
 mod e2e;
+mod ignore;
 mod layout;
 mod model;
 mod plan;
@@ -35,10 +36,11 @@ use protocol::{Event, NodeId};
 
 pub use self::{
     apply::{BODY_READ_BYTES, part_path, read_range},
+    ignore::{DEFAULT_IGNORE_RULES, IgnoreRules, InvalidRule, REQUIRED_IGNORE_RULES},
     layout::local_name,
     model::{Base, Mapping, RemoteNode, nanos},
     queue::{Fault, Gate, ItemState, Operation, QueueItem as Item, Summary, Transfers},
-    scan::{hash_file, is_ignored},
+    scan::hash_file,
     status::Badge,
     store::Store,
 };
@@ -135,6 +137,8 @@ pub struct Status {
     pub activity: Activity,
     pub queue: Vec<Item>,
     pub verifying: HashSet<Option<NodeId>>,
+    /// The user's own ignore rules, or `None` while the built-in defaults apply.
+    pub custom_ignore_rules: Option<Arc<str>>,
 }
 
 impl Status {
@@ -210,6 +214,8 @@ pub enum Command {
         remote: NodeId,
         files: LocalFiles,
     },
+    /// Replaces the ignore rules; `None` follows the built-in defaults, now and as they change.
+    SetIgnoreRules(Option<String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,6 +232,7 @@ impl Command {
             | Self::Unmap(_)
             | Self::Purge(_)
             | Self::Exclude { .. }
+            | Self::SetIgnoreRules(_)
             | Self::Shutdown => true,
             Self::RemoteChanged(_) | Self::Retry(_) | Self::Wake(_) | Self::Verify(_) => false,
         }
@@ -240,6 +247,7 @@ impl Command {
             | Self::Retry(_)
             | Self::Wake(_)
             | Self::Verify(_)
+            | Self::SetIgnoreRules(_)
             | Self::Shutdown => None,
         }
     }
@@ -371,6 +379,8 @@ struct Engine {
     progress: Progress,
     stop: Arc<AtomicBool>,
     held: VecDeque<Command>,
+    ignore: Arc<IgnoreRules>,
+    custom_ignore_rules: Option<Arc<str>>,
 }
 
 impl Drop for Engine {
@@ -384,8 +394,13 @@ impl Engine {
         client: Client,
         store: impl Into<Arc<Store>>,
         platform: Arc<dyn Platform>,
-    ) -> rusqlite::Result<Self> {
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let store: Arc<Store> = store.into();
+        let custom_ignore_rules = store.ignore_rules()?;
+        let ignore = match &custom_ignore_rules {
+            Some(rules) => IgnoreRules::parse(rules)?,
+            None => IgnoreRules::defaults().clone(),
+        };
         let mirror = Mirror {
             nodes: store
                 .remote_nodes()?
@@ -423,6 +438,8 @@ impl Engine {
             progress: Progress::default(),
             stop: Arc::new(AtomicBool::new(false)),
             held: VecDeque::new(),
+            ignore: Arc::new(ignore),
+            custom_ignore_rules: custom_ignore_rules.map(Arc::from),
         })
     }
 
@@ -478,10 +495,15 @@ impl Engine {
                 false
             }
             Command::Map(mapping) => self.set_mapping(mapping, output).await,
+            Command::SetIgnoreRules(rules) => match self.set_ignore_rules(rules) {
+                Ok(()) => true,
+                Err(err) => {
+                    let _ = output.send(Update::Rejected(err)).await;
+                    false
+                }
+            },
             Command::Exclude { remote, files } => {
-                let local = Layout::new(&self.mirror.nodes, &self.mappings)
-                    .folder_of(Some(remote))
-                    .map(Path::to_path_buf);
+                let local = self.layout().folder_of(Some(remote)).map(Path::to_path_buf);
                 let mapping = Mapping {
                     remote: Some(remote),
                     local: None,
@@ -511,6 +533,33 @@ impl Engine {
                 true
             }
         }
+    }
+
+    fn set_ignore_rules(&mut self, rules: Option<String>) -> Result<(), String> {
+        let ignore = match &rules {
+            Some(rules) => IgnoreRules::parse(rules).map_err(|err| err.to_string())?,
+            None => IgnoreRules::defaults().clone(),
+        };
+        self.store
+            .set_ignore_rules(rules.as_deref())
+            .map_err(|err| err.to_string())?;
+        self.ignore = Arc::new(ignore);
+        self.custom_ignore_rules = rules.map(Arc::from);
+        Ok(())
+    }
+
+    fn layout(&self) -> Layout {
+        Layout::new(&self.mirror.nodes, &self.mappings, &self.ignore)
+    }
+
+    fn forget_ignored(&self, layout: &Layout, bases: Vec<Base>) -> Vec<Base> {
+        let (kept, ignored) = layout.split_ignored(bases, &self.ignore);
+        for base in ignored {
+            if let Err(err) = self.store.forget_base(base.node, Some(&base.path)) {
+                eprintln!("could not forget {}: {err}", base.path.display());
+            }
+        }
+        kept
     }
 
     async fn set_mapping(&mut self, mapping: Mapping, output: &mut Sender<Update>) -> bool {
@@ -709,7 +758,7 @@ impl Engine {
             Err(ApiError::Unauthorized) => return Err(SignedOut),
             Err(err) => {
                 self.activity = Activity::Idle;
-                let layout = Layout::new(&self.mirror.nodes, &self.mappings);
+                let layout = self.layout();
                 let (delay, error) = if err.is_unreachable() {
                     (self.unreachable(err.to_string()), None)
                 } else {
@@ -731,8 +780,8 @@ impl Engine {
                 }
             }
         }
-        let layout = Layout::new(&self.mirror.nodes, &self.mappings);
-        let bases = self.store.bases().unwrap_or_default();
+        let layout = self.layout();
+        let bases = self.forget_ignored(&layout, self.store.bases().unwrap_or_default());
         self.activity = Activity::Scanning;
         self.report(output, &layout, &[], None).await;
         let Some(scan) = self.scan(&layout, &bases, commands).await else {
@@ -794,8 +843,9 @@ impl Engine {
             .collect();
         let remote = layout.entries.keys().cloned().collect();
         let stop = Arc::clone(&self.stop);
+        let ignore = Arc::clone(&self.ignore);
         let mut task = tokio::task::spawn_blocking(move || {
-            scan::scan(&roots, &skipped, &known, &remote, &rehashed, &stop)
+            scan::scan(&roots, &skipped, &known, &remote, &rehashed, &ignore, &stop)
         });
         let blind = || Scan {
             blind: layout.roots.clone(),
@@ -1101,7 +1151,7 @@ impl Engine {
     }
 
     async fn report_current(&self, output: &mut Sender<Update>, pending: &[Action]) {
-        let layout = Layout::new(&self.mirror.nodes, &self.mappings);
+        let layout = self.layout();
         self.report(output, &layout, pending, None).await;
     }
 
@@ -1172,6 +1222,7 @@ impl Engine {
         failed.sort_by(|a, b| a.path.cmp(&b.path));
         queue.extend(failed);
         let status = Status {
+            custom_ignore_rules: self.custom_ignore_rules.clone(),
             badges,
             mappings: self.mappings.clone(),
             names,
@@ -1334,7 +1385,7 @@ mod tests {
             remote: None,
             local: Some(dir.clone()),
         }];
-        let layout = Layout::new(&engine.mirror.nodes, &engine.mappings);
+        let layout = engine.layout();
         let action = Action::Upload {
             node: None,
             path: path.clone(),
@@ -1546,7 +1597,7 @@ mod tests {
     #[tokio::test]
     async fn a_folder_changed_during_a_pass_ends_it_and_stops_its_transfers() {
         let (mut engine, _output, photos) = with_photos(Path::new("/sync")).await;
-        let layout = Layout::new(&engine.mirror.nodes, &engine.mappings);
+        let layout = engine.layout();
         let halt = AtomicBool::new(false);
 
         engine.hold(
@@ -1578,7 +1629,7 @@ mod tests {
     #[tokio::test]
     async fn a_retry_during_a_pass_waits_for_its_end() {
         let (mut engine, _output, _) = with_photos(Path::new("/sync")).await;
-        let layout = Layout::new(&engine.mirror.nodes, &engine.mappings);
+        let layout = engine.layout();
         let halt = AtomicBool::new(false);
 
         engine.hold(Some(Command::Retry(None)), &layout, &halt);
@@ -1594,7 +1645,7 @@ mod tests {
     #[tokio::test]
     async fn the_app_going_away_ends_a_pass() {
         let (mut engine, _output, _) = with_photos(Path::new("/sync")).await;
-        let layout = Layout::new(&engine.mirror.nodes, &engine.mappings);
+        let layout = engine.layout();
         let halt = AtomicBool::new(false);
 
         engine.hold(None, &layout, &halt);
@@ -1727,5 +1778,147 @@ mod tests {
         engine.handle(Command::Unmap(Some(id)), &mut output).await;
 
         assert!(engine.unread.is_empty());
+    }
+
+    fn file_node(n: u128, parent: Option<NodeId>, name: &str) -> RemoteNode {
+        RemoteNode {
+            id: NodeId::from(uuid::Uuid::from_u128(n)),
+            parent,
+            kind: NodeKind::File,
+            name: name.to_owned(),
+            size: 1,
+            sha256: Some(format!("sha-{n}")),
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    fn base_of(node: &RemoteNode, path: &str) -> Base {
+        Base {
+            node: node.id,
+            path: PathBuf::from(path),
+            kind: node.kind,
+            sha256: node.sha256.clone(),
+            size: u64::try_from(node.size).expect("a test size"),
+            mtime: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn ignore_rules_follow_the_defaults_until_the_user_sets_them() {
+        let (mut engine, mut output) = mapped_engine().await;
+        assert!(engine.custom_ignore_rules.is_none());
+
+        let changed = engine
+            .handle(
+                Command::SetIgnoreRules(Some("*.bak".to_owned())),
+                &mut output,
+            )
+            .await;
+
+        assert!(changed, "new rules start a pass");
+        assert_eq!(engine.custom_ignore_rules.as_deref(), Some("*.bak"));
+        assert_eq!(
+            engine.store.ignore_rules().expect("stored").as_deref(),
+            Some("*.bak")
+        );
+        assert!(!engine.ignore.ignores(Path::new(".git"), NodeKind::Folder));
+
+        engine
+            .handle(Command::SetIgnoreRules(None), &mut output)
+            .await;
+
+        assert!(engine.custom_ignore_rules.is_none());
+        assert_eq!(engine.store.ignore_rules().expect("cleared"), None);
+        assert!(engine.ignore.ignores(Path::new(".git"), NodeKind::Folder));
+    }
+
+    #[tokio::test]
+    async fn invalid_ignore_rules_are_rejected_and_the_old_ones_kept() {
+        let mut engine = engine();
+        let (mut output, mut updates) = futures::channel::mpsc::channel(4);
+
+        let changed = engine
+            .handle(
+                Command::SetIgnoreRules(Some("file[z-a]".to_owned())),
+                &mut output,
+            )
+            .await;
+
+        assert!(!changed);
+        assert!(
+            matches!(updates.try_recv(), Ok(Update::Rejected(reason)) if reason.starts_with("line 1: "))
+        );
+        assert_eq!(engine.store.ignore_rules().expect("untouched"), None);
+        assert!(engine.ignore.ignores(Path::new(".git"), NodeKind::Folder));
+    }
+
+    #[tokio::test]
+    async fn the_engine_starts_with_the_stored_rules() {
+        let store = Store::in_memory().expect("store");
+        store.set_ignore_rules(Some("*.bak")).expect("stored");
+
+        let engine = Engine::load(
+            Client::new("http://127.0.0.1:9"),
+            store,
+            Arc::new(Desktoplike),
+        )
+        .expect("engine");
+
+        assert!(engine.ignore.ignores(Path::new("old.bak"), NodeKind::File));
+        assert!(
+            !engine
+                .ignore
+                .ignores(Path::new(".DS_Store"), NodeKind::File)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_synced_file_that_becomes_ignored_is_forgotten_and_left_on_both_sides() {
+        let (mut engine, mut output) = mapped_engine().await;
+        let kept = file_node(1, None, "notes.txt");
+        let ignored = file_node(2, None, "old.bak");
+        for node in [&kept, &ignored] {
+            engine.mirror.nodes.insert(node.id, node.clone());
+        }
+        engine
+            .store
+            .put_base(&base_of(&kept, "/sync/notes.txt"))
+            .expect("base");
+        engine
+            .store
+            .put_base(&base_of(&ignored, "/sync/old.bak"))
+            .expect("base");
+        engine
+            .handle(
+                Command::SetIgnoreRules(Some("*.bak".to_owned())),
+                &mut output,
+            )
+            .await;
+
+        let layout = engine.layout();
+        let bases = engine.forget_ignored(&layout, engine.store.bases().expect("bases"));
+        let local = Scan {
+            entries: HashMap::from([(
+                PathBuf::from("/sync/notes.txt"),
+                LocalEntry {
+                    kind: NodeKind::File,
+                    size: 1,
+                    mtime: 0,
+                    sha256: kept.sha256.clone(),
+                    unhashed: false,
+                },
+            )]),
+            ..Scan::default()
+        };
+
+        assert!(plan::plan(&layout, &local, &bases).is_empty());
+        let remembered: Vec<NodeId> = engine
+            .store
+            .bases()
+            .expect("bases")
+            .iter()
+            .map(|base| base.node)
+            .collect();
+        assert_eq!(remembered, [kept.id]);
     }
 }

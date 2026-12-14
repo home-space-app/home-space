@@ -20,10 +20,11 @@ use api_client::{ApiError, Client};
 use protocol::{CreateUpload, ErrorCode, NodeId, NodeKind, UploadSession};
 
 use super::{
+    ignore::IgnoreRules,
     model::{Base, LocalEntry, RemoteNode, SavedUpload, datetime, nanos},
     plan::Action,
     queue::{self, Active, Fault, Progress},
-    scan::{hash_file, is_ignored},
+    scan::hash_file,
     store::Store,
 };
 use crate::{Platform, layout::MAX_NAME_BYTES};
@@ -556,13 +557,15 @@ pub fn file_body(path: &Path, progress: &Progress) -> reqwest::Body {
     }
 }
 
+fn is_clutter(name: &std::ffi::OsStr) -> bool {
+    IgnoreRules::defaults().ignores(Path::new(name), NodeKind::File)
+}
+
 fn remove_if_empty(path: &Path) -> Result<bool, Failure> {
     let mut clutter = Vec::new();
     for entry in std::fs::read_dir(path)? {
         let entry = entry?;
-        let ignored =
-            entry.file_type()?.is_file() && entry.file_name().to_str().is_some_and(is_ignored);
-        if !ignored {
+        if !entry.file_type()?.is_file() || !is_clutter(&entry.file_name()) {
             return Ok(false);
         }
         clutter.push(entry.path());
@@ -605,9 +608,7 @@ mod tests {
         let long = "é".repeat(120) + "xxxxxxxxxxxxxxx";
         let part = part_path(&Path::new("/tmp").join(&long));
         assert!(part.file_name().expect("name").len() <= MAX_NAME_BYTES);
-        assert!(is_ignored(
-            part.file_name().expect("name").to_str().expect("text")
-        ));
+        assert!(is_clutter(part.file_name().expect("name")));
     }
 
     #[test]
@@ -629,6 +630,14 @@ mod tests {
         std::fs::write(dir.join(".DS_Store"), "x").expect("clutter");
         assert_eq!(remove_if_empty(&dir), Ok(true));
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_folder_with_a_file_only_the_user_ignores_stays() {
+        let dir = temp("user-ignored");
+        std::fs::write(dir.join("draft.bak"), "x").expect("file");
+        assert_eq!(remove_if_empty(&dir), Ok(false));
+        std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 
     #[test]

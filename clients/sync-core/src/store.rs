@@ -49,6 +49,7 @@ const SCHEMA: &str = "
 ";
 const HOME: &str = "";
 const CURSOR: &str = "cursor";
+const IGNORE_RULES: &str = "ignore_rules";
 
 pub struct Store {
     db: Mutex<Connection>,
@@ -134,6 +135,32 @@ impl Store {
             None => self
                 .db()
                 .execute("DELETE FROM meta WHERE key = ?1", params![CURSOR]),
+        }?;
+        Ok(())
+    }
+
+    /// The user's own ignore rules, or `None` while they follow the built-in defaults.
+    pub fn ignore_rules(&self) -> Result<Option<String>> {
+        self.db()
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![IGNORE_RULES],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    /// Keeps the user's own ignore rules; `None` goes back to the built-in defaults.
+    pub fn set_ignore_rules(&self, rules: Option<&str>) -> Result<()> {
+        match rules {
+            Some(rules) => self.db().execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2) \
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                params![IGNORE_RULES, rules],
+            ),
+            None => self
+                .db()
+                .execute("DELETE FROM meta WHERE key = ?1", params![IGNORE_RULES]),
         }?;
         Ok(())
     }
@@ -490,6 +517,18 @@ mod tests {
         assert_eq!(store.saved_upload(&upload.path).expect("one"), Some(newer));
         store.forget_upload(&upload.path).expect("forget");
         assert_eq!(store.saved_upload(&upload.path).expect("none"), None);
+    }
+
+    #[test]
+    fn ignore_rules_follow_the_defaults_until_the_user_sets_their_own() {
+        let store = Store::in_memory().expect("store");
+        assert_eq!(store.ignore_rules().expect("none"), None);
+        store.set_ignore_rules(Some("*.bak")).expect("set");
+        assert_eq!(store.ignore_rules().expect("own").as_deref(), Some("*.bak"));
+        store.set_ignore_rules(Some("")).expect("empty");
+        assert_eq!(store.ignore_rules().expect("empty").as_deref(), Some(""));
+        store.set_ignore_rules(None).expect("reset");
+        assert_eq!(store.ignore_rules().expect("defaults"), None);
     }
 
     #[test]

@@ -110,6 +110,7 @@ mod tests {
                     local: None,
                 },
             ],
+            crate::ignore::IgnoreRules::defaults(),
         )
     }
 
