@@ -24,6 +24,8 @@ const OWN_RULES: &str =
 const SAVE: &str = "Save";
 const RESTORE_DEFAULTS: &str = "Restore built-in rules";
 const SAVED: &str = "Saved. Every synced folder is checked again.";
+const UNREADABLE: &str = "Your rules below could not be read, so the built-in rules apply until \
+                          you save rules that can be read or restore the built-in ones.";
 const EDITOR_PADDING: f32 = 12.0;
 const EDITOR_HEIGHT: f32 = 280.0;
 const BUTTON_GAP: f32 = 8.0;
@@ -38,17 +40,20 @@ pub enum Message {
 pub struct State {
     content: text_editor::Content,
     own_rules: Option<String>,
+    unreadable: Option<String>,
     error: Option<String>,
     saved: bool,
 }
 
 impl State {
-    /// `own_rules` are the user's rules, or `None` while they follow the built-in ones.
-    pub fn new(own_rules: Option<&str>) -> Self {
+    /// `own_rules` are the user's rules, or `None` while they follow the built-in ones;
+    /// `unreadable` says why the sync could not read them.
+    pub fn new(own_rules: Option<&str>, unreadable: Option<&str>) -> Self {
         let own_rules = own_rules.map(str::to_owned);
         Self {
             content: text_editor::Content::with_text(shown_rules(own_rules.as_deref())),
             own_rules,
+            unreadable: unreadable.map(str::to_owned),
             error: None,
             saved: false,
         }
@@ -86,6 +91,7 @@ impl State {
 
     fn chose(&mut self, own_rules: Option<String>) -> Option<Command> {
         self.own_rules.clone_from(&own_rules);
+        self.unreadable = None;
         self.error = None;
         self.saved = true;
         Some(Command::SetIgnoreRules(own_rules))
@@ -107,7 +113,15 @@ impl State {
             .size(theme::TEXT_SIZE)
             .padding(EDITOR_PADDING)
             .height(EDITOR_HEIGHT);
-        let mut body = Column::new()
+        let mut body = Column::new();
+        if let Some(problem) = &self.unreadable {
+            body = body.push(parts::alert_error(
+                Icon::Error,
+                format!("{UNREADABLE} ({problem})"),
+                None,
+            ));
+        }
+        body = body
             .push(para(ABOUT))
             .push(para(format!(
                 "Partial downloads ({REQUIRED_IGNORE_RULES}) are always left out."
@@ -167,7 +181,7 @@ mod tests {
 
     #[test]
     fn a_user_without_own_rules_sees_the_built_in_ones() {
-        let state = State::new(None);
+        let state = State::new(None, None);
         assert_eq!(
             state.content.text().trim_end(),
             DEFAULT_IGNORE_RULES.trim_end()
@@ -179,7 +193,7 @@ mod tests {
 
     #[test]
     fn a_user_with_own_rules_sees_them() {
-        let state = State::new(Some("*.bak\n"));
+        let state = State::new(Some("*.bak\n"), None);
         assert_eq!(state.content.text().trim_end(), "*.bak");
         let mut ui = iced_test::simulator(state.view());
         assert!(ui.find(OWN_RULES).is_ok());
@@ -187,14 +201,14 @@ mod tests {
 
     #[test]
     fn typing_is_not_sent_until_saved() {
-        let mut state = State::new(Some(""));
+        let mut state = State::new(Some(""), None);
         assert!(type_in(&mut state, "*.bak").is_none());
         assert!(state.is_changed());
     }
 
     #[test]
     fn saved_rules_become_the_users_own() {
-        let mut state = State::new(Some(""));
+        let mut state = State::new(Some(""), None);
         type_in(&mut state, "*.bak");
 
         let sent = sent_rules(state.update(Message::Save));
@@ -206,14 +220,14 @@ mod tests {
 
     #[test]
     fn saving_the_built_in_rules_unchanged_keeps_following_them() {
-        let mut state = State::new(None);
+        let mut state = State::new(None, None);
         assert_eq!(sent_rules(state.update(Message::Save)), Some(None));
         assert!(state.own_rules.is_none());
     }
 
     #[test]
     fn an_invalid_rule_is_shown_and_not_sent() {
-        let mut state = State::new(Some(""));
+        let mut state = State::new(Some(""), None);
         type_in(&mut state, "file[z-a]");
 
         let sent = state.update(Message::Save);
@@ -225,8 +239,28 @@ mod tests {
     }
 
     #[test]
+    fn rules_the_sync_could_not_read_are_pointed_out_until_replaced() {
+        let mut state = State::new(Some("file[z-a]"), Some("line 1: invalid range"));
+        let warning = format!("{UNREADABLE} (line 1: invalid range)");
+        assert!(
+            iced_test::simulator(state.view())
+                .find(warning.as_str())
+                .is_ok()
+        );
+
+        state.update(Message::RestoreDefaults);
+
+        assert!(state.unreadable.is_none());
+        assert!(
+            iced_test::simulator(state.view())
+                .find(warning.as_str())
+                .is_err()
+        );
+    }
+
+    #[test]
     fn restoring_the_built_in_rules_follows_them_again() {
-        let mut state = State::new(Some("*.bak"));
+        let mut state = State::new(Some("*.bak"), None);
 
         let sent = sent_rules(state.update(Message::RestoreDefaults));
 

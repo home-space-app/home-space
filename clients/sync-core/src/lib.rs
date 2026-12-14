@@ -139,6 +139,8 @@ pub struct Status {
     pub verifying: HashSet<Option<NodeId>>,
     /// The user's own ignore rules, or `None` while the built-in defaults apply.
     pub custom_ignore_rules: Option<Arc<str>>,
+    /// Why the user's stored ignore rules could not be read; the built-in rules apply meanwhile.
+    pub ignore_rules_problem: Option<String>,
 }
 
 impl Status {
@@ -344,6 +346,14 @@ pub async fn run(
     drop(watcher);
 }
 
+fn stored_or_default_rules(stored: Option<&str>) -> (IgnoreRules, Option<String>) {
+    match stored.map(IgnoreRules::parse) {
+        Some(Ok(rules)) => (rules, None),
+        Some(Err(invalid)) => (IgnoreRules::defaults().clone(), Some(invalid.to_string())),
+        None => (IgnoreRules::defaults().clone(), None),
+    }
+}
+
 pub fn unavailable(error: &impl std::fmt::Display) -> Status {
     Status {
         error: Some(format!("sync is unavailable: {error}")),
@@ -381,6 +391,7 @@ struct Engine {
     held: VecDeque<Command>,
     ignore: Arc<IgnoreRules>,
     custom_ignore_rules: Option<Arc<str>>,
+    ignore_rules_problem: Option<String>,
 }
 
 impl Drop for Engine {
@@ -394,13 +405,11 @@ impl Engine {
         client: Client,
         store: impl Into<Arc<Store>>,
         platform: Arc<dyn Platform>,
-    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> rusqlite::Result<Self> {
         let store: Arc<Store> = store.into();
         let custom_ignore_rules = store.ignore_rules()?;
-        let ignore = match &custom_ignore_rules {
-            Some(rules) => IgnoreRules::parse(rules)?,
-            None => IgnoreRules::defaults().clone(),
-        };
+        let (ignore, ignore_rules_problem) =
+            stored_or_default_rules(custom_ignore_rules.as_deref());
         let mirror = Mirror {
             nodes: store
                 .remote_nodes()?
@@ -440,6 +449,7 @@ impl Engine {
             held: VecDeque::new(),
             ignore: Arc::new(ignore),
             custom_ignore_rules: custom_ignore_rules.map(Arc::from),
+            ignore_rules_problem,
         })
     }
 
@@ -545,6 +555,7 @@ impl Engine {
             .map_err(|err| err.to_string())?;
         self.ignore = Arc::new(ignore);
         self.custom_ignore_rules = rules.map(Arc::from);
+        self.ignore_rules_problem = None;
         Ok(())
     }
 
@@ -1223,6 +1234,7 @@ impl Engine {
         queue.extend(failed);
         let status = Status {
             custom_ignore_rules: self.custom_ignore_rules.clone(),
+            ignore_rules_problem: self.ignore_rules_problem.clone(),
             badges,
             mappings: self.mappings.clone(),
             names,
@@ -1850,6 +1862,49 @@ mod tests {
         );
         assert_eq!(engine.store.ignore_rules().expect("untouched"), None);
         assert!(engine.ignore.ignores(Path::new(".git"), NodeKind::Folder));
+    }
+
+    #[tokio::test]
+    async fn stored_rules_that_no_longer_parse_fall_back_to_the_defaults_with_a_warning() {
+        let store = Store::in_memory().expect("store");
+        store.set_ignore_rules(Some("file[z-a]")).expect("stored");
+
+        let engine = Engine::load(
+            Client::new("http://127.0.0.1:9"),
+            store,
+            Arc::new(Desktoplike),
+        )
+        .expect("the engine starts anyway");
+        let (mut output, mut updates) = futures::channel::mpsc::channel(4);
+        engine.report_now(&mut output).await;
+
+        assert!(engine.ignore.ignores(Path::new(".git"), NodeKind::Folder));
+        let Ok(Update::Status(status)) = updates.try_recv() else {
+            panic!("a status");
+        };
+        let problem = status.ignore_rules_problem.as_deref().expect("a warning");
+        assert!(problem.starts_with("line 1: "), "{problem}");
+        assert_eq!(status.custom_ignore_rules.as_deref(), Some("file[z-a]"));
+    }
+
+    #[tokio::test]
+    async fn new_rules_clear_the_warning_about_broken_stored_ones() {
+        let store = Store::in_memory().expect("store");
+        store.set_ignore_rules(Some("file[z-a]")).expect("stored");
+        let mut engine = Engine::load(
+            Client::new("http://127.0.0.1:9"),
+            store,
+            Arc::new(Desktoplike),
+        )
+        .expect("engine");
+        let (mut output, _updates) = futures::channel::mpsc::channel(4);
+
+        engine
+            .handle(Command::SetIgnoreRules(None), &mut output)
+            .await;
+
+        assert!(engine.ignore_rules_problem.is_none());
+        assert_eq!(engine.store.ignore_rules().expect("cleared"), None);
     }
 
     #[tokio::test]
