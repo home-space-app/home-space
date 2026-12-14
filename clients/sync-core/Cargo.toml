@@ -11,6 +11,7 @@ api-client.workspace = true
 client-core.workspace = true
 futures = "0.3"
 hex = "0.4.3"
+ignore = "0.4.35"
 protocol.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }

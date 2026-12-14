@@ -247,7 +247,7 @@ finishes.
 - **Big files:** chunked `/uploads`, with the upload id in `vfs-core`'s store, so a restart
   resumes.
 - **Ignored files:** Office lock files (`~$*`), `desktop.ini`, `Thumbs.db` and `*.tmp` are not
-  uploaded, as folder sync already skips them (`sync-core`'s `scan::is_ignored`).
+  uploaded, as folder sync already skips them (`sync-core`'s `IgnoreRules`).
 
 ### Recycle bin
 

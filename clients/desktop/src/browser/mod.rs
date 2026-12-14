@@ -1356,7 +1356,8 @@ impl State {
         self.details = None;
         self.menu = None;
         self.folder.selection.clear();
-        let (settings, task) = settings::State::open(&self.client);
+        let own_ignore_rules = self.syncing.status().custom_ignore_rules.clone();
+        let (settings, task) = settings::State::open(&self.client, own_ignore_rules.as_deref());
         self.page = Page::Settings(Box::new(settings));
         task.map(Message::Settings)
     }
@@ -1375,6 +1376,10 @@ impl State {
             settings::Outcome::KeyDialog(dialog, task) => {
                 self.protect = Some(*dialog);
                 task.map(Message::Protect)
+            }
+            settings::Outcome::Sync(command) => {
+                self.syncing.send(*command);
+                Task::none()
             }
             settings::Outcome::OpenWeb => {
                 let url = self.client.url(paths::WEB_SETTINGS);

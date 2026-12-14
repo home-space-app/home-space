@@ -223,7 +223,7 @@ inode table maps both, so open handles keep working across the switch.
   file keeps its id, shares and versions.
 - **Temporary files** are kept local and never uploaded: `.~lock.*#`, `*.swp`, `*~`, `.goutputstream-*`,
   `.#*`, `*.part`, `*.crdownload`, `.directory`, `.Trash-*` (until phase 4). The list lives in
-  `vfs-core`, shared with Windows; `sync-core`'s `scan::is_ignored` already has part of it.
+  `vfs-core`, shared with Windows; `sync-core`'s `IgnoreRules` already has part of it.
 - **Stale base:** same as macOS. An optional `if_version` on `CreateUpload` would make it explicit;
   proposed as a server change shared with the macOS plan, not needed for phase 1.
 - **Metadata:** `rename` maps to `PATCH /nodes/{id}` (same folder) or `POST /nodes/move`. A name

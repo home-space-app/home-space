@@ -8,8 +8,8 @@ use protocol::{NodeId, NodeKind};
 use client_core::format::sanitize_component;
 
 use super::{
-    model::{Mapping, RemoteNode},
-    scan::is_ignored,
+    ignore::IgnoreRules,
+    model::{Base, Mapping, RemoteNode},
 };
 
 pub const MAX_NAME_BYTES: usize = 255;
@@ -26,7 +26,11 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub fn new(nodes: &HashMap<NodeId, RemoteNode>, mappings: &[Mapping]) -> Self {
+    pub fn new(
+        nodes: &HashMap<NodeId, RemoteNode>,
+        mappings: &[Mapping],
+        ignore: &IgnoreRules,
+    ) -> Self {
         let mut children: HashMap<Option<NodeId>, Vec<&RemoteNode>> = HashMap::new();
         for node in nodes.values() {
             children.entry(node.parent).or_default().push(node);
@@ -44,12 +48,12 @@ impl Layout {
             let node = mapping.remote.and_then(|id| nodes.get(&id));
             match (mapping.remote, node.map(|node| node.kind)) {
                 (Some(_), Some(NodeKind::File)) => {
-                    layout.place_file(node.expect("the kind came from it"), root);
+                    layout.place_file(node.expect("the kind came from it"), root, ignore);
                 }
                 (None, _) | (Some(_), Some(NodeKind::Folder)) => {
                     layout.roots.push(root.clone());
                     layout.folders.insert(root.clone(), mapping.remote);
-                    layout.place(&children, &mapped, mapping.remote, root);
+                    layout.place(&children, &mapped, mapping.remote, root, ignore);
                 }
                 (Some(_), None) => {}
             }
@@ -57,9 +61,9 @@ impl Layout {
         layout
     }
 
-    fn place_file(&mut self, node: &RemoteNode, root: &Path) {
+    fn place_file(&mut self, node: &RemoteNode, root: &Path, ignore: &IgnoreRules) {
         let name = local_name(&node.name);
-        if is_ignored(&name) {
+        if ignore.ignores(Path::new(&name), NodeKind::File) {
             return;
         }
         let path = root.join(name);
@@ -75,15 +79,16 @@ impl Layout {
         mapped: &HashSet<Option<NodeId>>,
         top: Option<NodeId>,
         root: &Path,
+        ignore: &IgnoreRules,
     ) {
         let mut pending = vec![(top, root.to_path_buf())];
         while let Some((parent, dir)) = pending.pop() {
             for child in children.get(&parent).into_iter().flatten() {
-                let name = local_name(&child.name);
-                if is_ignored(&name) && child.kind == NodeKind::File {
+                let path = dir.join(local_name(&child.name));
+                let relative = path.strip_prefix(root).unwrap_or(&path);
+                if ignore.ignores(relative, child.kind) {
                     continue;
                 }
-                let path = dir.join(name);
                 if mapped.contains(&Some(child.id)) {
                     self.skipped.insert(path);
                     continue;
@@ -119,6 +124,24 @@ impl Layout {
     pub fn in_file_root(&self, path: &Path) -> bool {
         path.parent()
             .is_some_and(|parent| self.file_roots.contains(parent))
+    }
+
+    /// Splits the sync records into those still synced and those under a path the rules now
+    /// ignore, which are to be forgotten without touching either copy.
+    pub fn split_ignored(&self, bases: Vec<Base>, ignore: &IgnoreRules) -> (Vec<Base>, Vec<Base>) {
+        bases.into_iter().partition(|base| {
+            self.root_of(&base.path)
+                .and_then(|root| base.path.strip_prefix(root).ok())
+                .is_none_or(|relative| !ignore.ignores_path_or_parent(relative, base.kind))
+        })
+    }
+
+    fn root_of(&self, path: &Path) -> Option<&Path> {
+        self.roots
+            .iter()
+            .filter(|root| path.starts_with(root))
+            .max_by_key(|root| root.components().count())
+            .map(PathBuf::as_path)
     }
 
     pub fn covers(&self, path: &Path) -> bool {
@@ -204,7 +227,11 @@ pub(super) mod tests {
 
     #[test]
     fn home_places_every_node_under_its_folder() {
-        let layout = Layout::new(&home(), &[map(None, Some("/sync"))]);
+        let layout = Layout::new(
+            &home(),
+            &[map(None, Some("/sync"))],
+            IgnoreRules::defaults(),
+        );
         assert_eq!(layout.paths[&id(2)], Path::new("/sync/Docs/a.txt"));
         assert_eq!(layout.paths[&id(6)], Path::new("/sync/Photos/Raw/r.raw"));
         assert_eq!(layout.folders[Path::new("/sync")], None);
@@ -213,7 +240,11 @@ pub(super) mod tests {
 
     #[test]
     fn files_holds_only_the_synced_files() {
-        let layout = Layout::new(&home(), &[map(None, Some("/sync")), map(Some(5), None)]);
+        let layout = Layout::new(
+            &home(),
+            &[map(None, Some("/sync")), map(Some(5), None)],
+            IgnoreRules::defaults(),
+        );
         let files = layout.files();
         assert_eq!(files.len(), 2);
         assert_eq!(files[&id(2)], Path::new("/sync/Docs/a.txt"));
@@ -225,6 +256,7 @@ pub(super) mod tests {
         let layout = Layout::new(
             &home(),
             &[map(None, Some("/sync")), map(Some(3), Some("/photos"))],
+            IgnoreRules::defaults(),
         );
         assert_eq!(layout.paths[&id(4)], Path::new("/photos/p.jpg"));
         assert_eq!(layout.paths[&id(6)], Path::new("/photos/Raw/r.raw"));
@@ -236,7 +268,11 @@ pub(super) mod tests {
 
     #[test]
     fn a_folder_set_to_not_sync_is_left_out() {
-        let layout = Layout::new(&home(), &[map(None, Some("/sync")), map(Some(5), None)]);
+        let layout = Layout::new(
+            &home(),
+            &[map(None, Some("/sync")), map(Some(5), None)],
+            IgnoreRules::defaults(),
+        );
         assert!(layout.paths.contains_key(&id(4)));
         assert!(!layout.paths.contains_key(&id(5)));
         assert!(!layout.paths.contains_key(&id(6)));
@@ -246,7 +282,11 @@ pub(super) mod tests {
 
     #[test]
     fn the_mapped_folders_themselves_are_not_covered() {
-        let layout = Layout::new(&home(), &[map(Some(1), Some("/docs"))]);
+        let layout = Layout::new(
+            &home(),
+            &[map(Some(1), Some("/docs"))],
+            IgnoreRules::defaults(),
+        );
         assert!(!layout.covers(Path::new("/docs")));
         assert!(layout.covers(Path::new("/docs/a.txt")));
         assert!(!layout.covers(Path::new("/elsewhere/a.txt")));
@@ -254,7 +294,11 @@ pub(super) mod tests {
 
     #[test]
     fn a_mapped_file_sits_alone_in_its_folder() {
-        let layout = Layout::new(&home(), &[map(Some(2), Some("/pins/2"))]);
+        let layout = Layout::new(
+            &home(),
+            &[map(Some(2), Some("/pins/2"))],
+            IgnoreRules::defaults(),
+        );
         assert_eq!(layout.paths[&id(2)], Path::new("/pins/2/a.txt"));
         assert_eq!(layout.paths.len(), 1);
         assert!(layout.covers(Path::new("/pins/2/a.txt")));
@@ -267,6 +311,7 @@ pub(super) mod tests {
         let layout = Layout::new(
             &home(),
             &[map(Some(1), Some("/docs")), map(Some(2), Some("/pins/2"))],
+            IgnoreRules::defaults(),
         );
         assert_eq!(layout.paths[&id(2)], Path::new("/pins/2/a.txt"));
         assert!(layout.skipped.contains(Path::new("/docs/a.txt")));
@@ -274,7 +319,11 @@ pub(super) mod tests {
 
     #[test]
     fn a_mapping_of_a_node_not_known_places_nothing() {
-        let layout = Layout::new(&home(), &[map(Some(99), Some("/pins/99"))]);
+        let layout = Layout::new(
+            &home(),
+            &[map(Some(99), Some("/pins/99"))],
+            IgnoreRules::defaults(),
+        );
         assert!(layout.roots.is_empty());
     }
 
@@ -305,9 +354,69 @@ pub(super) mod tests {
             node(1, None, NodeKind::File, "notes.tmp"),
             node(2, None, NodeKind::File, "notes.txt"),
         ]);
-        let layout = Layout::new(&nodes, &[map(None, Some("/sync"))]);
+        let layout = Layout::new(&nodes, &[map(None, Some("/sync"))], IgnoreRules::defaults());
         assert!(!layout.paths.contains_key(&id(1)));
         assert!(layout.paths.contains_key(&id(2)));
+    }
+
+    #[test]
+    fn ignored_folders_on_the_server_are_not_placed_with_their_content() {
+        let nodes = tree(vec![
+            node(1, None, NodeKind::Folder, "code"),
+            node(2, Some(1), NodeKind::Folder, ".git"),
+            node(3, Some(2), NodeKind::File, "HEAD"),
+            node(4, Some(1), NodeKind::File, "main.rs"),
+            node(5, None, NodeKind::File, ".bashrc"),
+        ]);
+        let layout = Layout::new(&nodes, &[map(None, Some("/sync"))], IgnoreRules::defaults());
+        assert!(!layout.paths.contains_key(&id(2)));
+        assert!(!layout.paths.contains_key(&id(3)));
+        assert_eq!(layout.paths[&id(4)], Path::new("/sync/code/main.rs"));
+        assert_eq!(layout.paths[&id(5)], Path::new("/sync/.bashrc"));
+    }
+
+    #[test]
+    fn server_paths_match_relative_to_the_synced_folder() {
+        let nodes = tree(vec![
+            node(1, None, NodeKind::Folder, "build"),
+            node(2, None, NodeKind::Folder, "app"),
+            node(3, Some(2), NodeKind::Folder, "build"),
+        ]);
+        let rules = IgnoreRules::parse("/build/").expect("rules");
+        let layout = Layout::new(&nodes, &[map(None, Some("/sync"))], &rules);
+        assert!(!layout.paths.contains_key(&id(1)));
+        assert_eq!(layout.paths[&id(3)], Path::new("/sync/app/build"));
+    }
+
+    #[test]
+    fn records_under_newly_ignored_paths_are_split_off() {
+        let base = |n: u128, path: &str, kind: NodeKind| Base {
+            node: id(n),
+            path: PathBuf::from(path),
+            kind,
+            sha256: None,
+            size: 0,
+            mtime: 0,
+        };
+        let layout = Layout::new(
+            &home(),
+            &[map(Some(1), Some("/docs"))],
+            IgnoreRules::defaults(),
+        );
+        let rules = IgnoreRules::parse("/build/\n*.bak").expect("rules");
+        let bases = vec![
+            base(10, "/docs/build", NodeKind::Folder),
+            base(11, "/docs/build/out.o", NodeKind::File),
+            base(12, "/docs/old.bak", NodeKind::File),
+            base(13, "/docs/a.txt", NodeKind::File),
+            base(14, "/docs/app/build", NodeKind::Folder),
+        ];
+
+        let (kept, ignored) = layout.split_ignored(bases, &rules);
+
+        let nodes = |bases: &[Base]| bases.iter().map(|base| base.node).collect::<Vec<_>>();
+        assert_eq!(nodes(&kept), [id(13), id(14)]);
+        assert_eq!(nodes(&ignored), [id(10), id(11), id(12)]);
     }
 
     #[test]
@@ -316,7 +425,7 @@ pub(super) mod tests {
             node(1, None, NodeKind::File, "a:b"),
             node(2, None, NodeKind::File, "a?b"),
         ]);
-        let layout = Layout::new(&nodes, &[map(None, Some("/sync"))]);
+        let layout = Layout::new(&nodes, &[map(None, Some("/sync"))], IgnoreRules::defaults());
         assert_eq!(layout.entries.len(), 1);
     }
 }

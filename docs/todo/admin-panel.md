@@ -56,18 +56,20 @@ CREATE TABLE group_members (
 
 ## Desktop sync ignore list
 
-The desktop client skips some names when it syncs (`IGNORED_NAMES`, `IGNORED_PREFIXES` and
-`IGNORED_SUFFIXES` in `clients/sync-core/src/scan.rs`, applied by `is_ignored`). The list is
-hard-coded, so changing it means a new client build.
+Done on the desktop, per user and per computer: **Settings → This computer → Ignored files**
+edits `.gitignore`-style rules (`clients/sync-core/src/ignore.rs`), kept in the user's sync
+database (`meta.ignore_rules`). Until the user saves rules of their own they follow the built-in
+`DEFAULT_IGNORE_RULES`, so new defaults in later versions reach them; once they save their own
+list, later defaults no longer change it. `*.part` (the sync's own partial downloads) is always
+ignored. A synced file or folder that a new rule matches is forgotten and left as it is on both
+sides.
 
-- Make it a server-side setting that admins edit in the panel: exact names, prefixes and
-  suffixes (later maybe glob patterns), with the current built-in list as the default.
-- `GET /sync/ignore` (any signed-in user) returns the list; `PUT /admin/sync/ignore` replaces it.
-  Clients fetch it at sign-in and on a sync pass, and fall back to the built-in list when the
-  server is unreachable or too old to have the endpoint.
-- Decide what happens to files that are already synced and then match a new rule: leave them
-  as they are on both sides, and only stop treating new matches as changes.
-- Optionally let a user add their own patterns on top, in the desktop app's settings.
+Still open for the admin panel:
+
+- A server-side default list that admins edit, served by `GET /sync/ignore` and replaced by
+  `PUT /admin/sync/ignore`, used instead of the built-in defaults by users without rules of their
+  own. It needs a feature in `shared/protocol/src/features.rs`; clients fall back on the
+  built-in list on older servers.
 
 ## Order
 

@@ -10,22 +10,13 @@ use sha2::{Digest, Sha256};
 
 use protocol::NodeKind;
 
-use super::model::{Base, LocalEntry, nanos};
+use super::{
+    ignore::IgnoreRules,
+    model::{Base, LocalEntry, nanos},
+};
 
 const HASH_BUFFER: usize = 64 * 1024;
 const HASHERS: usize = 8;
-const IGNORED_NAMES: &[&str] = &[
-    ".DS_Store",
-    "Thumbs.db",
-    "desktop.ini",
-    ".localized",
-    ".nextcloudsync.log",
-    ".owncloudsync.log",
-];
-const IGNORED_PREFIXES: &[&str] = &["~$", ".~lock.", "._"];
-const IGNORED_SUFFIXES: &[&str] = &[".part", ".tmp", ".swp"];
-const JOURNAL_PREFIX: &str = ".sync_";
-const JOURNAL_SUFFIXES: &[&str] = &[".db", ".db-wal", ".db-shm", ".db-journal"];
 
 #[derive(Debug, Clone, Default)]
 pub struct Scan {
@@ -40,29 +31,20 @@ impl Scan {
     }
 }
 
-pub fn is_ignored(name: &str) -> bool {
-    IGNORED_NAMES.contains(&name)
-        || IGNORED_PREFIXES
-            .iter()
-            .any(|prefix| name.starts_with(prefix))
-        || IGNORED_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
-        || (name.starts_with(JOURNAL_PREFIX)
-            && JOURNAL_SUFFIXES.iter().any(|suffix| name.ends_with(suffix)))
-}
-
 pub fn scan(
     roots: &[PathBuf],
     skipped: &HashSet<PathBuf>,
     known: &HashMap<PathBuf, Base>,
     remote: &HashSet<PathBuf>,
     rehashed: &[PathBuf],
+    ignore: &IgnoreRules,
     stop: &AtomicBool,
 ) -> Scan {
     let stopped = || Scan {
         blind: roots.to_vec(),
         ..Scan::default()
     };
-    let Some(mut scan) = walk(roots, skipped, known, rehashed, stop) else {
+    let Some(mut scan) = walk(roots, skipped, known, rehashed, ignore, stop) else {
         return stopped();
     };
     let gone_sizes: HashSet<u64> = known
@@ -143,6 +125,7 @@ fn walk(
     skipped: &HashSet<PathBuf>,
     known: &HashMap<PathBuf, Base>,
     rehashed: &[PathBuf],
+    ignore: &IgnoreRules,
     stop: &AtomicBool,
 ) -> Option<Scan> {
     let mut scan = Scan::default();
@@ -169,14 +152,14 @@ fn walk(
             };
             for entry in listing.flatten() {
                 let path = entry.path();
-                let ignored = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_none_or(is_ignored);
-                if ignored || skipped.contains(&path) || roots.contains(&path) {
+                if skipped.contains(&path) || roots.contains(&path) {
                     continue;
                 }
-                let meta = match entry.metadata() {
+                let meta = entry.metadata();
+                if is_left_out(&path, root, meta.as_ref().ok(), ignore) {
+                    continue;
+                }
+                let meta = match meta {
                     Ok(meta) => meta,
                     Err(err) => {
                         scan.unreadable.push((path.clone(), err.to_string()));
@@ -198,6 +181,22 @@ fn walk(
         }
     }
     Some(scan)
+}
+
+fn is_left_out(
+    path: &Path,
+    root: &Path,
+    meta: Option<&fs::Metadata>,
+    ignore: &IgnoreRules,
+) -> bool {
+    let has_text_name = path.file_name().and_then(|name| name.to_str()).is_some();
+    let kind = if meta.is_some_and(fs::Metadata::is_dir) {
+        NodeKind::Folder
+    } else {
+        NodeKind::File
+    };
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    !has_text_name || ignore.ignores(relative, kind)
 }
 
 fn file_entry(meta: &fs::Metadata, known: Option<&Base>) -> LocalEntry {
@@ -274,6 +273,7 @@ mod tests {
             &HashMap::new(),
             &remote,
             &[],
+            IgnoreRules::defaults(),
             &AtomicBool::new(false),
         );
 
@@ -314,6 +314,7 @@ mod tests {
             &known,
             &HashSet::new(),
             &[],
+            IgnoreRules::defaults(),
             &AtomicBool::new(false),
         );
 
@@ -341,6 +342,7 @@ mod tests {
             &HashMap::new(),
             &remote,
             &[],
+            IgnoreRules::defaults(),
             &AtomicBool::new(false),
         );
 
@@ -376,6 +378,7 @@ mod tests {
             &known,
             &HashSet::new(),
             &[],
+            IgnoreRules::defaults(),
             &AtomicBool::new(false),
         );
 
@@ -404,6 +407,7 @@ mod tests {
             &known,
             &HashSet::new(),
             std::slice::from_ref(&dir.0),
+            IgnoreRules::defaults(),
             &AtomicBool::new(false),
         );
 
@@ -422,6 +426,7 @@ mod tests {
             &HashMap::new(),
             &HashSet::new(),
             &[],
+            IgnoreRules::defaults(),
             &AtomicBool::new(false),
         );
         assert!(scan.entries.is_empty());
@@ -439,6 +444,7 @@ mod tests {
             &HashMap::new(),
             &HashSet::new(),
             &[],
+            IgnoreRules::defaults(),
             &AtomicBool::new(true),
         );
 
@@ -446,26 +452,79 @@ mod tests {
         assert!(scan.is_blind(&dir.0.join("a.txt")));
     }
 
-    #[test]
-    fn office_locks_and_partial_downloads_are_ignored() {
-        assert!(is_ignored("~$report.docx"));
-        assert!(is_ignored("a.pdf.part"));
-        assert!(!is_ignored("report.docx"));
+    fn scanned_paths(root: &Path, ignore: &IgnoreRules) -> Vec<PathBuf> {
+        let scan = scan(
+            &[root.to_path_buf()],
+            &HashSet::new(),
+            &HashMap::new(),
+            &HashSet::new(),
+            &[],
+            ignore,
+            &AtomicBool::new(false),
+        );
+        let mut paths: Vec<PathBuf> = scan
+            .entries
+            .into_keys()
+            .map(|path| {
+                path.strip_prefix(root)
+                    .expect("under the root")
+                    .to_path_buf()
+            })
+            .collect();
+        paths.sort();
+        paths
     }
 
     #[test]
-    fn nextcloud_journal_files_are_ignored() {
-        for name in [
-            ".sync_4e7c4ad26ee7.db",
-            ".sync_4e7c4ad26ee7.db-wal",
-            ".sync_4e7c4ad26ee7.db-shm",
-            ".sync_journal.db-journal",
-            ".nextcloudsync.log",
-            ".owncloudsync.log",
-        ] {
-            assert!(is_ignored(name), "{name}");
-        }
-        assert!(!is_ignored(".sync_notes.txt"));
-        assert!(!is_ignored("photos.db"));
+    fn dotfiles_are_scanned_and_git_folders_are_not() {
+        let dir = TempDir::new("dotfiles");
+        let root = dir.0.clone();
+        fs::create_dir_all(root.join(".config/app")).expect("config");
+        fs::create_dir_all(root.join("code/.git/objects")).expect("git");
+        fs::write(root.join(".bashrc"), "x").expect("bashrc");
+        fs::write(root.join(".config/app/settings.toml"), "x").expect("settings");
+        fs::write(root.join("code/.git/HEAD"), "x").expect("head");
+
+        let paths = scanned_paths(&root, IgnoreRules::defaults());
+
+        let expected: Vec<PathBuf> = [
+            ".bashrc",
+            ".config",
+            ".config/app",
+            ".config/app/settings.toml",
+            "code",
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+        assert_eq!(paths, expected);
+    }
+
+    #[test]
+    fn user_rules_leave_out_matching_files_and_whole_folders() {
+        let dir = TempDir::new("user-rules");
+        let root = dir.0.clone();
+        fs::create_dir_all(root.join("web/node_modules/lib")).expect("modules");
+        fs::write(root.join("web/node_modules/lib/index.js"), "x").expect("js");
+        fs::write(root.join("web/app.js"), "x").expect("app");
+        fs::write(root.join("old.bak"), "x").expect("bak");
+        let rules = IgnoreRules::parse("*.bak\nnode_modules/").expect("rules");
+
+        let paths = scanned_paths(&root, &rules);
+
+        assert_eq!(paths, [PathBuf::from("web"), PathBuf::from("web/app.js")]);
+    }
+
+    #[test]
+    fn rules_match_relative_to_the_synced_folder() {
+        let dir = TempDir::new("anchored");
+        let root = dir.0.clone();
+        fs::create_dir_all(root.join("build")).expect("top build");
+        fs::create_dir_all(root.join("app/build")).expect("inner build");
+        let rules = IgnoreRules::parse("/build/").expect("rules");
+
+        let paths = scanned_paths(&root, &rules);
+
+        assert_eq!(paths, [PathBuf::from("app"), PathBuf::from("app/build")]);
     }
 }
