@@ -193,8 +193,7 @@ pub struct State {
 }
 
 impl State {
-    /// `own_ignore_rules` are the user's sync ignore rules, or `None` for the built-in ones.
-    pub fn open(client: &Client, own_ignore_rules: Option<&str>) -> (Self, Task<Message>) {
+    pub fn open(client: &Client, sync: &sync::Status) -> (Self, Task<Message>) {
         let host = url::Url::parse(client.base_url())
             .ok()
             .and_then(|url| url.host_str().map(str::to_owned))
@@ -202,7 +201,10 @@ impl State {
         let state = Self {
             tab: Tab::Account,
             computer: computer::State::new(),
-            ignored_files: ignored_files::State::new(own_ignore_rules),
+            ignored_files: ignored_files::State::new(
+                sync.custom_ignore_rules.as_deref(),
+                sync.ignore_rules_problem.as_deref(),
+            ),
             host,
             two_factor: client.supports(features::TWO_FACTOR),
             passkeys: client.supports(features::PASSKEYS),
@@ -1274,7 +1276,7 @@ mod tests {
         State {
             tab: Tab::Account,
             computer: computer::State::new(),
-            ignored_files: ignored_files::State::new(None),
+            ignored_files: ignored_files::State::new(None, None),
             host: "files.example.com".to_owned(),
             two_factor: true,
             passkeys: true,

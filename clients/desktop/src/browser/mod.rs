@@ -1356,8 +1356,7 @@ impl State {
         self.details = None;
         self.menu = None;
         self.folder.selection.clear();
-        let own_ignore_rules = self.syncing.status().custom_ignore_rules.clone();
-        let (settings, task) = settings::State::open(&self.client, own_ignore_rules.as_deref());
+        let (settings, task) = settings::State::open(&self.client, self.syncing.status());
         self.page = Page::Settings(Box::new(settings));
         task.map(Message::Settings)
     }

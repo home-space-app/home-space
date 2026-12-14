@@ -61,6 +61,8 @@ const RESUME: &str = "Resume";
 const PAUSED_NOTE: &str = "Syncing is paused: nothing moves until you resume it.";
 const NOT_SYNCING: &str = "Nothing syncs on this computer";
 const LOCKED_NOTE: &str = "Sync settings can be changed once the server check is done.";
+const BROKEN_IGNORE_RULES: &str = "Your ignored files rules could not be read, so the built-in rules \
+                                   apply until you fix them in Settings, This computer.";
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -660,6 +662,13 @@ pub fn settings<'a>(
     }
     for error in status.error.as_deref().into_iter().chain(notice) {
         page = page.push(alert_error(Icon::SyncProblem, error, None));
+    }
+    if let Some(problem) = &status.ignore_rules_problem {
+        page = page.push(alert_error(
+            Icon::Error,
+            format!("{BROKEN_IGNORE_RULES} ({problem})"),
+            None,
+        ));
     }
     if let Some(outage) = &status.outage {
         let retry = small_outlined(RETRY_NOW, Some(BrowserMessage::Sync(Message::Retry(None))));
@@ -1302,6 +1311,19 @@ mod tests {
         assert!(page_shows(&status, SYNC_AGAIN));
         assert!(page_shows(&status, "Syncs to /photos"));
         assert!(page_shows(&status, STOP_SYNCING));
+    }
+
+    #[test]
+    fn unreadable_ignore_rules_are_pointed_out() {
+        let status = Status {
+            ignore_rules_problem: Some("line 3: invalid range".to_owned()),
+            ..synced_home()
+        };
+        let mut ui = iced_test::simulator(settings(&status, false, None, false));
+        assert!(
+            ui.find(format!("{BROKEN_IGNORE_RULES} (line 3: invalid range)"))
+                .is_ok()
+        );
     }
 
     #[test]
