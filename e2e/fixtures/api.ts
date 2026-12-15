@@ -300,6 +300,10 @@ export class Session {
     return group;
   }
 
+  async deleteGroup(id: string) {
+    await this.request('DELETE', `/admin/groups/${id}`);
+  }
+
   /** `GET /admin/users`; needs an administrator's session. */
   accounts() {
     return this.get<AdminAccount[]>('/admin/users');

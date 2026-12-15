@@ -23,6 +23,7 @@ pub(crate) const REPLICATED: &[&str] = &[
     "user_webauthn",
     "groups",
     "group_members",
+    "device_viewer_groups",
     "secrets_key_checks",
     "shares",
     "share_items",

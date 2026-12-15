@@ -16,14 +16,20 @@ Each device has a visibility that decides who sees it in `GET /devices/targets` 
 | `owner` (default) | Only the user it belongs to. |
 | `hidden` | Nobody, its owner included. |
 | `everyone` | Its owner and every other user. |
-| `users` | Its owner and the users listed with it. |
+| `users` | Its owner, the users listed with it and the members of the groups listed with it. |
 
-`PUT /devices/{id}/visibility` takes `{visibility, users?}`. `users` holds user ids, from
-`GET /users`, and is only kept for `users`. Naming the owner or an unknown user is a 400. The
-owner's sockets get `devices_changed`, and so do the sockets of every user who could see the
+`PUT /devices/{id}/visibility` takes `{visibility, users?, groups?}`. `users` holds user ids, from
+`GET /users`, and `groups` group ids, from `GET /groups`; both are only kept for `users`. Leaving
+`groups` out keeps the groups the device has, so a client that does not know them cannot remove
+them. Naming the owner, an unknown user or an unknown group is a 422. The owner's sockets get `devices_changed`, and so do the sockets of every user who could see the
 device before the change or can see it now.
 
-`GET /devices` reports each device's `visibility` and, for `users`, the users in `visible_to`.
+`GET /devices` reports each device's `visibility` and, for `users`, the users in `visible_to`
+and the groups in `visible_to_groups`.
+
+A group stands for whoever is a member at the time. Joining or leaving a group sends
+`devices_changed` to that user, and deleting one sends it to its members and to the owners of the
+devices shown to it. A device left with nobody is visible only to its owner.
 
 ## Lifecycle
 

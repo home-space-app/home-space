@@ -2,27 +2,32 @@ use leptos::{prelude::*, task::spawn_local};
 
 use client_core::{
     labels::platform,
-    shared_link::initial,
-    transfers::{VISIBILITIES, visibility_hint, visibility_title},
+    people::{self, Pickable, Recipient, groups_then_users},
+    share::{ADD_PEOPLE, REMOVE_PERSON},
+    transfers::{
+        VISIBILITIES, people_seeing, visibility_hint, visibility_request, visibility_title,
+    },
 };
-use protocol::{Device, DeviceVisibility, SetDeviceVisibility, UserRef};
+use protocol::{Device, DeviceVisibility, GroupRef, UserRef};
 
 use crate::{
     components::{ErrorAlert, Menu, PeoplePicker},
-    icon::Icon,
+    icon::{Icon, person_icon},
     load,
     session::{self, Auth},
 };
 
 const VISIBILITY_GROUP: &str = "device-visibility";
-const PICKER_ID: &str = "visibility-users";
+const PICKER_ID: &str = "visibility-people";
 
 #[component]
 pub fn VisibilityDialog(device: Device, auth: Auth, on_close: Callback<bool>) -> impl IntoView {
     let id = device.id;
     let choice = RwSignal::new(device.visibility);
-    let picked = RwSignal::new(device.visible_to.clone());
+    let picked = RwSignal::new(people_seeing(&device));
     let users = RwSignal::new(Vec::<UserRef>::new());
+    let groups = RwSignal::new(Vec::<GroupRef>::new());
+    let people = Signal::derive(move || groups_then_users(&groups.read(), &users.read()));
     let error = RwSignal::new(None::<String>);
     let saving = RwSignal::new(false);
 
@@ -34,27 +39,24 @@ pub fn VisibilityDialog(device: Device, auth: Auth, on_close: Callback<bool>) ->
         },
     );
 
-    let toggle = move |user: UserRef| {
-        picked.update(|picked| {
-            if let Some(at) = picked.iter().position(|chosen| chosen.id == user.id) {
-                picked.remove(at);
-            } else {
-                picked.push(user);
-            }
-        });
+    load::load(
+        || async { session::client().device_viewer_groups().await },
+        move |result| match result {
+            Ok(listed) => groups.set(listed),
+            Err(err) => error.set(Some(auth.fail(&err))),
+        },
+    );
+
+    let toggle = move |person: Recipient| {
+        picked.update(|picked| people::toggle(picked, person));
     };
     let can_save = move || {
         !saving.get() && (choice.get() != DeviceVisibility::Users || !picked.read().is_empty())
     };
     let save = move |_| {
-        let visibility = choice.get_untracked();
-        let users = match visibility {
-            DeviceVisibility::Users => picked.get_untracked().iter().map(|user| user.id).collect(),
-            _ => Vec::new(),
-        };
+        let request = visibility_request(choice.get_untracked(), &picked.read_untracked());
         saving.set(true);
         spawn_local(async move {
-            let request = SetDeviceVisibility { visibility, users };
             match session::client().set_device_visibility(id, &request).await {
                 Ok(()) => on_close.run(true),
                 Err(err) => {
@@ -108,7 +110,7 @@ pub fn VisibilityDialog(device: Device, auth: Auth, on_close: Callback<bool>) ->
                                         .then(|| {
                                             view! {
                                                 <Show when=selected>
-                                                    <UserChips picked users toggle />
+                                                    <PeopleChips picked people toggle />
                                                 </Show>
                                             }
                                         })}
@@ -140,29 +142,30 @@ pub fn VisibilityDialog(device: Device, auth: Auth, on_close: Callback<bool>) ->
 }
 
 #[component]
-fn UserChips(
-    picked: RwSignal<Vec<UserRef>>,
-    users: RwSignal<Vec<UserRef>>,
-    toggle: impl Fn(UserRef) + Copy + Send + Sync + 'static,
+fn PeopleChips(
+    picked: RwSignal<Vec<Recipient>>,
+    people: Signal<Vec<Recipient>>,
+    toggle: impl Fn(Recipient) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     view! {
         <div class="chips">
             <For
                 each=move || picked.get()
-                key=|user| user.id
-                children=move |user| {
-                    let name = user.username.clone();
-                    let label = format!("Remove {name}");
+                key=Pickable::id
+                children=move |person| {
+                    let name = person.name().to_owned();
+                    let label = format!("{REMOVE_PERSON} {}", person.accessible_name());
+                    let icon = person_icon(person.kind());
                     view! {
                         <span class="chip">
                             <span class="avatar avatar--small" aria-hidden="true">
-                                {initial(&name)}
+                                <Icon name=icon />
                             </span>
-                            {name.clone()}
+                            {name}
                             <button
                                 class="chip__remove"
                                 aria-label=label
-                                on:click=move |_| toggle(user.clone())
+                                on:click=move |_| toggle(person.clone())
                             >
                                 <Icon name="close" />
                             </button>
@@ -172,15 +175,15 @@ fn UserChips(
             />
             <Menu
                 id=PICKER_ID.to_owned()
-                label="Add user"
+                label=ADD_PEOPLE
                 icon="person_add"
-                text=Signal::stored("Add user".to_owned())
+                text=Signal::stored(ADD_PEOPLE.to_owned())
                 align_start=true
             >
                 <PeoplePicker
-                    people=users
+                    people
                     picked=Signal::derive(move || {
-                        picked.read().iter().map(|user| user.id).collect()
+                        picked.read().iter().map(Pickable::id).collect()
                     })
                     toggle=Callback::new(toggle)
                 />

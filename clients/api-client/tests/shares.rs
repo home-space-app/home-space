@@ -305,3 +305,16 @@ async fn a_server_that_cannot_share_with_groups_offers_none() {
 
     assert!(client.shareable_groups().await.expect("groups").is_empty());
 }
+
+#[tokio::test]
+async fn groups_are_offered_for_devices_only_when_the_server_shows_devices_to_them() {
+    for (supported, offered) in [(features::DEVICE_GROUPS, 1), (features::GROUP_SHARES, 0)] {
+        let server = MockServer::start().await;
+        groups_answer(&server, json!([supported]), offered).await;
+        let client = signed_in(&server).await;
+
+        let groups = client.device_viewer_groups().await.expect("groups");
+
+        assert_eq!(groups.len() as u64, offered);
+    }
+}

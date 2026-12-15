@@ -94,19 +94,33 @@ impl Db {
         Ok(group)
     }
 
-    pub async fn delete_group(&self, tenant: TenantId, id: GroupId) -> Result<(), DbError> {
-        let deleted = on_backend!(self.backend.writer(), |pool| sqlx::query(
+    pub async fn delete_group(
+        &self,
+        tenant: TenantId,
+        id: GroupId,
+    ) -> Result<Vec<UserId>, DbError> {
+        let mut tx = self.begin().await?;
+        let members_and_device_owners =
+            on_backend!(tx.conn(), |conn| sqlx::query_scalar::<_, UserId>(
+                "SELECT user_id FROM group_members WHERE group_id = $1 \
+                 UNION SELECT owner_id FROM device_viewer_groups WHERE group_id = $1",
+            )
+            .bind(id)
+            .fetch_all(conn)
+            .await)?;
+        let deleted = on_backend!(tx.conn(), |conn| sqlx::query(
             "DELETE FROM groups WHERE id = $1 AND tenant_id = $2"
         )
         .bind(id)
         .bind(tenant)
-        .execute(pool)
+        .execute(conn)
         .await
         .map(|done| done.rows_affected()))?;
         if deleted == 0 {
             return Err(DbError::NotFound);
         }
-        Ok(())
+        tx.commit().await?;
+        Ok(members_and_device_owners)
     }
 
     pub async fn add_group_member(

@@ -1,20 +1,23 @@
+use std::collections::HashSet;
+
 use sqlx::FromRow;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use protocol::{DeviceVisibility, UserRef};
+use protocol::{DeviceVisibility, GroupRef, UserRef};
 
 use crate::{
-    Db, DbError, UserId,
+    Db, DbError, GroupId, UserId,
+    backend::Conn,
     params::{DbTime, IdList, TextList},
 };
 
-macro_rules! visibility_for_update {
+macro_rules! lock_device {
     (postgres) => {
-        concat!(visibility_for_update!(sqlite), " FOR UPDATE")
+        concat!(lock_device!(sqlite), " FOR UPDATE")
     };
     (sqlite) => {
-        "SELECT visibility FROM devices WHERE user_id = $1 AND id = $2"
+        "SELECT 1 FROM devices WHERE user_id = $1 AND id = $2"
     };
 }
 
@@ -24,6 +27,17 @@ macro_rules! add_device_viewers {
             "INSERT INTO device_viewers (owner_id, device_id, viewer_id) \
              SELECT $1, $2, u.id FROM users u JOIN users o ON o.tenant_id = u.tenant_id \
              WHERE o.id = $1 AND u.id ",
+            in_ids!($backend, "$3")
+        )
+    };
+}
+
+macro_rules! add_device_viewer_groups {
+    ($backend:ident) => {
+        concat!(
+            "INSERT INTO device_viewer_groups (owner_id, device_id, group_id) \
+             SELECT $1, $2, g.id FROM groups g JOIN users o ON o.tenant_id = g.tenant_id \
+             WHERE o.id = $1 AND g.id ",
             in_ids!($backend, "$3")
         )
     };
@@ -63,6 +77,22 @@ pub struct TargetDevice {
     pub signed_in: bool,
 }
 
+macro_rules! shown_to_others {
+    ($viewer:literal) => {
+        concat!(
+            "(d.visibility = 'everyone' OR (d.visibility = 'users' AND (\
+                 EXISTS (SELECT 1 FROM device_viewers v \
+                     WHERE v.owner_id = d.user_id AND v.device_id = d.id AND v.viewer_id = ",
+            $viewer,
+            ") OR EXISTS (SELECT 1 FROM device_viewer_groups vg \
+                     JOIN group_members m ON m.group_id = vg.group_id \
+                     WHERE vg.owner_id = d.user_id AND vg.device_id = d.id AND m.user_id = ",
+            $viewer,
+            "))))"
+        )
+    };
+}
+
 macro_rules! can_see_device {
     ($viewer:literal) => {
         concat!(
@@ -72,11 +102,11 @@ macro_rules! can_see_device {
             " AND o.disabled_at IS NULL) \
              AND ((d.user_id = ",
             $viewer,
-            " AND d.visibility <> 'hidden') OR d.visibility = 'everyone' \
-             OR (d.visibility = 'users' AND EXISTS (SELECT 1 FROM device_viewers v \
-                 WHERE v.owner_id = d.user_id AND v.device_id = d.id AND v.viewer_id = ",
+            " AND d.visibility <> 'hidden') OR (d.user_id <> ",
             $viewer,
-            ")))"
+            " AND ",
+            shown_to_others!($viewer),
+            "))"
         )
     };
 }
@@ -163,32 +193,38 @@ impl Db {
             .collect())
     }
 
+    pub async fn device_viewer_groups(
+        &self,
+        user: UserId,
+    ) -> Result<Vec<(Uuid, GroupRef)>, DbError> {
+        let rows = on_backend!(self.backend.reader(), |pool| sqlx::query_as::<
+            _,
+            (Uuid, GroupId, String),
+        >(concat!(
+            "SELECT vg.device_id, g.id, g.name FROM device_viewer_groups vg \
+             JOIN groups g ON g.id = vg.group_id WHERE vg.owner_id = $1 ORDER BY ",
+            name_order!("g.name")
+        ))
+        .bind(user)
+        .fetch_all(pool)
+        .await)?;
+        Ok(rows
+            .into_iter()
+            .map(|(device, id, name)| (device, GroupRef { id, name }))
+            .collect())
+    }
+
     pub async fn set_device_visibility(
         &self,
         user: UserId,
         id: Uuid,
         visibility: DeviceVisibility,
         viewers: &[UserId],
+        groups: Option<&[GroupId]>,
     ) -> Result<Vec<UserId>, DbError> {
         let mut tx = self.begin().await?;
-        let before = on_backend!(
-            tx.conn(),
-            postgres: visibility_for_update!(postgres),
-            sqlite: visibility_for_update!(sqlite),
-            |conn, sql| sqlx::query_scalar::<_, DeviceVisibility>(sql)
-                .bind(user)
-                .bind(id)
-                .fetch_one(conn)
-                .await
-        )?;
-        let mut affected = on_backend!(tx.conn(), |conn| sqlx::query_scalar::<_, UserId>(
-            "DELETE FROM device_viewers WHERE owner_id = $1 AND device_id = $2 \
-             RETURNING viewer_id",
-        )
-        .bind(user)
-        .bind(id)
-        .fetch_all(conn)
-        .await)?;
+        lock_device(tx.conn(), user, id).await?;
+        let mut affected = others_seeing_device(tx.conn(), user, id).await?;
         on_backend!(tx.conn(), |conn| sqlx::query(
             "UPDATE devices SET visibility = $3 WHERE user_id = $1 AND id = $2"
         )
@@ -198,43 +234,12 @@ impl Db {
         .execute(conn)
         .await
         .map(drop))?;
-        if visibility == DeviceVisibility::Users {
-            if viewers.contains(&user) {
-                return Err(DbError::Invalid);
-            }
-            let mut unique = viewers.iter().map(|viewer| viewer.0).collect::<Vec<_>>();
-            unique.sort_unstable();
-            unique.dedup();
-            let ids = viewers.iter().map(|viewer| viewer.0).collect::<IdList>();
-            let inserted = on_backend!(
-                tx.conn(),
-                postgres: add_device_viewers!(postgres),
-                sqlite: add_device_viewers!(sqlite),
-                |conn, sql| sqlx::query(sql)
-                    .bind(user)
-                    .bind(id)
-                    .bind(&ids)
-                    .execute(conn)
-                    .await
-                    .map(|done| done.rows_affected())
-            )?;
-            if usize::try_from(inserted).ok() != Some(unique.len()) {
-                return Err(DbError::Invalid);
-            }
-            affected.extend(viewers.iter().copied());
+        let to_users = visibility == DeviceVisibility::Users;
+        replace_viewers(tx.conn(), user, id, if to_users { viewers } else { &[] }).await?;
+        if let Some(groups) = if to_users { groups } else { Some(&[][..]) } {
+            replace_viewer_groups(tx.conn(), user, id, groups).await?;
         }
-        if before == DeviceVisibility::Everyone || visibility == DeviceVisibility::Everyone {
-            affected.extend(on_backend!(tx.conn(), |conn| sqlx::query_scalar::<
-                _,
-                UserId,
-            >(
-                "SELECT u.id FROM users u JOIN users o ON o.tenant_id = u.tenant_id \
-                     WHERE o.id = $1 AND u.id <> $1",
-            )
-            .bind(user)
-            .fetch_all(conn)
-            .await)?);
-        }
+        affected.extend(others_seeing_device(tx.conn(), user, id).await?);
         tx.commit().await?;
         affected.sort_unstable_by_key(|viewer| viewer.0);
         affected.dedup();
@@ -350,33 +355,8 @@ impl Db {
 
     pub async fn remove_device(&self, user: UserId, id: Uuid) -> Result<Vec<UserId>, DbError> {
         let mut tx = self.begin().await?;
-        let visibility = on_backend!(
-            tx.conn(),
-            postgres: visibility_for_update!(postgres),
-            sqlite: visibility_for_update!(sqlite),
-            |conn, sql| sqlx::query_scalar::<_, DeviceVisibility>(sql)
-                .bind(user)
-                .bind(id)
-                .fetch_one(conn)
-                .await
-        )?;
-        let affected = if visibility == DeviceVisibility::Everyone {
-            on_backend!(tx.conn(), |conn| sqlx::query_scalar::<_, UserId>(
-                "SELECT u.id FROM users u JOIN users o ON o.tenant_id = u.tenant_id \
-                 WHERE o.id = $1 AND u.id <> $1",
-            )
-            .bind(user)
-            .fetch_all(conn)
-            .await)?
-        } else {
-            on_backend!(tx.conn(), |conn| sqlx::query_scalar::<_, UserId>(
-                "SELECT viewer_id FROM device_viewers WHERE owner_id = $1 AND device_id = $2",
-            )
-            .bind(user)
-            .bind(id)
-            .fetch_all(conn)
-            .await)?
-        };
+        lock_device(tx.conn(), user, id).await?;
+        let affected = others_seeing_device(tx.conn(), user, id).await?;
         on_backend!(tx.conn(), |conn| sqlx::query(
             "DELETE FROM devices WHERE user_id = $1 AND id = $2"
         )
@@ -387,6 +367,111 @@ impl Db {
         .map(drop))?;
         tx.commit().await?;
         Ok(affected)
+    }
+}
+
+async fn lock_device(conn: Conn<'_>, user: UserId, id: Uuid) -> Result<(), DbError> {
+    on_backend!(
+        conn,
+        postgres: lock_device!(postgres),
+        sqlite: lock_device!(sqlite),
+        |conn, sql| sqlx::query_scalar::<_, i32>(sql)
+            .bind(user)
+            .bind(id)
+            .fetch_one(conn)
+            .await
+    )?;
+    Ok(())
+}
+
+async fn others_seeing_device(
+    conn: Conn<'_>,
+    owner: UserId,
+    id: Uuid,
+) -> Result<Vec<UserId>, DbError> {
+    let others = on_backend!(conn, |conn| sqlx::query_scalar::<_, UserId>(concat!(
+        "SELECT u.id FROM devices d JOIN users o ON o.id = d.user_id \
+         JOIN users u ON u.tenant_id = o.tenant_id AND u.id <> o.id \
+         WHERE d.user_id = $1 AND d.id = $2 AND ",
+        shown_to_others!("u.id")
+    ))
+    .bind(owner)
+    .bind(id)
+    .fetch_all(conn)
+    .await)?;
+    Ok(others)
+}
+
+async fn replace_viewers(
+    mut conn: Conn<'_>,
+    owner: UserId,
+    id: Uuid,
+    viewers: &[UserId],
+) -> Result<(), DbError> {
+    if viewers.contains(&owner) {
+        return Err(DbError::Invalid);
+    }
+    on_backend!(conn.reborrow(), |conn| sqlx::query(
+        "DELETE FROM device_viewers WHERE owner_id = $1 AND device_id = $2"
+    )
+    .bind(owner)
+    .bind(id)
+    .execute(conn)
+    .await
+    .map(drop))?;
+    let unique: HashSet<Uuid> = viewers.iter().map(|viewer| viewer.0).collect();
+    let ids = unique.iter().copied().collect::<IdList>();
+    let added = on_backend!(
+        conn,
+        postgres: add_device_viewers!(postgres),
+        sqlite: add_device_viewers!(sqlite),
+        |conn, sql| sqlx::query(sql)
+            .bind(owner)
+            .bind(id)
+            .bind(&ids)
+            .execute(conn)
+            .await
+            .map(|done| done.rows_affected())
+    )?;
+    all_added(added, unique.len())
+}
+
+async fn replace_viewer_groups(
+    mut conn: Conn<'_>,
+    owner: UserId,
+    id: Uuid,
+    groups: &[GroupId],
+) -> Result<(), DbError> {
+    on_backend!(conn.reborrow(), |conn| sqlx::query(
+        "DELETE FROM device_viewer_groups WHERE owner_id = $1 AND device_id = $2"
+    )
+    .bind(owner)
+    .bind(id)
+    .execute(conn)
+    .await
+    .map(drop))?;
+    let unique: HashSet<Uuid> = groups.iter().map(|group| group.0).collect();
+    let ids = unique.iter().copied().collect::<IdList>();
+    let added = on_backend!(
+        conn,
+        postgres: add_device_viewer_groups!(postgres),
+        sqlite: add_device_viewer_groups!(sqlite),
+        |conn, sql| sqlx::query(sql)
+            .bind(owner)
+            .bind(id)
+            .bind(&ids)
+            .execute(conn)
+            .await
+            .map(|done| done.rows_affected())
+    )?;
+    all_added(added, unique.len())
+}
+
+fn all_added(added: u64, requested: usize) -> Result<(), DbError> {
+    if usize::try_from(added).ok() == Some(requested) {
+        Ok(())
+    } else {
+        Err(DbError::Invalid)
     }
 }
 

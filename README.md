@@ -295,13 +295,13 @@ or a script. Watch alerts about a disk the server does not use stay in the apps.
 | PATCH | `/uploads/{id}` | raw-body chunk with `Upload-Offset: N` → `{offset, node?}`; 409 with the right offset on a mismatch, `node` once complete |
 | GET / HEAD / DELETE | `/uploads/{id}` | current offset (also in `Upload-Offset`) / cancel |
 | GET | `/uploads?this_device=` | unfinished uploads `{id, parent_id?, node_id?, name, size, device_id?, transfer_item_id?, updated_at}`, or only the calling device's |
-| GET | `/devices` | the user's devices: `{id, name, platform, created_at, last_seen_at, signed_in, current, uploads, visibility, visible_to?, version?, compatibility?}` |
+| GET | `/devices` | the user's devices: `{id, name, platform, created_at, last_seen_at, signed_in, current, uploads, visibility, visible_to?, visible_to_groups?, version?, compatibility?}` |
 | PATCH / DELETE | `/devices/{id}` | rename `{name}` / remove: sign it out, decline the files waiting for it and take it off the list (it comes back if it signs in again) |
 | DELETE | `/devices/{id}/sessions` | sign out: end its sessions and cancel its unfinished uploads (it stays listed) |
-| PUT | `/devices/{id}/visibility` | `{visibility, users?}`: who can send files to the device: `owner` (default), `hidden`, `everyone` or `users` (the owner plus `users`) |
+| PUT | `/devices/{id}/visibility` | `{visibility, users?, groups?}`: who can send files to the device: `owner` (default), `hidden`, `everyone` or `users` (the owner plus `users` and the members of `groups`; without `groups` the device keeps the groups it has) |
 | GET | `/devices/targets` | the devices the caller can send to, grouped by user, own first: `[{user: {id, username}, own, devices: [{id, name, platform, signed_in, online, current}]}]` |
 | GET | `/users` | the other users `[{id, username}]`, for choosing who sees a device or a share |
-| GET | `/groups` | every user group `[{id, name}]`, for choosing who a share is for |
+| GET | `/groups` | every user group `[{id, name}]`, for choosing who sees a device or a share |
 | POST | `/transfers` | `{recipient_id, recipient_device, items: [{path, kind, size?, node_id?, mime?, modified_at?}], message?}` → 201 `{id, state, items: [{id, path, upload_needed}]}`; send files to a device ([`docs/send-to-device.md`](docs/send-to-device.md)) |
 | GET | `/transfers/incoming?this_device=`, `/transfers/outgoing` | transfers waiting for the caller (ready or declined) / transfers the caller sent |
 | GET / DELETE | `/transfers/{id}` | summary with items (sender or recipient) / cancel (sender) |

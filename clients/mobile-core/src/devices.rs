@@ -214,6 +214,7 @@ fn visibility_request(
         Ok(SetDeviceVisibility {
             visibility: audience.into(),
             users,
+            groups: None,
         })
     }
 }

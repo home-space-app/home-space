@@ -85,6 +85,33 @@ pub fn groups_then_users(groups: &[GroupRef], users: &[UserRef]) -> Vec<Recipien
         .collect()
 }
 
+pub fn toggle(picked: &mut Vec<Recipient>, person: Recipient) {
+    if let Some(at) = picked.iter().position(|other| other.id() == person.id()) {
+        picked.remove(at);
+    } else {
+        picked.push(person);
+        picked.sort_by_key(Pickable::kind);
+    }
+}
+
+pub fn user_ids(recipients: impl Iterator<Item = RecipientId>) -> Vec<UserId> {
+    recipients
+        .filter_map(|id| match id {
+            RecipientId::User(user) => Some(user),
+            RecipientId::Group(_) => None,
+        })
+        .collect()
+}
+
+pub fn group_ids(recipients: impl Iterator<Item = RecipientId>) -> Vec<GroupId> {
+    recipients
+        .filter_map(|id| match id {
+            RecipientId::Group(group) => Some(group),
+            RecipientId::User(_) => None,
+        })
+        .collect()
+}
+
 pub fn matching<'a, P: Pickable>(people: &'a [P], query: &str) -> Vec<&'a P> {
     let query = query.trim().to_lowercase();
     people
@@ -137,6 +164,19 @@ mod tests {
         );
         assert_eq!(names(&people, ""), ["Family", "Work", "amy", "fay"]);
         assert_eq!(names(&people, "fa"), ["Family", "fay"]);
+    }
+
+    #[test]
+    fn toggling_keeps_the_picked_groups_before_the_users() {
+        let people = groups_then_users(&[group(1, "Family")], &[user(1, "amy")]);
+        let mut picked = Vec::new();
+        for person in people.iter().rev() {
+            toggle(&mut picked, person.clone());
+        }
+        assert_eq!(picked, people);
+
+        toggle(&mut picked, people[0].clone());
+        assert_eq!(picked, people[1..]);
     }
 
     #[test]

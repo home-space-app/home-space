@@ -8,6 +8,8 @@ pub const PASSKEYS: &str = "passkeys";
 
 pub const PROTECTED_FOLDERS: &str = "protected_folders";
 
+pub const DEVICE_GROUPS: &str = "device_groups";
+
 pub const DEVICE_UNLOCKERS: &str = "device_unlockers";
 
 pub const DATABASE_SIZE: &str = "database_size";
@@ -26,6 +28,7 @@ pub const ALL: &[&str] = &[
     BROWSER_LOGIN,
     CLUSTER,
     DATABASE_SIZE,
+    DEVICE_GROUPS,
     DEVICE_UNLOCKERS,
     DISK_HEALTH,
     GROUPS,
@@ -41,6 +44,7 @@ const DISPLAY_NAMES: &[(&str, &str)] = &[
     (BROWSER_LOGIN, "Sign-in in the browser"),
     (CLUSTER, "Primary and secondary instances"),
     (DATABASE_SIZE, "Database size on the administration page"),
+    (DEVICE_GROUPS, "Devices visible to user groups"),
     (DEVICE_UNLOCKERS, "Phones as encryption keys"),
     (DISK_HEALTH, "Disk health on the administration page"),
     (GROUPS, "User groups on the administration page"),
