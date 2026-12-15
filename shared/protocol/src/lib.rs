@@ -10,6 +10,7 @@ pub mod encoding;
 mod error;
 mod event;
 pub mod features;
+mod group;
 mod health;
 mod ids;
 mod node;
@@ -56,8 +57,9 @@ pub use disk_health::{
 pub use duplicates::{DuplicateFile, DuplicateGroup, DuplicatesReport, OutdatedMatch};
 pub use error::ErrorCode;
 pub use event::{ClientMessage, Event};
+pub use group::{CreateGroup, Group};
 pub use health::Health;
-pub use ids::{NodeId, UserId};
+pub use ids::{GroupId, NodeId, UserId};
 pub use node::{
     Conflict, ContentQuery, CreateFolderRequest, FileVersion, ListQuery, MoveRequest, MoveResponse,
     Node, NodeKind, NodeProperties, OnConflict, UpdateRequest, UploadQuery,

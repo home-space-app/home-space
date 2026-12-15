@@ -18,12 +18,15 @@ pub const DISK_HEALTH: &str = "disk_health";
 
 pub const SERVER_ALERTS: &str = "server_alerts";
 
+pub const GROUPS: &str = "groups";
+
 pub const ALL: &[&str] = &[
     BROWSER_LOGIN,
     CLUSTER,
     DATABASE_SIZE,
     DEVICE_UNLOCKERS,
     DISK_HEALTH,
+    GROUPS,
     PASSKEYS,
     PROTECTED_FOLDERS,
     REAUTHENTICATION,
@@ -37,6 +40,7 @@ const DISPLAY_NAMES: &[(&str, &str)] = &[
     (DATABASE_SIZE, "Database size on the administration page"),
     (DEVICE_UNLOCKERS, "Phones as encryption keys"),
     (DISK_HEALTH, "Disk health on the administration page"),
+    (GROUPS, "User groups on the administration page"),
     (PASSKEYS, "Passkeys"),
     (PROTECTED_FOLDERS, "Protected folders"),
     (REAUTHENTICATION, "Confirming sensitive changes"),

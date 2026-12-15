@@ -21,6 +21,8 @@ pub(crate) const REPLICATED: &[&str] = &[
     "user_totp",
     "user_recovery_codes",
     "user_webauthn",
+    "groups",
+    "group_members",
     "secrets_key_checks",
     "shares",
     "share_items",

@@ -37,6 +37,10 @@
   font: inherit;
 }
 
+.search-field__input:focus-visible {
+  box-shadow: none;
+}
+
 .filter-chips {
   display: flex;
   flex-wrap: wrap;

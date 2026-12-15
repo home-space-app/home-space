@@ -4,6 +4,7 @@ pub mod disk_health;
 pub mod duplicates;
 pub mod format;
 pub mod gallery;
+pub mod groups;
 pub mod icon;
 pub mod labels;
 pub mod listing;

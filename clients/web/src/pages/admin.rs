@@ -13,6 +13,7 @@ use protocol::{
 
 use super::{
     admin_disks::{AlertsCard, DisksCard},
+    admin_groups::GroupsTab,
     admin_users::UsersTab,
     shell::{Tab, Tabs},
 };
@@ -301,6 +302,7 @@ fn supports(feature: &str) -> bool {
 pub enum AdminTab {
     Status,
     Users,
+    Groups,
 }
 
 #[component]
@@ -357,6 +359,8 @@ pub fn AdminPage(auth: Auth, tab: AdminTab) -> impl IntoView {
             <Tabs>
                 <Tab href=route::ADMIN_PATH icon="dns" label="Server status" />
                 <Tab href=route::ADMIN_USERS_PATH icon="group" label="Users" />
+                {supports(features::GROUPS)
+                    .then(|| view! { <Tab href=route::ADMIN_GROUPS_PATH icon="group" label="Groups" /> })}
             </Tabs>
             <ErrorAlert message=error />
             {match tab {
@@ -385,6 +389,7 @@ pub fn AdminPage(auth: Auth, tab: AdminTab) -> impl IntoView {
                         .into_any()
                 }
                 AdminTab::Users => view! { <UsersTab auth status /> }.into_any(),
+                AdminTab::Groups => view! { <GroupsTab auth /> }.into_any(),
             }}
         </main>
     }

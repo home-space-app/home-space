@@ -57,6 +57,7 @@ pub const TRANSFERS_SENT_PATH: &str = "/transfers/sent";
 
 pub const ADMIN_PATH: &str = "/admin";
 pub const ADMIN_USERS_PATH: &str = "/admin/users";
+pub const ADMIN_GROUPS_PATH: &str = "/admin/groups";
 
 pub const SEARCH_PATH: &str = "/search";
 pub const SEARCH_PARAM: &str = "q";

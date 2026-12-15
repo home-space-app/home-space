@@ -4,17 +4,17 @@ use std::hash::Hash;
 use time::OffsetDateTime;
 
 use crate::rules::{
-    MAX_COPY_ITEMS, MAX_SHARE_ITEMS, MAX_SHARE_RECIPIENTS, device_name, password_problem,
-    sealed_node_name_problem, username_problem,
+    MAX_COPY_ITEMS, MAX_SHARE_ITEMS, MAX_SHARE_RECIPIENTS, device_name, group_name_problem,
+    password_problem, sealed_node_name_problem, username_problem,
 };
 use crate::{
     BrowserLoginDecision, BrowserLoginExchangeRequest, BrowserLoginStartQuery,
     ChangePasswordRequest, ChangesQuery, ContentQuery, CopyShared, CreateAccount,
-    CreateFolderRequest, CreateShare, CreateTransfer, CreateUpload, DeviceSessionRequest,
-    FieldError, IncomingQuery, ListQuery, LoginRequest, LoginVerifyRequest, MoveRequest,
-    OidcCallbackQuery, OidcExchangeRequest, OidcStartQuery, ReauthenticateRequest, RefreshRequest,
-    RenameDevice, RestoreRequest, SaveTransfer, SearchQuery, SetDeviceVisibility, SetPassword,
-    ShareAccessQuery, ShareArchiveQuery, SharedFolderQuery, SharesQuery, TicketQuery,
+    CreateFolderRequest, CreateGroup, CreateShare, CreateTransfer, CreateUpload,
+    DeviceSessionRequest, FieldError, IncomingQuery, ListQuery, LoginRequest, LoginVerifyRequest,
+    MoveRequest, OidcCallbackQuery, OidcExchangeRequest, OidcStartQuery, ReauthenticateRequest,
+    RefreshRequest, RenameDevice, RestoreRequest, SaveTransfer, SearchQuery, SetDeviceVisibility,
+    SetPassword, ShareAccessQuery, ShareArchiveQuery, SharedFolderQuery, SharesQuery, TicketQuery,
     TicketRequest, TotpConfirmRequest, UnlockShare, UpdateAccount, UpdateRequest, UpdateShare,
     UploadQuery, UploadsQuery,
 };
@@ -72,6 +72,14 @@ impl Validate for CreateAccount {
         let mut found = Violations::default();
         found.check("/username", username_problem(&self.username));
         found.check("/password", password_problem(&self.password));
+        found.finish()
+    }
+}
+
+impl Validate for CreateGroup {
+    fn validate(&self) -> Result<(), Vec<FieldError>> {
+        let mut found = Violations::default();
+        found.check("/name", group_name_problem(&self.name));
         found.finish()
     }
 }

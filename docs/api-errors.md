@@ -61,7 +61,7 @@ type, a bad id in the path, a missing header), **415** for a body in the wrong f
 | `not-found` | 404 | `not_found` | No such item, or it belongs to someone else. Also unknown API paths. |
 | `sso-disabled` | 404 | `not_found` | Single sign-on is not set up. |
 | `method-not-allowed` | 405 | `bad_request` | The path exists, but not for this method. |
-| `name-taken` | 409 | `conflict` | An item with this name already exists in the folder. |
+| `name-taken` | 409 | `conflict` | An item with this name already exists in the folder, or a user group with this name exists. |
 | `username-taken` | 409 | `conflict` | The username is taken. |
 | `totp-exists` | 409 | `conflict` | An authenticator app is already set up; remove it before adding another. |
 | `too-many-keys` | 409 | `conflict` | The account has 20 passkeys and security keys, the most it may; remove one first. |

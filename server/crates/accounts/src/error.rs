@@ -15,6 +15,8 @@ pub enum AccountError {
     NotYourself { field: &'static str },
     #[error("the account is marked for deletion; cancel the deletion to enable it")]
     MarkedForDeletion,
+    #[error("a group with this name already exists")]
+    GroupNameTaken,
     #[error("unknown user, or the device's owner")]
     InvalidViewer,
     #[error("{message}")]
@@ -61,6 +63,7 @@ impl AsProblem for AccountError {
             Self::Forbidden => ProblemType::Forbidden,
             Self::NotYourself { .. } | Self::InvalidViewer => ProblemType::ValidationFailed,
             Self::MarkedForDeletion => ProblemType::MarkedForDeletion,
+            Self::GroupNameTaken => ProblemType::NameTaken,
             Self::Invalid { .. } => ProblemType::ValidationFailed,
             Self::LastUnlocker => ProblemType::LastUnlocker,
             Self::VaultChanged => ProblemType::VaultChanged,
@@ -75,6 +78,9 @@ impl AsProblem for AccountError {
         match self {
             Self::NotYourself { field } => {
                 problem.errors = vec![FieldError::new(*field, self.to_string())];
+            }
+            Self::GroupNameTaken => {
+                problem.errors = vec![FieldError::new("/name", self.to_string())];
             }
             Self::InvalidViewer => {
                 problem.errors = vec![FieldError::new("/users", self.to_string())];

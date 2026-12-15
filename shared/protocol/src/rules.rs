@@ -1,4 +1,5 @@
 pub const MAX_USERNAME_LEN: usize = 64;
+pub const MAX_GROUP_NAME_CHARS: usize = 64;
 pub const MIN_PASSWORD_LEN: usize = 8;
 pub const MAX_PASSWORD_LEN: usize = 1024;
 pub const MAX_DEVICE_NAME_CHARS: usize = 100;
@@ -11,6 +12,11 @@ pub const MAX_COPY_ITEMS: usize = 1000;
 pub fn username_problem(username: &str) -> Option<&'static str> {
     (username.is_empty() || username.len() > MAX_USERNAME_LEN)
         .then_some("username must be 1-64 characters")
+}
+
+pub fn group_name_problem(name: &str) -> Option<&'static str> {
+    let length = name.trim().chars().count();
+    (length == 0 || length > MAX_GROUP_NAME_CHARS).then_some("group name must be 1-64 characters")
 }
 
 pub fn password_problem(password: &str) -> Option<&'static str> {
