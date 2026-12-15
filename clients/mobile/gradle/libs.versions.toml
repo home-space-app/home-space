@@ -9,7 +9,7 @@ androidx-lifecycle = "2.11.1"
 androidx-work = "2.12.0"
 jna = "5.19.1"
 media3 = "1.11.1"
-yubikit = "3.3.0"
+yubikit = "3.4.0"
 junit = "4.13.2"
 
 android-compileSdk = "37"
