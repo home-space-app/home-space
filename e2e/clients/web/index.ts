@@ -11,6 +11,7 @@ export { TrashPage } from './pages/trash-page.ts';
 export { SharedWithMePage } from './pages/shared-with-me-page.ts';
 export { TransfersPage } from './pages/transfers-page.ts';
 export { DevicesPage } from './pages/devices-page.ts';
+export { AdminGroupsPage } from './pages/admin-groups-page.ts';
 export { AdminUsersPage } from './pages/admin-users-page.ts';
 export { SettingsPage } from './pages/settings-page.ts';
 export { DuplicatesPage } from './pages/duplicates-page.ts';

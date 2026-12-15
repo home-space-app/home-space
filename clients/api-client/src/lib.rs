@@ -6,6 +6,7 @@ mod devices;
 mod disk_health;
 mod duplicates;
 mod error;
+mod groups;
 mod password;
 mod pkce;
 mod public_shares;

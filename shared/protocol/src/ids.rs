@@ -49,6 +49,7 @@ macro_rules! id_type {
 
 id_type!(UserId);
 id_type!(NodeId);
+id_type!(GroupId);
 
 #[cfg(test)]
 mod tests {

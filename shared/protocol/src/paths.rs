@@ -60,6 +60,7 @@ pub const CAPABILITIES: &str = "/api/v1/capabilities";
 pub const STORAGE: &str = "/api/v1/storage";
 pub const ADMIN_STATUS: &str = "/api/v1/admin/status";
 pub const ADMIN_USERS: &str = "/api/v1/admin/users";
+pub const ADMIN_GROUPS: &str = "/api/v1/admin/groups";
 pub const ADMIN_DISKS: &str = "/api/v1/admin/disks";
 pub const ADMIN_ALERTS: &str = "/api/v1/admin/alerts";
 pub const ADMIN_ALERTS_TEST: &str = "/api/v1/admin/alerts/test";
@@ -83,6 +84,14 @@ pub fn upload(id: uuid::Uuid) -> String {
 
 pub fn admin_user(id: crate::UserId) -> String {
     format!("{ADMIN_USERS}/{id}")
+}
+
+pub fn admin_group(id: crate::GroupId) -> String {
+    format!("{ADMIN_GROUPS}/{id}")
+}
+
+pub fn admin_group_member(id: crate::GroupId, user: crate::UserId) -> String {
+    format!("{ADMIN_GROUPS}/{id}/members/{user}")
 }
 
 pub fn admin_user_password(id: crate::UserId) -> String {

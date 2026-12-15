@@ -31,28 +31,17 @@ password, delayed deletion), and quotas are enforced (507 `quota_exceeded`). `Ac
 
 ## Groups
 
-```sql
-CREATE TABLE groups (
-    id         UUID PRIMARY KEY,
-    name       TEXT NOT NULL UNIQUE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE TABLE group_members (
-    group_id UUID NOT NULL REFERENCES groups (id) ON DELETE CASCADE,
-    user_id  UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    PRIMARY KEY (group_id, user_id)
-);
-```
+Administrators create and delete groups and assign users on **Administration → Groups**
+(`/admin/groups`, `GroupService` in `server/crates/accounts`). A group belongs to one tenant. Groups
+have no effect on access yet. Still open:
 
-- `GET/POST /admin/groups`, `PATCH/DELETE /admin/groups/{id}`, `PUT/DELETE
-  /admin/groups/{id}/members/{user_id}`.
+- Rename a group: `PATCH /admin/groups/{id}`.
 - `GET /admin/users` lists each user's groups.
 - The share dialog's recipient picker needs groups too (`sharing.md`). Today it lists users from
   `GET /users`. Extend that, or add `GET /directory?q=`, to return users and groups by name, ids
   and names only.
 - Optionally sync membership from the OIDC groups claim into groups marked `source = 'oidc'`,
   which then cannot be edited by hand.
-- Web UI: a Groups tab next to Users in Administration, with a list and member editing.
 
 ## Desktop sync ignore list
 

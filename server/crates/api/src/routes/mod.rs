@@ -6,6 +6,7 @@ mod changes;
 mod devices;
 mod disks;
 mod duplicates;
+mod groups;
 mod nodes;
 mod search;
 mod second_factor;
@@ -36,6 +37,7 @@ pub fn routes() -> Router<AppState> {
         .merge(devices::routes())
         .merge(disks::routes())
         .merge(duplicates::routes())
+        .merge(groups::routes())
         .merge(nodes::routes())
         .merge(trash::routes())
         .merge(transfers::routes())

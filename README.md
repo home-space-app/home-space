@@ -273,6 +273,10 @@ or a script. Watch alerts about a disk the server does not use stay in the apps.
 | GET | `/admin/users/{id}/devices` | the account's devices, most recently seen first |
 | DELETE | `/admin/users/{id}` | marks the account for deletion `HOMESPACE_USER_DELETION_DELAY_MINUTES` from now and signs it out; a background job then deletes it with all its files |
 | DELETE | `/admin/users/{id}/deletion` | cancels a pending deletion |
+| GET | `/admin/groups` | administrators only: every user group with its `members` (`{id, username}`) |
+| POST | `/admin/groups` | `{name}`: creates a group (201; 409 `conflict` if the name is taken) |
+| DELETE | `/admin/groups/{id}` | unassigns the group's members and deletes it; their accounts stay |
+| PUT, DELETE | `/admin/groups/{id}/members/{user_id}` | assigns or unassigns a user; returns the group |
 | GET | `/admin/disks` | the operator's administrators only (404 on a hosted site): the collector's state (`not_set_up`, `waiting`, `current`, `stale`), its last report and every disk with its health, findings and roles. See [Disk health](#disk-health) |
 | GET, PATCH | `/admin/disks/{id}` | one disk; `{retired: true}` marks a disk that was taken out (its alerts resolve and it leaves the list), `false` takes that back |
 | GET | `/admin/disks/{id}/samples?since=` | the disk's counters at each check, oldest first (a year by default) |

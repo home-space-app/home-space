@@ -115,6 +115,10 @@ pub fn App() -> impl IntoView {
                             path=path!("/admin/users")
                             view=move || view! { <AdminPage auth tab=AdminTab::Users /> }
                         />
+                        <Route
+                            path=path!("/admin/groups")
+                            view=move || view! { <AdminPage auth tab=AdminTab::Groups /> }
+                        />
                     </ParentRoute>
                 </Routes>
             </Show>

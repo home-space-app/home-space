@@ -13,7 +13,7 @@ Future improvements. Each item links to its write-up in [`todo/`](todo/).
 | Medium | L | [Linux on-demand files: FUSE mount of the Home tree (vfs-core, mount, writes, trash, file manager plugins)](todo/linux-on-demand-files.md) |
 | Medium | L | [Protected folders: Windows and macOS security keys, iOS, Android gaps, in-folder search, e2e tests](todo/protected-folders.md) |
 | Medium | L | [Object storage backends: blob journal, backend trait, S3 and Azure](todo/object-storage.md) |
-| Medium | L | [Administration: groups, OIDC admin group, reset links, default quota, usage counter, sync ignore list](todo/admin-panel.md) |
+| Medium | L | [Administration: group renaming and OIDC sync, OIDC admin group, reset links, default quota, usage counter, sync ignore list](todo/admin-panel.md) |
 | Medium | L | [Server manager: status, updates, settings schema and `config`, tenant commands, adopt](todo/server-manager.md) |
 | Medium | L | [Desktop automation: local opt-in control API for AI agents (MCP) and end-to-end tests, headless iced tests](todo/desktop-automation.md) |
 | Medium | M | [Sync direction per folder on the desktop: two-way, upload only (desktop auto-upload) or download only](todo/sync-modes.md) |

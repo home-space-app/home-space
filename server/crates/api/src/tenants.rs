@@ -1,6 +1,6 @@
 use std::{collections::HashMap, fmt, str::FromStr, sync::Arc};
 
-use accounts::{AccountService, DeviceService, VaultService};
+use accounts::{AccountService, DeviceService, GroupService, VaultService};
 use auth::AuthService;
 use db::{Db, TenantDomain, TenantId};
 use events::Events;
@@ -45,6 +45,7 @@ pub struct TenantContext {
     pub auth: AuthService,
     pub accounts: AccountService,
     pub devices: DeviceService,
+    pub groups: GroupService,
     pub shares: ShareService,
     pub vault: VaultService,
 }
@@ -83,6 +84,7 @@ impl TenantContext {
             public_url,
             accounts: AccountService::new(db.clone(), auth.clone(), deletion_delay),
             devices: DeviceService::new(db.clone(), auth.clone(), uploads, hub, events.clone()),
+            groups: GroupService::new(db.clone(), id),
             vault: VaultService::new(db.clone(), auth.clone(), events),
             shares: ShareService::new(db, id, auth.share_passwords(), nodes),
             auth,
