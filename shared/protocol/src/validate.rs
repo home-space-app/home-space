@@ -61,10 +61,9 @@ fn future_problem(at: Option<OffsetDateTime>) -> Option<&'static str> {
         .then_some("the expiry must be in the future")
 }
 
-fn recipients_problem(recipients: &[impl Eq + Hash]) -> Option<String> {
-    let count = distinct(recipients);
-    (count == 0 || count > MAX_SHARE_RECIPIENTS)
-        .then(|| format!("a share is for 1 to {MAX_SHARE_RECIPIENTS} users"))
+fn recipients_problem(recipients: &[impl Eq + Hash], noun: &str) -> Option<String> {
+    (distinct(recipients) > MAX_SHARE_RECIPIENTS)
+        .then(|| format!("a share is for at most {MAX_SHARE_RECIPIENTS} {noun}"))
 }
 
 impl Validate for CreateAccount {
@@ -157,8 +156,9 @@ impl Validate for CreateShare {
             count_problem(distinct(&self.node_ids), MAX_SHARE_ITEMS, "a share holds"),
         );
         found.check("/expires_at", future_problem(self.expires_at));
-        if !self.recipients.is_empty() {
-            found.check("/recipients", recipients_problem(&self.recipients));
+        found.check("/recipients", recipients_problem(&self.recipients, "users"));
+        found.check("/groups", recipients_problem(&self.groups, "groups"));
+        if !self.recipients.is_empty() || !self.groups.is_empty() {
             found.check(
                 "/password",
                 self.password
@@ -178,7 +178,10 @@ impl Validate for UpdateShare {
             future_problem(self.expires_at.value().copied()),
         );
         if let Some(recipients) = &self.recipients {
-            found.check("/recipients", recipients_problem(recipients));
+            found.check("/recipients", recipients_problem(recipients, "users"));
+        }
+        if let Some(groups) = &self.groups {
+            found.check("/groups", recipients_problem(groups, "groups"));
         }
         found.finish()
     }
@@ -330,7 +333,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::{NodeId, UserId};
+    use crate::{GroupId, NodeId, UserId};
 
     fn share(node_ids: usize, recipients: usize) -> CreateShare {
         CreateShare {
@@ -342,6 +345,7 @@ mod tests {
             recipients: (1..=recipients as u128)
                 .map(|n| UserId(Uuid::from_u128(n)))
                 .collect(),
+            groups: Vec::new(),
         }
     }
 
@@ -379,6 +383,19 @@ mod tests {
             pointers(share(1, MAX_SHARE_RECIPIENTS + 1).validate()),
             ["/recipients"]
         );
+    }
+
+    #[test]
+    fn a_share_with_groups_takes_no_password_and_at_most_a_hundred_groups() {
+        let mut request = share(1, 0);
+        request.groups = vec![GroupId(Uuid::nil())];
+        assert_eq!(request.validate(), Ok(()));
+
+        request.password = Some("secret".to_owned());
+        request.groups = (0..=MAX_SHARE_RECIPIENTS as u128)
+            .map(|n| GroupId(Uuid::from_u128(n)))
+            .collect();
+        assert_eq!(pointers(request.validate()), ["/groups", "/password"]);
     }
 
     #[test]

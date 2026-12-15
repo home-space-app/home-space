@@ -1,4 +1,4 @@
-use crate::{Patch, SharePermission, UserId};
+use crate::{GroupId, Patch, SharePermission, UserId};
 use sqlx::FromRow;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -101,10 +101,21 @@ pub struct ShareRecipient {
     pub created_at: OffsetDateTime,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, FromRow)]
+pub struct ShareGroup {
+    pub share_id: Uuid,
+    pub group_id: GroupId,
+    pub name: String,
+    pub permission: SharePermission,
+    pub created_at: OffsetDateTime,
+}
+
 #[derive(Clone, Copy, Debug)]
-pub struct NewUserShare {
+pub struct NewUserShare<'a> {
     pub id: Uuid,
     pub expires_at: Option<OffsetDateTime>,
+    pub recipients: &'a [UserId],
+    pub groups: &'a [GroupId],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -121,4 +132,5 @@ pub struct ShareUpdate<'a> {
     pub password_hash: Patch<&'a str>,
     pub expires_at: Patch<OffsetDateTime>,
     pub recipients: Option<&'a [UserId]>,
+    pub groups: Option<&'a [GroupId]>,
 }

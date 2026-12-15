@@ -22,8 +22,14 @@ macro_rules! owned_columns {
 
 macro_rules! received_columns {
     () => {
-        "s.id, s.owner_id, u.username AS owner_name, s.expires_at, su.created_at AS shared_at \
-         FROM share_users su JOIN shares s ON s.id = su.share_id \
+        "s.id, s.owner_id, u.username AS owner_name, s.expires_at, r.shared_at \
+         FROM (SELECT share_id, min(created_at) AS shared_at FROM ( \
+                   SELECT su.share_id, su.created_at FROM share_users su WHERE su.user_id = $1 \
+                   UNION ALL \
+                   SELECT sg.share_id, sg.created_at FROM share_groups sg \
+                   JOIN group_members m ON m.group_id = sg.group_id WHERE m.user_id = $1 \
+               ) reached GROUP BY share_id) r \
+         JOIN shares s ON s.id = r.share_id AND s.owner_id <> $1 \
          JOIN users u ON u.id = s.owner_id"
     };
 }
@@ -51,6 +57,26 @@ macro_rules! same_tenant_recipients {
              WHERE o.id = $1 AND r.id ",
             in_ids!($backend, "$2"),
             " AND r.id <> $1"
+        )
+    };
+}
+
+macro_rules! same_tenant_groups {
+    ($backend:ident) => {
+        concat!(
+            "SELECT count(*) FROM groups g JOIN users o ON o.tenant_id = g.tenant_id \
+             WHERE o.id = $1 AND g.id ",
+            in_ids!($backend, "$2")
+        )
+    };
+}
+
+macro_rules! add_share_groups {
+    ($backend:ident) => {
+        concat!(
+            "INSERT INTO share_groups (share_id, group_id) SELECT $1, ",
+            each_id!($backend, "$2"),
+            " ON CONFLICT DO NOTHING"
         )
     };
 }
@@ -101,6 +127,19 @@ macro_rules! share_recipients {
     };
 }
 
+macro_rules! share_groups {
+    ($backend:ident) => {
+        concat!(
+            "SELECT sg.share_id, sg.group_id, g.name, sg.permission, sg.created_at \
+             FROM share_groups sg JOIN groups g ON g.id = sg.group_id \
+             WHERE sg.share_id ",
+            in_ids!($backend, "$1"),
+            " ORDER BY ",
+            name_order!("g.name")
+        )
+    };
+}
+
 macro_rules! share_items {
     ($backend:ident) => {
         concat!(
@@ -121,6 +160,16 @@ macro_rules! remove_other_share_users {
     ($backend:ident) => {
         concat!(
             "DELETE FROM share_users WHERE share_id = $1 AND NOT (user_id ",
+            in_ids!($backend, "$2"),
+            ")"
+        )
+    };
+}
+
+macro_rules! remove_other_share_groups {
+    ($backend:ident) => {
+        concat!(
+            "DELETE FROM share_groups WHERE share_id = $1 AND NOT (group_id ",
             in_ids!($backend, "$2"),
             ")"
         )

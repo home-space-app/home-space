@@ -123,8 +123,8 @@ pub use secrets_keys::{SealedSecrets, SealedTotp, SecretsRotation};
 pub use server_alerts::{AlertWrite, StoredAlert};
 pub use sessions::{Authentication, Confirmation, LiveSession};
 pub use shares::{
-    NewShareLink, NewUserShare, OwnedShare, ReceivedShare, ShareLink, ShareRecipient, ShareUpdate,
-    SharedAccess, SharedRoot,
+    NewShareLink, NewUserShare, OwnedShare, ReceivedShare, ShareGroup, ShareLink, ShareRecipient,
+    ShareUpdate, SharedAccess, SharedRoot,
 };
 pub use storage::{DatabaseInfo, QuotaUsage, StorageUsage, UserStorage};
 pub use tenants::{Tenant, TenantDomain, TenantId};

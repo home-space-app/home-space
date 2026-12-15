@@ -13,15 +13,34 @@ export class ShareDialog {
     return this.root.locator('.share__people');
   }
 
-  async addPerson(username: string) {
+  get picker(): Locator {
+    // The picker is a popover, outside the dialog in the accessibility tree.
+    return this.page.locator('#share-people');
+  }
+
+  get pickerSearch(): Locator {
+    return this.picker.getByRole('searchbox', { name: 'Search people' });
+  }
+
+  async openPicker() {
     await this.root.getByRole('tab', { name: /People/ }).click();
     await this.root.getByRole('button', { name: 'Add people' }).click();
-    // The picker is a popover, outside the dialog in the accessibility tree.
-    const picker = this.page.locator('#share-people');
-    await picker.getByRole('searchbox', { name: 'Search people' }).fill(username);
-    await picker.getByRole('checkbox', { name: username }).check();
+  }
+
+  async addPerson(username: string) {
+    await this.add(username, username);
+  }
+
+  async addGroup(name: string) {
+    await this.add(name, `${name} (group)`);
+  }
+
+  private async add(name: string, checkbox: string) {
+    await this.openPicker();
+    await this.pickerSearch.fill(name);
+    await this.picker.getByRole('checkbox', { name: checkbox, exact: true }).check();
     await this.page.keyboard.press('Escape');
-    await expect(this.people).toContainText(username);
+    await expect(this.people).toContainText(name);
   }
 
   /** The link of a link share, once it is saved. */

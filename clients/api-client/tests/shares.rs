@@ -7,7 +7,7 @@ use wiremock::{
 };
 
 use api_client::Client;
-use protocol::{CreateShare, NodeId, Patch, UpdateShare, UserId, paths};
+use protocol::{CreateShare, NodeId, Patch, UpdateShare, UserId, features, paths};
 
 const SHARE_ID: &str = "00000000-0000-0000-0000-0000000000a1";
 const NODE_ID: &str = "00000000-0000-0000-0000-000000000002";
@@ -80,6 +80,7 @@ async fn create_share_sends_the_items_password_and_expiry() {
             password: Some("secret-pw".to_owned()),
             expires_at: Some(datetime!(2026-11-22 10:00 UTC)),
             recipients: Vec::new(),
+            groups: Vec::new(),
         })
         .await
         .expect("create");
@@ -191,6 +192,7 @@ async fn create_share_sends_who_it_is_for() {
             password: None,
             expires_at: None,
             recipients: vec![dana],
+            groups: Vec::new(),
         })
         .await
         .expect("create");
@@ -261,4 +263,45 @@ fn a_received_archive_url_names_the_folder_and_ticket() {
             "https://home.example/api/v1/shared/{SHARE_ID}/archive?ticket=t&folder_id={NODE_ID}"
         )
     );
+}
+
+async fn groups_answer(server: &MockServer, features: Value, expected_requests: u64) {
+    Mock::given(method("GET"))
+        .and(path(paths::CAPABILITIES))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "upload_chunk_bytes": 4096,
+            "features": features,
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(paths::GROUPS))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!([{ "id": Uuid::from_u128(7), "name": "Family" }])),
+        )
+        .expect(expected_requests)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn the_groups_to_share_with_are_listed() {
+    let server = MockServer::start().await;
+    groups_answer(&server, json!([features::GROUP_SHARES]), 1).await;
+    let client = signed_in(&server).await;
+
+    let groups = client.shareable_groups().await.expect("groups");
+
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].name, "Family");
+}
+
+#[tokio::test]
+async fn a_server_that_cannot_share_with_groups_offers_none() {
+    let server = MockServer::start().await;
+    groups_answer(&server, json!([features::GROUPS]), 0).await;
+    let client = signed_in(&server).await;
+
+    assert!(client.shareable_groups().await.expect("groups").is_empty());
 }

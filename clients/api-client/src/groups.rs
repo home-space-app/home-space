@@ -1,10 +1,18 @@
-use protocol::{CreateGroup, Group, GroupId, UserId, paths};
+use protocol::{CreateGroup, Group, GroupId, GroupRef, UserId, features, paths};
 
 use crate::{ApiError, Client, client::expect_success};
 
 impl Client {
     pub async fn groups(&self) -> Result<Vec<Group>, ApiError> {
         self.send_json(|| self.http().get(self.url(paths::ADMIN_GROUPS)))
+            .await
+    }
+
+    pub async fn shareable_groups(&self) -> Result<Vec<GroupRef>, ApiError> {
+        if !self.supports(features::GROUP_SHARES) {
+            return Ok(Vec::new());
+        }
+        self.send_json(|| self.http().get(self.url(paths::GROUPS)))
             .await
     }
 

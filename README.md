@@ -300,7 +300,8 @@ or a script. Watch alerts about a disk the server does not use stay in the apps.
 | DELETE | `/devices/{id}/sessions` | sign out: end its sessions and cancel its unfinished uploads (it stays listed) |
 | PUT | `/devices/{id}/visibility` | `{visibility, users?}`: who can send files to the device: `owner` (default), `hidden`, `everyone` or `users` (the owner plus `users`) |
 | GET | `/devices/targets` | the devices the caller can send to, grouped by user, own first: `[{user: {id, username}, own, devices: [{id, name, platform, signed_in, online, current}]}]` |
-| GET | `/users` | the other users `[{id, username}]`, for choosing who sees a device |
+| GET | `/users` | the other users `[{id, username}]`, for choosing who sees a device or a share |
+| GET | `/groups` | every user group `[{id, name}]`, for choosing who a share is for |
 | POST | `/transfers` | `{recipient_id, recipient_device, items: [{path, kind, size?, node_id?, mime?, modified_at?}], message?}` → 201 `{id, state, items: [{id, path, upload_needed}]}`; send files to a device ([`docs/send-to-device.md`](docs/send-to-device.md)) |
 | GET | `/transfers/incoming?this_device=`, `/transfers/outgoing` | transfers waiting for the caller (ready or declined) / transfers the caller sent |
 | GET / DELETE | `/transfers/{id}` | summary with items (sender or recipient) / cancel (sender) |

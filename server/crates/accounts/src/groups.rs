@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use db::{Db, DbError, GroupId, GroupMember, StoredGroup, TenantId, UserId};
-use protocol::{Group, UserRef};
+use protocol::{Group, GroupRef, UserRef};
 
 use crate::AccountError;
 
@@ -24,6 +24,17 @@ impl GroupService {
             .map(|group| {
                 let members = members.remove(&group.id).unwrap_or_default();
                 with_members(group, members)
+            })
+            .collect())
+    }
+
+    pub async fn group_refs(&self) -> Result<Vec<GroupRef>, AccountError> {
+        let groups = self.db.groups(self.tenant).await?;
+        Ok(groups
+            .into_iter()
+            .map(|group| GroupRef {
+                id: group.id,
+                name: group.name,
             })
             .collect())
     }

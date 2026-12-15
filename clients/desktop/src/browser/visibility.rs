@@ -235,7 +235,7 @@ impl State {
 
     pub fn picker(&self) -> Element<'_, Message> {
         Picker {
-            users: &self.users,
+            people: &self.users,
             query: &self.query,
             search_id: SEARCH_INPUT,
             width: people_picker::MIN_WIDTH,

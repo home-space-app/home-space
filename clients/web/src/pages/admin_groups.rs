@@ -11,7 +11,7 @@ use client_core::{
 use protocol::{ErrorCode, Group, GroupId, UserRef, rules::group_name_problem};
 
 use crate::{
-    components::{ErrorAlert, Menu, MenuItem, UserPicker},
+    components::{ErrorAlert, Menu, MenuItem, PeoplePicker},
     icon::Icon,
     load,
     session::{self, Auth},
@@ -394,7 +394,7 @@ fn MembersDialog(
                     </button>
                     <p class="modal__subtitle">"Tick a user to assign them, untick to unassign."</p>
                 </header>
-                <UserPicker users=people picked toggle />
+                <PeoplePicker people picked toggle />
                 <div class="modal__actions">
                     <button class="button button--primary" on:click=move |_| on_close.run(())>
                         "Done"
@@ -428,7 +428,7 @@ fn DeleteGroupDialog(
                     </h2>
                     <p class="modal__subtitle">
                         {format!(
-                            "The group is deleted and its members ({members}) are unassigned from it. Their accounts and files stay as they are.",
+                            "The group is deleted and its members ({members}) are unassigned from it. They lose access to what is shared with the group. Their accounts and files stay as they are.",
                         )}
                     </p>
                 </header>

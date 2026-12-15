@@ -4,7 +4,7 @@ Future improvements. Each item links to its write-up in [`todo/`](todo/).
 
 | Priority | Size | Name |
 |---|---|---|
-| High | M | [Sharing: group recipients, share events, token rate limit, expired-share clean-up](todo/sharing.md) |
+| High | M | [Sharing: group recipients on mobile, share events, token rate limit, expired-share clean-up](todo/sharing.md) |
 | High | M | [Mobile feature parity: iOS device actions, sort choice, iOS breadcrumb, change password on iOS, storage usage](todo/mobile-feature-parity.md) |
 | High | S | [Server clean-up: drop the old error members, a share input type, small route and test splits](todo/server-refactoring.md) |
 | Medium | L | [Native Tailscale: the server and apps join a tailnet by themselves, so the server is reachable from anywhere without being public](todo/tailscale.md) |

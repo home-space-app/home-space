@@ -1586,12 +1586,12 @@ fn the_share_picker_follows_its_field_when_the_dialog_grows() {
     let file = node(FILE_NAME, NodeKind::File, FILE_ID);
     let (dialog, _) = share::ShareDialog::open(&state.client, vec![file], "alice".to_owned());
     state.share = Some(dialog);
-    let dana = protocol::UserRef {
+    let dana = client_core::people::Recipient::User(protocol::UserRef {
         id: protocol::UserId(Uuid::from_u128(11)),
         username: "dana".to_owned(),
-    };
+    });
     let _ = state.update(Message::Share(share::Message::Loaded(Ok(Vec::new()))));
-    let _ = state.update(Message::Share(share::Message::UsersLoaded(Ok(vec![
+    let _ = state.update(Message::Share(share::Message::PeopleLoaded(Ok(vec![
         dana.clone(),
     ]))));
     let messages: Vec<_> = {

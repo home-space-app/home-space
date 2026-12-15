@@ -3,7 +3,8 @@ use std::collections::HashSet;
 use uuid::Uuid;
 
 use db::{
-    NewShareLink, NewUserShare, NodeId, OwnedShare, Patch, SharePermission, ShareUpdate, UserId,
+    GroupId, NewShareLink, NewUserShare, NodeId, OwnedShare, Patch, SharePermission, ShareUpdate,
+    UserId,
 };
 use protocol::{CreateShare, UpdateShare};
 
@@ -16,17 +17,18 @@ impl ShareService {
         request: &CreateShare,
     ) -> Result<ShareDetails, ShareError> {
         let node_ids = unique(&request.node_ids);
-        let share = if request.recipients.is_empty() {
+        let is_link = request.recipients.is_empty() && request.groups.is_empty();
+        let share = if is_link {
             self.create_link(owner, request, &node_ids).await?
         } else {
             let recipients = recipients(owner, &request.recipients)?;
             let new = NewUserShare {
                 id: Uuid::now_v7(),
                 expires_at: request.expires_at,
+                recipients: &recipients,
+                groups: &request.groups,
             };
-            self.db
-                .create_user_share(owner, new, &node_ids, &recipients)
-                .await?
+            self.db.create_user_share(owner, new, &node_ids).await?
         };
         self.details(share).await
     }
@@ -72,7 +74,7 @@ impl ShareService {
         request: &UpdateShare,
     ) -> Result<ShareDetails, ShareError> {
         let is_link = self.db.owned_share(owner, id).await?.token.is_some();
-        if is_link && request.recipients.is_some() {
+        if is_link && (request.recipients.is_some() || request.groups.is_some()) {
             return Err(ShareError::LinkWithRecipients);
         }
         if !is_link && !request.password.is_keep() {
@@ -83,6 +85,12 @@ impl ShareService {
             .as_deref()
             .map(|named| recipients(owner, named))
             .transpose()?;
+        if self
+            .would_reach_nobody(id, recipients.as_deref(), request.groups.as_deref())
+            .await?
+        {
+            return Err(ShareError::NoRecipients);
+        }
         let password_hash = match &request.password {
             Patch::Set(password) => Patch::Set(self.passwords.hash(password).await?),
             Patch::Clear => Patch::Clear,
@@ -92,9 +100,28 @@ impl ShareService {
             password_hash: password_hash.as_ref().map(String::as_str),
             expires_at: request.expires_at,
             recipients: recipients.as_deref(),
+            groups: request.groups.as_deref(),
         };
         let share = self.db.update_share(owner, id, update).await?;
         self.details(share).await
+    }
+
+    async fn would_reach_nobody(
+        &self,
+        id: Uuid,
+        new_recipients: Option<&[UserId]>,
+        new_groups: Option<&[GroupId]>,
+    ) -> Result<bool, ShareError> {
+        Ok(match (new_recipients, new_groups) {
+            (None, None) => false,
+            (Some(recipients), Some(groups)) => recipients.is_empty() && groups.is_empty(),
+            (Some(recipients), None) => {
+                recipients.is_empty() && self.db.share_groups(&[id]).await?.is_empty()
+            }
+            (None, Some(groups)) => {
+                groups.is_empty() && self.db.share_recipients(&[id]).await?.is_empty()
+            }
+        })
     }
 
     pub async fn delete(&self, owner: UserId, id: Uuid) -> Result<(), ShareError> {
@@ -112,11 +139,13 @@ impl ShareService {
         let ids: Vec<Uuid> = shares.iter().map(|share| share.id).collect();
         let mut items = self.db.share_items(&ids).await?;
         let mut recipients = self.db.share_recipients(&ids).await?;
+        let mut groups = self.db.share_groups(&ids).await?;
         Ok(shares
             .into_iter()
             .map(|share| ShareDetails {
                 items: items.remove(&share.id).unwrap_or_default(),
                 recipients: recipients.remove(&share.id).unwrap_or_default(),
+                groups: groups.remove(&share.id).unwrap_or_default(),
                 share,
             })
             .collect())

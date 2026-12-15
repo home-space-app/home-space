@@ -57,7 +57,7 @@ pub use disk_health::{
 pub use duplicates::{DuplicateFile, DuplicateGroup, DuplicatesReport, OutdatedMatch};
 pub use error::ErrorCode;
 pub use event::{ClientMessage, Event};
-pub use group::{CreateGroup, Group};
+pub use group::{CreateGroup, Group, GroupRef};
 pub use health::Health;
 pub use ids::{GroupId, NodeId, UserId};
 pub use node::{
@@ -70,8 +70,8 @@ pub use problem_type::{PROBLEMS_BASE, ProblemType};
 pub use search::{SearchHit, SearchQuery};
 pub use share::{
     CopyShared, CreateShare, PublicShare, ReceivedShare, Share, ShareAccess, ShareAccessQuery,
-    ShareArchiveQuery, SharePermission, ShareRecipient, SharedFolderQuery, SharedNode, SharesQuery,
-    UnlockShare, UpdateShare,
+    ShareArchiveQuery, ShareGroup, SharePermission, ShareRecipient, SharedFolderQuery, SharedNode,
+    SharesQuery, UnlockShare, UpdateShare,
 };
 pub use storage::{
     ClusterInstance, ClusterStatus, DatabaseStatus, DiskSpace, DiskStatus, OidcStatus,

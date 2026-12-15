@@ -5,7 +5,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    Node, NodeId, NodeKind, Patch, UserId, UserRef,
+    GroupId, GroupRef, Node, NodeId, NodeKind, Patch, UserId, UserRef,
     redact::{Redacted, redacted},
 };
 
@@ -22,6 +22,8 @@ pub struct CreateShare {
     pub expires_at: Option<OffsetDateTime>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recipients: Vec<UserId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<GroupId>,
 }
 
 impl fmt::Debug for CreateShare {
@@ -31,6 +33,7 @@ impl fmt::Debug for CreateShare {
             .field("password", &redacted(self.password.as_ref()))
             .field("expires_at", &self.expires_at)
             .field("recipients", &self.recipients)
+            .field("groups", &self.groups)
             .finish()
     }
 }
@@ -47,6 +50,8 @@ pub struct UpdateShare {
     pub expires_at: Patch<OffsetDateTime>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recipients: Option<Vec<UserId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub groups: Option<Vec<GroupId>>,
 }
 
 impl fmt::Debug for UpdateShare {
@@ -60,6 +65,7 @@ impl fmt::Debug for UpdateShare {
             .field("password", &password)
             .field("expires_at", &self.expires_at)
             .field("recipients", &self.recipients)
+            .field("groups", &self.groups)
             .finish()
     }
 }
@@ -92,6 +98,15 @@ pub struct ShareRecipient {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareGroup {
+    pub group: GroupRef,
+    #[serde(default)]
+    pub permission: SharePermission,
+    #[serde(with = "time::serde::rfc3339")]
+    pub added_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Share {
     pub id: Uuid,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -106,6 +121,8 @@ pub struct Share {
     pub created_at: OffsetDateTime,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recipients: Vec<ShareRecipient>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<ShareGroup>,
 }
 
 impl Share {
@@ -216,6 +233,7 @@ mod tests {
             password: Patch::Clear,
             expires_at: Patch::Clear,
             recipients: None,
+            groups: None,
         };
         let json = serde_json::to_string(&update).expect("json");
         assert_eq!(json, r#"{"password":null,"expires_at":null}"#);

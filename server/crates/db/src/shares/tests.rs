@@ -1,5 +1,5 @@
 use super::*;
-use crate::SharePermission;
+use crate::{GroupId, SharePermission};
 use crate::{NewNode, SharedAccess};
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789a";
@@ -180,10 +180,12 @@ async fn deleting_a_share_removes_its_link(db: Db) {
     ));
 }
 
-fn new_user_share() -> NewUserShare {
+fn new_user_share<'a>(recipients: &'a [UserId], groups: &'a [GroupId]) -> NewUserShare<'a> {
     NewUserShare {
         id: Uuid::now_v7(),
         expires_at: None,
+        recipients,
+        groups,
     }
 }
 
@@ -193,7 +195,7 @@ async fn a_share_with_users_only_reads_and_has_no_link(db: Db) {
     let bob = user(&db, "bob").await;
     let file = node(&db, alice, None, NodeKind::File).await;
     let share = db
-        .create_user_share(alice, new_user_share(), &[file.id], &[bob])
+        .create_user_share(alice, new_user_share(&[bob], &[]), &[file.id])
         .await
         .expect("share");
     assert_eq!(share.token, None);
@@ -210,7 +212,7 @@ async fn a_share_cannot_be_for_its_owner(db: Db) {
     let alice = user(&db, "alice").await;
     let file = node(&db, alice, None, NodeKind::File).await;
     assert!(matches!(
-        db.create_user_share(alice, new_user_share(), &[file.id], &[alice])
+        db.create_user_share(alice, new_user_share(&[alice], &[]), &[file.id])
             .await,
         Err(DbError::NotFound)
     ));
@@ -221,7 +223,7 @@ async fn a_share_cannot_be_for_an_unknown_user(db: Db) {
     let alice = user(&db, "alice").await;
     let file = node(&db, alice, None, NodeKind::File).await;
     assert!(matches!(
-        db.create_user_share(alice, new_user_share(), &[file.id], &[UserId::new()])
+        db.create_user_share(alice, new_user_share(&[UserId::new()], &[]), &[file.id])
             .await,
         Err(DbError::NotFound)
     ));
@@ -241,12 +243,12 @@ async fn shares_stay_within_their_tenant(db: Db) {
     let file = node(&db, alice, None, NodeKind::File).await;
 
     assert!(matches!(
-        db.create_user_share(alice, new_user_share(), &[file.id], &[bob, mallory])
+        db.create_user_share(alice, new_user_share(&[bob, mallory], &[]), &[file.id])
             .await,
         Err(DbError::NotFound)
     ));
     let share = db
-        .create_user_share(alice, new_user_share(), &[file.id], &[bob])
+        .create_user_share(alice, new_user_share(&[bob], &[]), &[file.id])
         .await
         .expect("share");
     assert!(matches!(
@@ -290,7 +292,7 @@ async fn changing_recipients_keeps_when_the_others_were_added(db: Db) {
     let dave = user(&db, "dave").await;
     let file = node(&db, alice, None, NodeKind::File).await;
     let share = db
-        .create_user_share(alice, new_user_share(), &[file.id], &[bob, carol])
+        .create_user_share(alice, new_user_share(&[bob, carol], &[]), &[file.id])
         .await
         .expect("share");
     let before = db.share_recipients(&[share.id]).await.expect("before");
@@ -324,7 +326,7 @@ async fn the_owner_lists_links_and_shares_with_users(db: Db) {
     db.create_share_link(alice, new_share(TOKEN), &[file.id])
         .await
         .expect("link");
-    db.create_user_share(alice, new_user_share(), &[file.id], &[bob])
+    db.create_user_share(alice, new_user_share(&[bob], &[]), &[file.id])
         .await
         .expect("users");
     let shares = db.owned_shares(alice, Some(file.id)).await.expect("list");
@@ -333,4 +335,135 @@ async fn the_owner_lists_links_and_shares_with_users(db: Db) {
         shares.iter().filter(|share| share.token.is_some()).count(),
         1
     );
+}
+
+async fn family_with(db: &Db, member: UserId) -> GroupId {
+    let group = db
+        .create_group(TenantId::DEFAULT, "Family")
+        .await
+        .expect("group")
+        .id;
+    db.add_group_member(TenantId::DEFAULT, group, member)
+        .await
+        .expect("member");
+    group
+}
+
+async fn received_ids(db: &Db, user: UserId) -> Vec<Uuid> {
+    db.received_shares(user, OffsetDateTime::now_utc())
+        .await
+        .expect("received")
+        .into_iter()
+        .map(|share| share.id)
+        .collect()
+}
+
+#[db::test]
+async fn a_share_reaches_whoever_is_in_its_group_at_the_time(db: Db) {
+    let alice = user(&db, "alice").await;
+    let bob = user(&db, "bob").await;
+    let carol = user(&db, "carol").await;
+    let family = family_with(&db, bob).await;
+    let file = node(&db, alice, None, NodeKind::File).await;
+    let share = db
+        .create_user_share(alice, new_user_share(&[], &[family]), &[file.id])
+        .await
+        .expect("share");
+    assert_eq!(received_ids(&db, bob).await, [share.id]);
+    assert!(received_ids(&db, carol).await.is_empty());
+
+    db.add_group_member(TenantId::DEFAULT, family, carol)
+        .await
+        .expect("join");
+    db.remove_group_member(TenantId::DEFAULT, family, bob)
+        .await
+        .expect("leave");
+    assert_eq!(received_ids(&db, carol).await, [share.id]);
+    assert!(received_ids(&db, bob).await.is_empty());
+    assert!(matches!(
+        db.received_share(bob, share.id).await,
+        Err(DbError::NotFound)
+    ));
+
+    db.delete_group(TenantId::DEFAULT, family)
+        .await
+        .expect("delete group");
+    assert!(received_ids(&db, carol).await.is_empty());
+    assert!(
+        db.share_groups(&[share.id])
+            .await
+            .expect("groups")
+            .is_empty()
+    );
+    assert!(db.owned_share(alice, share.id).await.is_ok());
+}
+
+#[db::test]
+async fn a_share_reached_by_name_and_by_groups_is_received_once(db: Db) {
+    let alice = user(&db, "alice").await;
+    let bob = user(&db, "bob").await;
+    let family = family_with(&db, bob).await;
+    let friends = db
+        .create_group(TenantId::DEFAULT, "Friends")
+        .await
+        .expect("group")
+        .id;
+    for member in [alice, bob] {
+        db.add_group_member(TenantId::DEFAULT, friends, member)
+            .await
+            .expect("member");
+    }
+    let file = node(&db, alice, None, NodeKind::File).await;
+    let share = db
+        .create_user_share(
+            alice,
+            new_user_share(&[bob], &[friends, family, family]),
+            &[file.id],
+        )
+        .await
+        .expect("share");
+
+    assert_eq!(received_ids(&db, bob).await, [share.id]);
+    assert_eq!(
+        db.received_share(bob, share.id).await.expect("received").id,
+        share.id
+    );
+    assert!(received_ids(&db, alice).await.is_empty());
+    let groups = db.share_groups(&[share.id]).await.expect("groups");
+    let names: Vec<&str> = groups[&share.id]
+        .iter()
+        .map(|group| group.name.as_str())
+        .collect();
+    assert_eq!(names, ["Family", "Friends"]);
+}
+
+#[db::test]
+async fn a_share_is_not_for_another_tenants_group(db: Db) {
+    let other = crate::tenants::add_test_tenant(&db).await;
+    let foreign = db.create_group(other, "Family").await.expect("group").id;
+    let alice = user(&db, "alice").await;
+    let bob = user(&db, "bob").await;
+    let file = node(&db, alice, None, NodeKind::File).await;
+
+    assert!(matches!(
+        db.create_user_share(alice, new_user_share(&[], &[foreign]), &[file.id])
+            .await,
+        Err(DbError::NotFound)
+    ));
+    let share = db
+        .create_user_share(alice, new_user_share(&[bob], &[]), &[file.id])
+        .await
+        .expect("share");
+    assert!(matches!(
+        db.update_share(
+            alice,
+            share.id,
+            ShareUpdate {
+                groups: Some(&[foreign]),
+                ..ShareUpdate::default()
+            },
+        )
+        .await,
+        Err(DbError::NotFound)
+    ));
 }

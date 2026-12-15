@@ -2,20 +2,20 @@ use leptos::{prelude::*, task::spawn_local};
 use time::Duration;
 
 use client_core::{
+    people::{PersonKind, Pickable, Recipient, RecipientId, groups_then_users},
     share::{
         ADD_PEOPLE, ADD_PEOPLE_PLACEHOLDER, Audience, CAN_VIEW, CHANGE_PASSWORD, COPY_LINK,
         EXPIRES, Expiry, HIDDEN_PASSWORD, LINK_COPIED, OWNER, PASSWORD_PLACEHOLDER, PEOPLE_NOTE,
-        PICK_A_DATE, REMOVE_PERSON, REQUIRE_PASSWORD, STOP_SHARING, ShareDraft, format_expiry_date,
-        matching_share, parse_expiry_date, share_subtitle, share_title, stop_sharing_note,
-        stop_sharing_question, you,
+        PICK_A_DATE, REMOVE_PERSON, REQUIRE_PASSWORD, STOP_SHARING, ShareDraft, added_at,
+        format_expiry_date, matching_share, parse_expiry_date, share_subtitle, share_title,
+        stop_sharing_note, stop_sharing_question, you,
     },
-    shared_link::initial,
 };
-use protocol::{Node, NodeId, Share, UpdateShare, UserRef};
+use protocol::{GroupRef, Node, NodeId, Share, UpdateShare, UserRef};
 
 use crate::{
-    components::{ErrorAlert, Menu, UserPicker},
-    icon::Icon,
+    components::{ErrorAlert, Menu, PeoplePicker},
+    icon::{Icon, person_icon},
     load,
     locale::{now, offset_at, short_date},
     session::{self, Auth},
@@ -94,6 +94,8 @@ pub fn ShareDialog(
         Audience::Link => link_tab,
     };
     let users = RwSignal::new(Vec::<UserRef>::new());
+    let groups = RwSignal::new(Vec::<GroupRef>::new());
+    let people_listed = Signal::derive(move || groups_then_users(&groups.read(), &users.read()));
     let loading = RwSignal::new(known.is_none());
     let saving = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
@@ -134,6 +136,13 @@ pub fn ShareDialog(
             || async { session::client().users().await },
             move |result| match result {
                 Ok(listed) => users.set(listed),
+                Err(err) => error.set(Some(auth.fail(&err))),
+            },
+        );
+        load::load(
+            || async { session::client().shareable_groups().await },
+            move |result| match result {
+                Ok(listed) => groups.set(listed),
                 Err(err) => error.set(Some(auth.fail(&err))),
             },
         );
@@ -298,7 +307,7 @@ pub fn ShareDialog(
                                 <PeopleSection
                                     draft=people.draft
                                     share=people.share
-                                    users
+                                    people=people_listed
                                     owner
                                 />
                             }
@@ -376,34 +385,20 @@ pub fn ShareDialog(
 fn PeopleSection(
     draft: RwSignal<ShareDraft>,
     share: RwSignal<Option<Share>>,
-    users: RwSignal<Vec<UserRef>>,
+    people: Signal<Vec<Recipient>>,
     owner: Signal<String>,
 ) -> impl IntoView {
-    let toggle = Callback::new(move |user: UserRef| {
-        draft.update(|draft| {
-            if draft.has_recipient(user.id) {
-                draft.remove_recipient(user.id);
-            } else {
-                draft.add_recipient(user);
-            }
-        });
+    let toggle = Callback::new(move |recipient: Recipient| {
+        draft.update(|draft| draft.toggle_recipient(recipient));
     });
-    let picked = Signal::derive(move || {
-        draft
+    let picked =
+        Signal::derive(move || draft.read().recipients().iter().map(Pickable::id).collect());
+    let added_on = move |id: RecipientId| {
+        share
             .read()
-            .recipients()
-            .iter()
-            .map(|user| user.id)
-            .collect()
-    });
-    let added_on = move |user: &UserRef| {
-        share.read().as_ref().and_then(|share| {
-            share
-                .recipients
-                .iter()
-                .find(|recipient| recipient.user.id == user.id)
-                .map(|recipient| format!("{ADDED} {}", short_date(recipient.added_at)))
-        })
+            .as_ref()
+            .and_then(|share| added_at(share, id))
+            .map(|at| format!("{ADDED} {}", short_date(at)))
     };
 
     view! {
@@ -416,7 +411,7 @@ fn PeopleSection(
                 align_start=true
                 combo=true
             >
-                <UserPicker users picked toggle />
+                <PeoplePicker people picked toggle />
             </Menu>
             <select class="field__input share__permission" disabled aria-label="Permission">
                 <option>{CAN_VIEW}</option>
@@ -424,31 +419,33 @@ fn PeopleSection(
         </div>
         <ul class="share__people">
             <li class="share__person">
-                <span class="avatar" aria-hidden="true">{move || initial(&owner.get())}</span>
+                <span class="avatar" aria-hidden="true">
+                    <Icon name=person_icon(PersonKind::User) />
+                </span>
                 <span class="share__person-name">{move || you(&owner.get())}</span>
                 <span class="share__person-role">{OWNER}</span>
             </li>
             <For
                 each=move || draft.read().recipients().to_vec()
-                key=|user| user.id
-                children=move |user| {
-                    let id = user.id;
-                    let name = user.username.clone();
-                    let added = {
-                        let user = user.clone();
-                        move || added_on(&user)
-                    };
+                key=Pickable::id
+                children=move |recipient| {
+                    let id = recipient.id();
+                    let name = recipient.name().to_owned();
+                    let remove_label = format!("{REMOVE_PERSON} {}", recipient.accessible_name());
+                    let icon = person_icon(recipient.kind());
                     view! {
                         <li class="share__person">
-                            <span class="avatar" aria-hidden="true">{initial(&name)}</span>
+                            <span class="avatar" aria-hidden="true">
+                                <Icon name=icon />
+                            </span>
                             <span class="share__person-name">
-                                {name.clone()}
-                                <span class="share__person-added">{added}</span>
+                                {name}
+                                <span class="share__person-added">{move || added_on(id)}</span>
                             </span>
                             <span class="share__person-role">{CAN_VIEW}</span>
                             <button
                                 class="button button--ghost button--small"
-                                aria-label=format!("{REMOVE_PERSON} {name}")
+                                aria-label=remove_label
                                 on:click=move |_| draft.update(|draft| draft.remove_recipient(id))
                             >
                                 <Icon name="close" />

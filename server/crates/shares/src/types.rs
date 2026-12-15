@@ -1,10 +1,11 @@
-use db::{Node, OwnedShare, ReceivedShare, ShareLink, ShareRecipient};
+use db::{Node, OwnedShare, ReceivedShare, ShareGroup, ShareLink, ShareRecipient};
 
 #[derive(Clone, Debug)]
 pub struct ShareDetails {
     pub share: OwnedShare,
     pub items: Vec<Node>,
     pub recipients: Vec<ShareRecipient>,
+    pub groups: Vec<ShareGroup>,
 }
 
 #[derive(Clone, Debug)]

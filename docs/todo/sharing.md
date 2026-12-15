@@ -2,14 +2,17 @@
 
 Sharing works in every client, read-only. A share holds several items (`share_items`) and is
 reached through `share_links` (anyone with the link, optionally with a password) or `share_users`
-(named users), see migrations `0021_shares.sql` and `0022_share_users.sql`. The rules live in
-`ShareService` (`server/crates/shares`). What follows is not built yet.
+and `share_groups` (named users and user groups), see migrations `0021_shares.sql`,
+`0022_share_users.sql` and `0042_share_groups.sql`. A share with a group is for whoever is a member
+at the time. The rules live in `ShareService` (`server/crates/shares`). What follows is not built
+yet.
 
-## Group recipients
+## Group recipients on mobile
 
-Share with a group as well as with users. This needs the groups from `admin-panel.md`: a group
-recipient next to `share_users`, and a recipient picker that offers groups. A group member sees
-the share under "Shared with me" like a named user does.
+The web and desktop clients share with groups (`groups` in `CreateShare` and `UpdateShare`). The
+mobile apps show members what is shared with their groups, but their share forms neither offer nor
+show groups yet (`clients/mobile-core/src/shares.rs`). Changing the people of such a share there
+keeps its groups.
 
 ## Events
 

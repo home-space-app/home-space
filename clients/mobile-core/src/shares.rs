@@ -1,9 +1,12 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-use client_core::share::{
-    Audience, Expiry, ShareDraft, matching_share, share_subtitle, share_title, stop_sharing_note,
-    stop_sharing_question, you,
+use client_core::{
+    people::{Recipient, RecipientId},
+    share::{
+        Audience, Expiry, ShareDraft, added_at, matching_share, share_subtitle, share_title,
+        stop_sharing_note, stop_sharing_question, you,
+    },
 };
 use protocol::{Node, NodeKind, Share, UpdateShare, UserId, UserRef};
 use time::{Duration, OffsetDateTime};
@@ -153,16 +156,11 @@ impl ShareForm {
         let people = inner
             .people
             .draft
-            .recipients()
-            .iter()
+            .recipient_users()
             .map(|user| {
-                let added_at = saved.and_then(|share| {
-                    share
-                        .recipients
-                        .iter()
-                        .find(|recipient| recipient.user.id == user.id)
-                        .map(|recipient| SystemTime::from(recipient.added_at))
-                });
+                let added_at = saved
+                    .and_then(|share| added_at(share, RecipientId::User(user.id)))
+                    .map(SystemTime::from);
                 person(user, added_at)
             })
             .collect();
@@ -214,13 +212,16 @@ impl ShareForm {
             .find(|user| user.id.to_string() == id)
             .cloned()
         {
-            inner.people.draft.add_recipient(user);
+            inner.people.draft.add_recipient(Recipient::User(user));
         }
     }
 
     pub fn remove_person(&self, id: String) -> Result<(), CoreError> {
         let id: UserId = id.parse().map_err(|_| CoreError::InvalidId { id })?;
-        self.lock().people.draft.remove_recipient(id);
+        self.lock()
+            .people
+            .draft
+            .remove_recipient(RecipientId::User(id));
         Ok(())
     }
 
