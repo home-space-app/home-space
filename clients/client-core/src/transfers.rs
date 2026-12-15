@@ -1,7 +1,14 @@
-use protocol::{Device, DeviceVisibility, TransferState, TransferSummary, UserId};
+use protocol::{
+    Device, DeviceVisibility, SetDeviceVisibility, TransferState, TransferSummary, UserId,
+};
 use time::{Duration, OffsetDateTime};
 
-use crate::{format::human_size, labels::files, uri_list::is_uri_list};
+use crate::{
+    format::human_size,
+    labels::files,
+    people::{Pickable, Recipient, group_ids, groups_then_users, user_ids},
+    uri_list::is_uri_list,
+};
 
 pub const VISIBILITIES: [DeviceVisibility; 4] = [
     DeviceVisibility::Owner,
@@ -14,7 +21,7 @@ pub fn visibility_title(visibility: DeviceVisibility) -> &'static str {
     match visibility {
         DeviceVisibility::Owner => "Only you",
         DeviceVisibility::Hidden => "Hidden",
-        DeviceVisibility::Users => "Visible to specific users",
+        DeviceVisibility::Users => "Visible to specific people",
         DeviceVisibility::Everyone => "Visible to everyone",
     }
 }
@@ -33,13 +40,34 @@ pub fn visible_to(device: &Device) -> String {
         DeviceVisibility::Owner => "Only you".to_owned(),
         DeviceVisibility::Hidden => "Hidden".to_owned(),
         DeviceVisibility::Everyone => "Everyone".to_owned(),
-        DeviceVisibility::Users if device.visible_to.is_empty() => "Only you".to_owned(),
-        DeviceVisibility::Users => device
-            .visible_to
-            .iter()
-            .map(|user| user.username.as_str())
-            .collect::<Vec<_>>()
-            .join(", "),
+        DeviceVisibility::Users => {
+            let people = people_seeing(device);
+            if people.is_empty() {
+                "Only you".to_owned()
+            } else {
+                let names: Vec<&str> = people.iter().map(Pickable::name).collect();
+                names.join(", ")
+            }
+        }
+    }
+}
+
+pub fn people_seeing(device: &Device) -> Vec<Recipient> {
+    groups_then_users(&device.visible_to_groups, &device.visible_to)
+}
+
+pub fn visibility_request(
+    visibility: DeviceVisibility,
+    picked: &[Recipient],
+) -> SetDeviceVisibility {
+    let picked = match visibility {
+        DeviceVisibility::Users => picked,
+        DeviceVisibility::Owner | DeviceVisibility::Hidden | DeviceVisibility::Everyone => &[],
+    };
+    SetDeviceVisibility {
+        visibility,
+        users: user_ids(picked.iter().map(Pickable::id)),
+        groups: Some(group_ids(picked.iter().map(Pickable::id))),
     }
 }
 
@@ -159,7 +187,7 @@ pub fn transfer_state(
 
 #[cfg(test)]
 mod tests {
-    use protocol::{PLATFORM_LINUX, UserRef};
+    use protocol::{GroupId, GroupRef, PLATFORM_LINUX, UserRef};
     use time::macros::datetime;
     use uuid::Uuid;
 
@@ -284,6 +312,7 @@ mod tests {
             uploads: 0,
             visibility: DeviceVisibility::Owner,
             visible_to: Vec::new(),
+            visible_to_groups: Vec::new(),
             version: None,
             compatibility: None,
         };
@@ -291,5 +320,31 @@ mod tests {
         device.visibility = DeviceVisibility::Users;
         device.visible_to = vec![user(2, "dana"), user(3, "alex")];
         assert_eq!(visible_to(&device), "dana, alex");
+        device.visible_to_groups = vec![family()];
+        assert_eq!(visible_to(&device), "Family, dana, alex");
+        device.visible_to.clear();
+        assert_eq!(visible_to(&device), "Family");
+        device.visible_to_groups.clear();
+        assert_eq!(visible_to(&device), "Only you");
+    }
+
+    fn family() -> GroupRef {
+        GroupRef {
+            id: GroupId(Uuid::from_u128(9)),
+            name: "Family".to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_people_picked_are_sent_only_when_visible_to_them() {
+        let picked = groups_then_users(&[family()], &[user(2, "dana")]);
+
+        let request = visibility_request(DeviceVisibility::Users, &picked);
+        assert_eq!(request.users, [user(2, "dana").id]);
+        assert_eq!(request.groups, Some(vec![family().id]));
+
+        let request = visibility_request(DeviceVisibility::Everyone, &picked);
+        assert!(request.users.is_empty());
+        assert_eq!(request.groups, Some(Vec::new()));
     }
 }

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use db::{Db, DbError, GroupId, GroupMember, StoredGroup, TenantId, UserId};
+use events::{DomainEvent, Events};
 use protocol::{Group, GroupRef, UserRef};
 
 use crate::AccountError;
@@ -9,11 +10,12 @@ use crate::AccountError;
 pub struct GroupService {
     db: Db,
     tenant: TenantId,
+    events: Events,
 }
 
 impl GroupService {
-    pub fn new(db: Db, tenant: TenantId) -> Self {
-        Self { db, tenant }
+    pub fn new(db: Db, tenant: TenantId, events: Events) -> Self {
+        Self { db, tenant, events }
     }
 
     pub async fn groups(&self) -> Result<Vec<Group>, AccountError> {
@@ -61,18 +63,30 @@ impl GroupService {
     }
 
     pub async fn delete(&self, id: GroupId) -> Result<(), AccountError> {
-        Ok(self.db.delete_group(self.tenant, id).await?)
+        let affected = self.db.delete_group(self.tenant, id).await?;
+        self.visible_devices_changed(affected).await;
+        Ok(())
     }
 
     pub async fn add_member(&self, id: GroupId, user: UserId) -> Result<Group, AccountError> {
         self.db.add_group_member(self.tenant, id, user).await?;
+        self.visible_devices_changed(vec![user]).await;
         self.group(id).await
     }
 
     pub async fn remove_member(&self, id: GroupId, user: UserId) -> Result<Group, AccountError> {
         self.db.group(self.tenant, id).await?;
         self.db.remove_group_member(self.tenant, id, user).await?;
+        self.visible_devices_changed(vec![user]).await;
         self.group(id).await
+    }
+
+    async fn visible_devices_changed(&self, users: Vec<UserId>) {
+        let events = users
+            .into_iter()
+            .map(|user| DomainEvent::DevicesChanged { user })
+            .collect();
+        self.events.publish(events).await;
     }
 }
 

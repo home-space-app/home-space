@@ -7,15 +7,19 @@ use iced::{
 use api_client::{ApiError, Client};
 use client_core::{
     labels::platform,
-    transfers::{VISIBILITIES, visibility_hint, visibility_title},
+    people::{Pickable, Recipient, groups_then_users, toggle},
+    share::ADD_PEOPLE,
+    transfers::{
+        VISIBILITIES, people_seeing, visibility_hint, visibility_request, visibility_title,
+    },
 };
-use protocol::{Device, DeviceVisibility, SetDeviceVisibility, UserRef};
+use protocol::{Device, DeviceVisibility};
 
 use super::{
     anchor::Anchor,
     context_menu::Placement,
     parts::{self, SECOND_LINE_SIZE, divider},
-    people_picker::{self, Picker},
+    people_picker::{self, Picker, avatar},
 };
 use crate::{
     icons::{Icon, Tint},
@@ -30,7 +34,7 @@ const RADIO: f32 = 18.0;
 const CHIP_PADDING: [f32; 2] = [2.0, 8.0];
 const CHIP_GAP: f32 = 6.0;
 const AVATAR: f32 = 18.0;
-const AVATAR_TEXT: f32 = 11.0;
+const AVATAR_ICON: f32 = 12.0;
 const REMOVE_ICON: f32 = 14.0;
 const SEARCH_INPUT: &str = "visibility-search";
 const SAVING: &str = "Saving…";
@@ -38,11 +42,11 @@ const SAVING: &str = "Saving…";
 #[derive(Debug, Clone)]
 pub enum Message {
     Choose(DeviceVisibility),
-    UsersLoaded(Result<Vec<UserRef>, ApiError>),
+    PeopleLoaded(Result<Vec<Recipient>, ApiError>),
     Pick(Placement),
     Moved(Placement),
     Query(String),
-    Toggle(UserRef),
+    Toggle(Recipient),
     Save,
     Saved(Result<(), ApiError>),
     Cancel,
@@ -63,8 +67,8 @@ pub enum Outcome {
 pub struct State {
     device: Device,
     choice: DeviceVisibility,
-    picked: Vec<UserRef>,
-    users: Vec<UserRef>,
+    picked: Vec<Recipient>,
+    people: Vec<Recipient>,
     query: String,
     saving: bool,
     error: Option<String>,
@@ -74,47 +78,41 @@ impl State {
     pub fn open(client: &Client, device: Device) -> (Self, Task<Message>) {
         let state = Self {
             choice: device.visibility,
-            picked: device.visible_to.clone(),
+            picked: people_seeing(&device),
             device,
-            users: Vec::new(),
+            people: Vec::new(),
             query: String::new(),
             saving: false,
             error: None,
         };
         let client = client.clone();
-        let task = Task::perform(async move { client.users().await }, Message::UsersLoaded);
+        let task = Task::perform(
+            async move {
+                let (groups, users) =
+                    tokio::try_join!(client.device_viewer_groups(), client.users())?;
+                Ok(groups_then_users(&groups, &users))
+            },
+            Message::PeopleLoaded,
+        );
         (state, task)
     }
 
     pub fn update(&mut self, client: &Client, message: Message) -> Outcome {
         match message {
             Message::Choose(choice) => self.choice = choice,
-            Message::UsersLoaded(Ok(users)) => self.users = users,
-            Message::UsersLoaded(Err(err)) => self.error = Some(err.to_string()),
+            Message::PeopleLoaded(Ok(people)) => self.people = people,
+            Message::PeopleLoaded(Err(err)) => self.error = Some(err.to_string()),
             Message::Pick(_) => {
                 self.query.clear();
                 return Outcome::Task(operation::focus(SEARCH_INPUT));
             }
             Message::Moved(_) => {}
             Message::Query(query) => self.query = query,
-            Message::Toggle(user) => {
-                match self.picked.iter().position(|picked| picked.id == user.id) {
-                    Some(at) => {
-                        self.picked.remove(at);
-                    }
-                    None => self.picked.push(user),
-                }
-            }
+            Message::Toggle(person) => toggle(&mut self.picked, person),
             Message::Save if self.can_save() => {
                 self.saving = true;
                 self.error = None;
-                let request = SetDeviceVisibility {
-                    visibility: self.choice,
-                    users: match self.choice {
-                        DeviceVisibility::Users => self.picked.iter().map(|user| user.id).collect(),
-                        _ => Vec::new(),
-                    },
-                };
+                let request = visibility_request(self.choice, &self.picked);
                 let (client, id) = (client.clone(), self.device.id);
                 return Outcome::Task(Task::perform(
                     async move { client.set_device_visibility(id, &request).await },
@@ -212,7 +210,7 @@ impl State {
         let add = button(
             row![
                 Icon::PersonAdd.view(REMOVE_ICON, Tint::Accent),
-                text("Add user")
+                text(ADD_PEOPLE)
                     .size(SECOND_LINE_SIZE)
                     .style(theme::accent_text),
             ]
@@ -235,26 +233,26 @@ impl State {
 
     pub fn picker(&self) -> Element<'_, Message> {
         Picker {
-            people: &self.users,
+            people: &self.people,
             query: &self.query,
             search_id: SEARCH_INPUT,
             width: people_picker::MIN_WIDTH,
             on_query: Message::Query,
             on_toggle: Message::Toggle,
         }
-        .view(|id| self.picked.iter().any(|picked| picked.id == id))
+        .view(|id| self.picked.iter().any(|picked| picked.id() == id))
     }
 }
 
-fn chip(user: &UserRef) -> Element<'_, Message> {
+fn chip(person: &Recipient) -> Element<'_, Message> {
     let remove = button(Icon::Close.view(REMOVE_ICON, Tint::Muted))
         .padding(0)
         .style(theme::tool)
-        .on_press(Message::Toggle(user.clone()));
+        .on_press(Message::Toggle(person.clone()));
     container(
         row![
-            avatar(&user.username),
-            text(user.username.as_str()).size(SECOND_LINE_SIZE + 1.0),
+            avatar(person.kind(), AVATAR, AVATAR_ICON),
+            text(person.name()).size(SECOND_LINE_SIZE + 1.0),
             remove
         ]
         .spacing(CHIP_GAP)
@@ -263,18 +261,6 @@ fn chip(user: &UserRef) -> Element<'_, Message> {
     .padding(CHIP_PADDING)
     .style(theme::chip)
     .into()
-}
-
-fn avatar<'a>(name: &str) -> Element<'a, Message> {
-    let initial: String = name
-        .chars()
-        .next()
-        .map(|first| first.to_uppercase().collect())
-        .unwrap_or_default();
-    container(text(initial).size(AVATAR_TEXT).font(theme::BOLD))
-        .center(AVATAR)
-        .style(theme::avatar)
-        .into()
 }
 
 pub fn visibility_icon(visibility: DeviceVisibility) -> Icon {
@@ -289,16 +275,23 @@ pub fn visibility_icon(visibility: DeviceVisibility) -> Icon {
 #[cfg(test)]
 mod tests {
     use iced_test::simulator;
-    use protocol::{PLATFORM_ANDROID, UserId};
+    use protocol::{GroupId, GroupRef, PLATFORM_ANDROID, UserId, UserRef};
     use time::OffsetDateTime;
     use uuid::Uuid;
 
     use super::*;
 
-    fn user(raw: u128, name: &str) -> UserRef {
-        UserRef {
+    fn user(raw: u128, name: &str) -> Recipient {
+        Recipient::User(UserRef {
             id: UserId(Uuid::from_u128(raw)),
             username: name.to_owned(),
+        })
+    }
+
+    fn family() -> GroupRef {
+        GroupRef {
+            id: GroupId(Uuid::from_u128(9)),
+            name: "Family".to_owned(),
         }
     }
 
@@ -315,6 +308,7 @@ mod tests {
             uploads: 0,
             visibility: DeviceVisibility::Owner,
             visible_to: Vec::new(),
+            visible_to_groups: Vec::new(),
             version: None,
             compatibility: None,
         }
@@ -326,8 +320,8 @@ mod tests {
 
     fn opened() -> State {
         let (mut state, _) = State::open(&client(), device());
-        let users = vec![user(2, "dana"), user(3, "Alex")];
-        let _ = state.update(&client(), Message::UsersLoaded(Ok(users)));
+        let people = vec![Recipient::Group(family()), user(2, "dana"), user(3, "Alex")];
+        let _ = state.update(&client(), Message::PeopleLoaded(Ok(people)));
         state
     }
 
@@ -344,7 +338,7 @@ mod tests {
     }
 
     #[test]
-    fn specific_users_need_somebody_picked_before_saving() {
+    fn specific_people_need_somebody_picked_before_saving() {
         let mut state = opened();
         let _ = state.update(&client(), Message::Choose(DeviceVisibility::Users));
         assert!(!state.can_save());
@@ -374,13 +368,28 @@ mod tests {
     }
 
     #[test]
-    fn the_picked_users_show_as_chips() {
+    fn the_picked_people_show_as_chips() {
         let mut state = opened();
         let _ = state.update(&client(), Message::Choose(DeviceVisibility::Users));
         let _ = state.update(&client(), Message::Toggle(user(2, "dana")));
+        let _ = state.update(&client(), Message::Toggle(Recipient::Group(family())));
         let mut ui = simulator(state.view());
 
         assert!(ui.find("dana").is_ok());
-        assert!(ui.find("Add user").is_ok());
+        assert!(ui.find("Family").is_ok());
+        assert!(ui.find("Add people").is_ok());
+    }
+
+    #[test]
+    fn a_device_shown_to_a_group_opens_with_the_group_picked() {
+        let shown = Device {
+            visibility: DeviceVisibility::Users,
+            visible_to_groups: vec![family()],
+            ..device()
+        };
+        let (state, _) = State::open(&client(), shown);
+
+        assert!(state.can_save());
+        assert!(simulator(state.view()).find("Family").is_ok());
     }
 }

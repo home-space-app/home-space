@@ -8,7 +8,7 @@ use events::{DomainEvent, Events};
 use files::UploadService;
 use notifications::Hub;
 use protocol::{
-    Compatibility, Device, DeviceVisibility, RenameDevice, SetDeviceVisibility, TargetDevice,
+    Compatibility, Device, GroupRef, RenameDevice, SetDeviceVisibility, TargetDevice,
     TransferTarget, UserRef,
 };
 
@@ -61,10 +61,15 @@ impl DeviceService {
         for (device, viewer) in self.db.device_viewers(user).await? {
             viewers.entry(device).or_default().push(viewer);
         }
+        let mut groups: HashMap<Uuid, Vec<GroupRef>> = HashMap::new();
+        for (device, group) in self.db.device_viewer_groups(user).await? {
+            groups.entry(device).or_default().push(group);
+        }
         Ok(devices
             .into_iter()
             .map(|device| Device {
                 visible_to: viewers.remove(&device.id).unwrap_or_default(),
+                visible_to_groups: groups.remove(&device.id).unwrap_or_default(),
                 visibility: device.visibility,
                 current: current == Some(device.id),
                 online: self.hub.is_online(user, device.id),
@@ -120,14 +125,15 @@ impl DeviceService {
         id: Uuid,
         request: &SetDeviceVisibility,
     ) -> Result<(), AccountError> {
-        let viewers = if request.visibility == DeviceVisibility::Users {
-            request.users.as_slice()
-        } else {
-            &[]
-        };
         let affected = self
             .db
-            .set_device_visibility(user, id, request.visibility, viewers)
+            .set_device_visibility(
+                user,
+                id,
+                request.visibility,
+                &request.users,
+                request.groups.as_deref(),
+            )
             .await
             .map_err(|err| match err {
                 DbError::Invalid => AccountError::InvalidViewer,

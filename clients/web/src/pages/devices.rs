@@ -166,6 +166,7 @@ pub fn DevicesPage(auth: Auth) -> impl IntoView {
                                     device.uploads,
                                     device.visibility,
                                     device.visible_to.clone(),
+                                    device.visible_to_groups.clone(),
                                     device.last_seen_at,
                                     device.version.clone(),
                                 )

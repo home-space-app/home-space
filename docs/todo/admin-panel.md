@@ -33,11 +33,13 @@ password, delayed deletion), and quotas are enforced (507 `quota_exceeded`). `Ac
 
 Administrators create and delete groups and assign users on **Administration → Groups**
 (`/admin/groups`, `GroupService` in `server/crates/accounts`). A group belongs to one tenant. Files
-and folders are shared with groups (`sharing.md`). Still open:
+and folders are shared with groups (`sharing.md`), and a device can be visible to groups
+(`../send-to-device.md`). Still open:
 
 - Rename a group: `PATCH /admin/groups/{id}`.
 - `GET /admin/users` lists each user's groups.
-- Let a device be visible to groups, next to the users picked in `device_viewers`.
+- Let the mobile apps show a device to groups (`clients/mobile-core/src/devices.rs`). They name the
+  groups a device has and keep them on save, but only offer users.
 - Optionally sync membership from the OIDC groups claim into groups marked `source = 'oidc'`,
   which then cannot be edited by hand.
 

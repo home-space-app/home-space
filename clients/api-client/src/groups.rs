@@ -9,7 +9,15 @@ impl Client {
     }
 
     pub async fn shareable_groups(&self) -> Result<Vec<GroupRef>, ApiError> {
-        if !self.supports(features::GROUP_SHARES) {
+        self.groups_for(features::GROUP_SHARES).await
+    }
+
+    pub async fn device_viewer_groups(&self) -> Result<Vec<GroupRef>, ApiError> {
+        self.groups_for(features::DEVICE_GROUPS).await
+    }
+
+    async fn groups_for(&self, feature: &str) -> Result<Vec<GroupRef>, ApiError> {
+        if !self.supports(feature) {
             return Ok(Vec::new());
         }
         self.send_json(|| self.http().get(self.url(paths::GROUPS)))

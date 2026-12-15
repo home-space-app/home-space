@@ -1,11 +1,9 @@
 use std::collections::HashSet;
 
-use protocol::{
-    CreateShare, GroupId, Node, NodeId, NodeKind, Patch, Share, UpdateShare, UserId, UserRef,
-};
+use protocol::{CreateShare, Node, NodeId, NodeKind, Patch, Share, UpdateShare, UserRef};
 use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
-use crate::people::{Pickable, Recipient, RecipientId, matching};
+use crate::people::{Pickable, Recipient, RecipientId, group_ids, matching, toggle, user_ids};
 
 pub const MIN_SHARE_PASSWORD_LEN: usize = 8;
 const PRESET_SLACK: Duration = Duration::minutes(1);
@@ -240,11 +238,7 @@ impl ShareDraft {
     }
 
     pub fn toggle_recipient(&mut self, recipient: Recipient) {
-        if self.has_recipient(recipient.id()) {
-            self.remove_recipient(recipient.id());
-        } else {
-            self.add_recipient(recipient);
-        }
+        toggle(&mut self.recipients, recipient);
     }
 
     pub fn has_recipient(&self, id: RecipientId) -> bool {
@@ -359,24 +353,6 @@ impl ShareDraft {
             _ => Patch::to(expires_at),
         }
     }
-}
-
-fn user_ids(recipients: impl Iterator<Item = RecipientId>) -> Vec<UserId> {
-    recipients
-        .filter_map(|id| match id {
-            RecipientId::User(user) => Some(user),
-            RecipientId::Group(_) => None,
-        })
-        .collect()
-}
-
-fn group_ids(recipients: impl Iterator<Item = RecipientId>) -> Vec<GroupId> {
-    recipients
-        .filter_map(|id| match id {
-            RecipientId::Group(group) => Some(group),
-            RecipientId::User(_) => None,
-        })
-        .collect()
 }
 
 fn if_changed<T: PartialEq>(saved: Vec<T>, current: Vec<T>) -> Option<Vec<T>> {
@@ -567,7 +543,7 @@ impl ShareExpiry {
 
 #[cfg(test)]
 mod tests {
-    use protocol::{GroupRef, ShareGroup, SharePermission, ShareRecipient};
+    use protocol::{GroupId, GroupRef, ShareGroup, SharePermission, ShareRecipient, UserId};
     use time::macros::{datetime, offset};
     use uuid::Uuid;
 

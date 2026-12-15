@@ -146,6 +146,7 @@ mod tests {
             uploads,
             visibility: Default::default(),
             visible_to: Vec::new(),
+            visible_to_groups: Vec::new(),
             version: None,
             compatibility: None,
         }

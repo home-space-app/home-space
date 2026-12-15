@@ -186,6 +186,7 @@ mod tests {
             uploads: 0,
             visibility: Default::default(),
             visible_to: Vec::new(),
+            visible_to_groups: Vec::new(),
             version: version.map(str::to_owned),
             compatibility: Some(Compatibility::Same),
         }

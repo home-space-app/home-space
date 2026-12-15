@@ -17,7 +17,7 @@ pub enum AccountError {
     MarkedForDeletion,
     #[error("a group with this name already exists")]
     GroupNameTaken,
-    #[error("unknown user, or the device's owner")]
+    #[error("unknown user or group, or the device's owner")]
     InvalidViewer,
     #[error("{message}")]
     Invalid {
@@ -83,7 +83,7 @@ impl AsProblem for AccountError {
                 problem.errors = vec![FieldError::new("/name", self.to_string())];
             }
             Self::InvalidViewer => {
-                problem.errors = vec![FieldError::new("/users", self.to_string())];
+                problem.errors = vec![FieldError::new("", self.to_string())];
             }
             Self::Invalid { field, message } => {
                 problem.errors = vec![FieldError::new(*field, *message)];

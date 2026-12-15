@@ -18,7 +18,7 @@ impl Group {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct GroupRef {
     pub id: GroupId,
     pub name: String,

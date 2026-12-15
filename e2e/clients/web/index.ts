@@ -26,6 +26,7 @@ export { MoveDialog } from './components/move-dialog.ts';
 export { DeleteDialog } from './components/delete-dialog.ts';
 export { SendDialog } from './components/send-dialog.ts';
 export { ShareDialog } from './components/share-dialog.ts';
+export { VisibilityDialog } from './components/visibility-dialog.ts';
 export { DetailsPanel } from './components/details-panel.ts';
 export { AddUserDialog, EditUserSheet, DeleteUserDialog } from './components/user-dialogs.ts';
 

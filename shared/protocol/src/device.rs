@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{Compatibility, UserId};
+use crate::{Compatibility, GroupId, GroupRef, UserId};
 
 pub const PLATFORM_LINUX: &str = "desktop-linux";
 pub const PLATFORM_MACOS: &str = "desktop-macos";
@@ -40,6 +40,8 @@ pub struct Device {
     pub visibility: DeviceVisibility,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub visible_to: Vec<UserRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub visible_to_groups: Vec<GroupRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,6 +80,8 @@ pub struct SetDeviceVisibility {
     pub visibility: DeviceVisibility,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub users: Vec<UserId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub groups: Option<Vec<GroupId>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
