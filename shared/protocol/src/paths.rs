@@ -53,6 +53,7 @@ pub const UPLOADS: &str = "/api/v1/uploads";
 pub const DEVICES: &str = "/api/v1/devices";
 pub const DEVICE_TARGETS: &str = "/api/v1/devices/targets";
 pub const USERS: &str = "/api/v1/users";
+pub const GROUPS: &str = "/api/v1/groups";
 pub const TRANSFERS: &str = "/api/v1/transfers";
 pub const TRANSFERS_INCOMING: &str = "/api/v1/transfers/incoming";
 pub const TRANSFERS_OUTGOING: &str = "/api/v1/transfers/outgoing";

@@ -12,50 +12,15 @@ use crate::{
 
 #[macro_use]
 mod sql;
+mod recipients;
 mod types;
+use recipients::{add_groups, add_recipients, replace_groups, replace_recipients};
 pub use types::{
-    NewShareLink, NewUserShare, OwnedShare, ReceivedShare, ShareLink, ShareRecipient, ShareUpdate,
-    SharedAccess, SharedRoot,
+    NewShareLink, NewUserShare, OwnedShare, ReceivedShare, ShareGroup, ShareLink, ShareRecipient,
+    ShareUpdate, SharedAccess, SharedRoot,
 };
 
 const MAX_SHARE_DEPTH: i32 = 1024;
-
-async fn add_recipients(
-    mut conn: Conn<'_>,
-    owner: UserId,
-    id: Uuid,
-    users: &[UserId],
-) -> Result<(), DbError> {
-    let mut unique = users.to_vec();
-    unique.sort_unstable_by_key(|user| user.0);
-    unique.dedup();
-    let unique_ids = unique.iter().map(|user| user.0).collect::<IdList>();
-    let found = on_backend!(
-        conn.reborrow(),
-        postgres: same_tenant_recipients!(postgres),
-        sqlite: same_tenant_recipients!(sqlite),
-        |conn, sql| sqlx::query_scalar::<_, i64>(sql)
-            .bind(owner)
-            .bind(&unique_ids)
-            .fetch_one(conn)
-            .await
-    )?;
-    if usize::try_from(found).ok() != Some(unique.len()) {
-        return Err(DbError::NotFound);
-    }
-    on_backend!(
-        conn,
-        postgres: add_share_users!(postgres),
-        sqlite: add_share_users!(sqlite),
-        |conn, sql| sqlx::query(sql)
-            .bind(id)
-            .bind(&unique_ids)
-            .execute(conn)
-            .await
-            .map(drop)
-    )?;
-    Ok(())
-}
 
 async fn insert_share(
     mut conn: Conn<'_>,
@@ -135,16 +100,16 @@ impl Db {
     pub async fn create_user_share(
         &self,
         owner: UserId,
-        new: NewUserShare,
+        new: NewUserShare<'_>,
         node_ids: &[NodeId],
-        user_ids: &[UserId],
     ) -> Result<OwnedShare, DbError> {
-        if user_ids.contains(&owner) {
+        if new.recipients.contains(&owner) {
             return Err(DbError::NotFound);
         }
         let mut tx = self.begin().await?;
         insert_share(tx.conn(), owner, new.id, new.expires_at, node_ids).await?;
-        add_recipients(tx.conn(), owner, new.id, user_ids).await?;
+        add_recipients(tx.conn(), owner, new.id, new.recipients).await?;
+        add_groups(tx.conn(), owner, new.id, new.groups).await?;
         tx.commit().await?;
         self.owned_share(owner, new.id).await
     }
@@ -183,31 +148,6 @@ impl Db {
             .await
         })?;
         Ok(shares)
-    }
-
-    pub async fn share_recipients(
-        &self,
-        share_ids: &[Uuid],
-    ) -> Result<HashMap<Uuid, Vec<ShareRecipient>>, DbError> {
-        let ids = share_ids.iter().copied().collect::<IdList>();
-        let rows = on_backend!(
-            self.backend.reader(),
-            postgres: share_recipients!(postgres),
-            sqlite: share_recipients!(sqlite),
-            |pool, sql| sqlx::query_as::<_, ShareRecipient>(sql)
-                .bind(&ids)
-                .fetch_all(pool)
-                .await
-        )?;
-        Ok(rows
-            .into_iter()
-            .fold(HashMap::new(), |mut recipients, row| {
-                recipients
-                    .entry(row.share_id)
-                    .or_insert_with(Vec::new)
-                    .push(row);
-                recipients
-            }))
     }
 
     pub async fn share_link(&self, owner: UserId, id: Uuid) -> Result<ShareLink, DbError> {
@@ -292,19 +232,10 @@ impl Db {
             .map(drop))?;
         }
         if let Some(recipients) = update.recipients {
-            let keep = recipients.iter().map(|user| user.0).collect::<IdList>();
-            on_backend!(
-                tx.conn(),
-                postgres: remove_other_share_users!(postgres),
-                sqlite: remove_other_share_users!(sqlite),
-                |conn, sql| sqlx::query(sql)
-                    .bind(id)
-                    .bind(&keep)
-                    .execute(conn)
-                    .await
-                    .map(drop)
-            )?;
-            add_recipients(tx.conn(), owner, id, recipients).await?;
+            replace_recipients(tx.conn(), owner, id, recipients).await?;
+        }
+        if let Some(groups) = update.groups {
+            replace_groups(tx.conn(), owner, id, groups).await?;
         }
         tx.commit().await?;
         self.owned_share(owner, id).await
@@ -356,8 +287,7 @@ impl Db {
         >(concat!(
             "SELECT ",
             received_columns!(),
-            " WHERE su.user_id = $1 AND (s.expires_at IS NULL OR s.expires_at > $2) \
-             ORDER BY su.created_at DESC, s.id"
+            " WHERE s.expires_at IS NULL OR s.expires_at > $2 ORDER BY r.shared_at DESC, s.id"
         ))
         .bind(user)
         .bind(DbTime(now))
@@ -373,7 +303,7 @@ impl Db {
         >(concat!(
             "SELECT ",
             received_columns!(),
-            " WHERE su.user_id = $1 AND s.id = $2"
+            " WHERE s.id = $2"
         ))
         .bind(user)
         .bind(id)

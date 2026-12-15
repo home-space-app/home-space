@@ -1,4 +1,4 @@
-use client_core::icon::NodeIcon;
+use client_core::{icon::NodeIcon, people::PersonKind};
 use leptos::prelude::*;
 
 use protocol::{Node, NodeKind};
@@ -20,6 +20,13 @@ pub fn kind_icon(kind: NodeKind, mime: &str) -> &'static str {
         NodeIcon::Video => ICON_VIDEO,
         NodeIcon::Document => ICON_DOCUMENT,
         NodeIcon::Other => ICON_OTHER,
+    }
+}
+
+pub fn person_icon(kind: PersonKind) -> &'static str {
+    match kind {
+        PersonKind::Group => "group",
+        PersonKind::User => "person",
     }
 }
 

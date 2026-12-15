@@ -120,6 +120,10 @@
   font-size: 0.6875rem;
 }
 
+.avatar--small .icon {
+  font-size: 16px;
+}
+
 .user-picker {
   display: grid;
   gap: var(--space-1);
@@ -147,6 +151,10 @@
   color: var(--color-text);
   font: inherit;
   font-size: var(--text-sm);
+}
+
+.user-picker__input:focus-visible {
+  box-shadow: none;
 }
 
 .user-picker__list {

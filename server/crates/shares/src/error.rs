@@ -13,7 +13,9 @@ pub enum ShareError {
     Locked,
     #[error("a share cannot be for its owner")]
     OwnRecipient,
-    #[error("a link is not for named users")]
+    #[error("a share is for at least one user or group")]
+    NoRecipients,
+    #[error("a link is not for named users or groups")]
     LinkWithRecipients,
     #[error("a share with users has no password")]
     PasswordForUsers,
@@ -37,7 +39,9 @@ impl From<DbError> for ShareError {
 impl ShareError {
     fn field(&self) -> Option<&'static str> {
         match self {
-            Self::OwnRecipient | Self::LinkWithRecipients => Some("/recipients"),
+            Self::OwnRecipient | Self::NoRecipients | Self::LinkWithRecipients => {
+                Some("/recipients")
+            }
             Self::PasswordForUsers => Some("/password"),
             _ => None,
         }
@@ -50,9 +54,10 @@ impl AsProblem for ShareError {
             Self::NotFound => ProblemType::NotFound,
             Self::Gone => ProblemType::Gone,
             Self::Locked => ProblemType::Unauthorized,
-            Self::OwnRecipient | Self::LinkWithRecipients | Self::PasswordForUsers => {
-                ProblemType::ValidationFailed
-            }
+            Self::OwnRecipient
+            | Self::NoRecipients
+            | Self::LinkWithRecipients
+            | Self::PasswordForUsers => ProblemType::ValidationFailed,
             Self::Auth(err) => err.problem_type(),
             Self::Files(err) => err.problem_type(),
             Self::Db(_) => ProblemType::Internal,

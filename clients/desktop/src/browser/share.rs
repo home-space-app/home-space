@@ -7,22 +7,22 @@ use time::{Duration, OffsetDateTime, UtcOffset};
 
 use api_client::{ApiError, Client};
 use client_core::{
+    people::{PersonKind, Pickable, Recipient, RecipientId, groups_then_users},
     share::{
         ADD_PEOPLE_PLACEHOLDER, Audience, BAD_DATE, CAN_VIEW, CHANGE_PASSWORD, COPY_LINK,
         DATE_HINT, EXPIRES, Expiry, HIDDEN_PASSWORD, LINK_COPIED, OWNER, PASSWORD_PLACEHOLDER,
         PEOPLE_NOTE, PICK_A_DATE, REMOVE_PERSON, REQUIRE_PASSWORD, STOP_SHARING, ShareDraft,
-        format_expiry_date, matching_share, parse_expiry_date, share_subtitle, share_title,
-        stop_sharing_note, stop_sharing_question, you,
+        added_at, format_expiry_date, matching_share, parse_expiry_date, share_subtitle,
+        share_title, stop_sharing_note, stop_sharing_question, you,
     },
-    shared_link::initial,
 };
-use protocol::{Node, NodeId, Share, UpdateShare, UserId, UserRef};
+use protocol::{Node, NodeId, Share, UpdateShare};
 
 use super::{
     anchor::Anchor,
     context_menu::Placement,
     parts::{self, SECOND_LINE_SIZE, divider},
-    people_picker::{self, Picker},
+    people_picker::{self, Picker, avatar},
 };
 use crate::{
     icons::{ICON_SIZE, Icon, Tint},
@@ -43,7 +43,7 @@ const SWITCH_INSET: f32 = 2.0;
 const THUMB: f32 = 16.0;
 const DATE_WIDTH: f32 = 200.0;
 const AVATAR: f32 = 32.0;
-const AVATAR_TEXT: f32 = 13.0;
+const AVATAR_ICON: f32 = 18.0;
 const PERSON_PADDING: [f32; 2] = [8.0, 12.0];
 const REMOVE_ICON: f32 = 18.0;
 const PASSWORD_INPUT: &str = "share-password";
@@ -59,13 +59,13 @@ const PICKED_DATE_AHEAD: Duration = Duration::days(7);
 #[derive(Debug, Clone)]
 pub enum Message {
     Loaded(Result<Vec<Share>, ApiError>),
-    UsersLoaded(Result<Vec<UserRef>, ApiError>),
+    PeopleLoaded(Result<Vec<Recipient>, ApiError>),
     Tab(Audience),
     Pick(Placement),
     Moved(Placement),
     Query(String),
-    Toggle(UserRef),
-    RemovePerson(UserId),
+    Toggle(Recipient),
+    RemovePerson(RecipientId),
     TogglePassword,
     PasswordChanged(String),
     ChangePassword,
@@ -130,7 +130,7 @@ pub struct ShareDialog {
     audience: Audience,
     people: Tab,
     link: Tab,
-    users: Vec<UserRef>,
+    candidates: Vec<Recipient>,
     query: String,
     picker_width: f32,
     loading: bool,
@@ -151,7 +151,7 @@ impl ShareDialog {
             audience: Audience::People,
             people: Tab::new(Audience::People),
             link: Tab::new(Audience::Link),
-            users: Vec::new(),
+            candidates: Vec::new(),
             query: String::new(),
             picker_width: people_picker::MIN_WIDTH,
             loading: true,
@@ -166,11 +166,18 @@ impl ShareDialog {
             let client = client.clone();
             Task::perform(async move { client.shares(first).await }, Message::Loaded)
         };
-        let users = {
+        let people = {
             let client = client.clone();
-            Task::perform(async move { client.users().await }, Message::UsersLoaded)
+            Task::perform(
+                async move {
+                    let (groups, users) =
+                        tokio::try_join!(client.shareable_groups(), client.users())?;
+                    Ok(groups_then_users(&groups, &users))
+                },
+                Message::PeopleLoaded,
+            )
         };
-        (dialog, Task::batch([shares, users]))
+        (dialog, Task::batch([shares, people]))
     }
 
     fn node_ids(&self) -> Vec<NodeId> {
@@ -215,11 +222,11 @@ impl ShareDialog {
                     self.link.show(found, self.offset);
                 }
             }
-            Message::Loaded(Err(err)) | Message::UsersLoaded(Err(err)) => {
+            Message::Loaded(Err(err)) | Message::PeopleLoaded(Err(err)) => {
                 self.loading = false;
                 self.error = Some(err.to_string());
             }
-            Message::UsersLoaded(Ok(users)) => self.users = users,
+            Message::PeopleLoaded(Ok(people)) => self.candidates = people,
             Message::Tab(audience) => {
                 self.audience = audience;
                 self.error = None;
@@ -231,14 +238,7 @@ impl ShareDialog {
             }
             Message::Moved(placement) => self.picker_width = placement.width(),
             Message::Query(query) => self.query = query,
-            Message::Toggle(user) => {
-                let draft = &mut self.people.draft;
-                if draft.has_recipient(user.id) {
-                    draft.remove_recipient(user.id);
-                } else {
-                    draft.add_recipient(user);
-                }
-            }
+            Message::Toggle(recipient) => self.people.draft.toggle_recipient(recipient),
             Message::RemovePerson(id) => self.people.draft.remove_recipient(id),
             Message::TogglePassword => {
                 let draft = &mut self.link.draft;
@@ -428,7 +428,7 @@ impl ShareDialog {
 
     pub fn picker(&self) -> Element<'_, Message> {
         Picker {
-            users: &self.users,
+            people: &self.candidates,
             query: &self.query,
             search_id: SEARCH_INPUT,
             width: self.picker_width,
@@ -490,38 +490,29 @@ impl ShareDialog {
         .spacing(SECTION_GAP);
         let saved = self.people.share.as_ref();
         let mut people = column![person_row(
-            avatar(&self.owner, AVATAR, AVATAR_TEXT),
+            avatar(PersonKind::User, AVATAR, AVATAR_ICON),
             you(&self.owner),
             None,
             text(OWNER).style(theme::muted_text).into(),
             None,
         )];
-        for user in self.people.draft.recipients() {
-            let added = saved.and_then(|share| {
-                share
-                    .recipients
-                    .iter()
-                    .find(|recipient| recipient.user.id == user.id)
-                    .map(|recipient| {
-                        format!(
-                            "{ADDED} {}",
-                            format_expiry_date(recipient.added_at, self.offset)
-                        )
-                    })
-            });
+        for recipient in self.people.draft.recipients() {
+            let added = saved
+                .and_then(|share| added_at(share, recipient.id()))
+                .map(|at| format!("{ADDED} {}", format_expiry_date(at, self.offset)));
             let remove = button(Icon::Close.view(REMOVE_ICON, Tint::Muted))
                 .padding(4)
                 .style(theme::tool)
-                .on_press(Message::RemovePerson(user.id));
+                .on_press(Message::RemovePerson(recipient.id()));
             people = people.push(divider()).push(person_row(
-                avatar(&user.username, AVATAR, AVATAR_TEXT),
-                user.username.clone(),
+                avatar(recipient.kind(), AVATAR, AVATAR_ICON),
+                recipient.name().to_owned(),
                 added,
                 text(CAN_VIEW).style(theme::muted_text).into(),
                 Some(
                     iced::widget::tooltip(
                         remove,
-                        text(format!("{REMOVE_PERSON} {}", user.username)),
+                        text(format!("{REMOVE_PERSON} {}", recipient.name())),
                         iced::widget::tooltip::Position::Top,
                     )
                     .into(),
@@ -672,13 +663,6 @@ fn stop_icon(audience: Audience) -> Icon {
     }
 }
 
-fn avatar<'a>(name: &str, size: f32, text_size: f32) -> Element<'a, Message> {
-    container(text(initial(name)).size(text_size).font(theme::BOLD))
-        .center(size)
-        .style(theme::avatar)
-        .into()
-}
-
 fn person_row<'a>(
     avatar: Element<'a, Message>,
     name: String,
@@ -745,7 +729,7 @@ fn switch<'a>(on: bool, message: Message) -> Element<'a, Message> {
 
 #[cfg(test)]
 mod tests {
-    use protocol::{NodeKind, SharePermission};
+    use protocol::{GroupId, GroupRef, NodeKind, SharePermission, UserId, UserRef};
     use uuid::Uuid;
 
     use super::*;
@@ -781,14 +765,32 @@ mod tests {
             expires_at: None,
             created_at: OffsetDateTime::now_utc(),
             recipients: Vec::new(),
+            groups: Vec::new(),
         }
     }
 
-    fn user(raw: u128, name: &str) -> UserRef {
-        UserRef {
+    fn user(raw: u128, name: &str) -> Recipient {
+        Recipient::User(UserRef {
             id: UserId(Uuid::from_u128(raw)),
             username: name.to_owned(),
-        }
+        })
+    }
+
+    fn group(raw: u128, name: &str) -> Recipient {
+        Recipient::Group(GroupRef {
+            id: GroupId(Uuid::from_u128(raw)),
+            name: name.to_owned(),
+        })
+    }
+
+    fn recipient_names(dialog: &ShareDialog) -> Vec<&str> {
+        dialog
+            .people
+            .draft
+            .recipients()
+            .iter()
+            .map(Pickable::name)
+            .collect()
     }
 
     fn dialog(nodes: Vec<Node>) -> ShareDialog {
@@ -815,19 +817,23 @@ mod tests {
     #[test]
     fn ticking_a_person_adds_them_and_ticking_again_takes_them_away() {
         let mut dialog = dialog(vec![node(1)]);
-        let users = vec![user(1, "dana"), user(2, "daniel")];
-        let _ = dialog.update(&client(), Message::UsersLoaded(Ok(users)));
+        let people = vec![user(1, "dana"), user(2, "daniel")];
+        let _ = dialog.update(&client(), Message::PeopleLoaded(Ok(people)));
         let _ = dialog.update(&client(), Message::Toggle(user(1, "dana")));
-        let names: Vec<&str> = dialog
-            .people
-            .draft
-            .recipients()
-            .iter()
-            .map(|user| user.username.as_str())
-            .collect();
-        assert_eq!(names, ["dana"]);
+        assert_eq!(recipient_names(&dialog), ["dana"]);
         let _ = dialog.update(&client(), Message::Toggle(user(1, "dana")));
-        assert!(dialog.people.draft.recipients().is_empty());
+        assert!(recipient_names(&dialog).is_empty());
+    }
+
+    #[test]
+    fn a_group_is_added_before_the_users_and_removed_by_itself() {
+        let mut dialog = dialog(vec![node(1)]);
+        let _ = dialog.update(&client(), Message::Toggle(user(1, "dana")));
+        let _ = dialog.update(&client(), Message::Toggle(group(1, "Family")));
+        assert_eq!(recipient_names(&dialog), ["Family", "dana"]);
+        let family = group(1, "Family").id();
+        let _ = dialog.update(&client(), Message::RemovePerson(family));
+        assert_eq!(recipient_names(&dialog), ["dana"]);
     }
 
     #[test]

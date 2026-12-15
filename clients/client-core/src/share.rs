@@ -1,7 +1,11 @@
 use std::collections::HashSet;
 
-use protocol::{CreateShare, Node, NodeId, NodeKind, Patch, Share, UpdateShare, UserId, UserRef};
+use protocol::{
+    CreateShare, GroupId, Node, NodeId, NodeKind, Patch, Share, UpdateShare, UserId, UserRef,
+};
 use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
+
+use crate::people::{Pickable, Recipient, RecipientId, matching};
 
 pub const MIN_SHARE_PASSWORD_LEN: usize = 8;
 const PRESET_SLACK: Duration = Duration::minutes(1);
@@ -153,8 +157,8 @@ pub struct ShareDraft {
     had_password: bool,
     changing_password: bool,
     saved: Option<(Expiry, Option<OffsetDateTime>)>,
-    recipients: Vec<UserRef>,
-    saved_recipients: Option<Vec<UserId>>,
+    recipients: Vec<Recipient>,
+    saved_recipients: Vec<RecipientId>,
 }
 
 impl Default for ShareDraft {
@@ -168,7 +172,7 @@ impl Default for ShareDraft {
             changing_password: false,
             saved: None,
             recipients: Vec::new(),
-            saved_recipients: None,
+            saved_recipients: Vec::new(),
         }
     }
 }
@@ -194,14 +198,10 @@ impl ShareDraft {
     }
 
     pub fn of(share: &Share) -> Self {
-        let recipients: Vec<UserRef> = share
-            .recipients
-            .iter()
-            .map(|recipient| recipient.user.clone())
-            .collect();
+        let recipients = recipients_of(share);
         Self {
             audience: Audience::of(share),
-            saved_recipients: Some(recipients.iter().map(|user| user.id).collect()),
+            saved_recipients: recipients.iter().map(Pickable::id).collect(),
             recipients,
             require_password: share.has_password,
             password: String::new(),
@@ -215,30 +215,46 @@ impl ShareDraft {
         }
     }
 
-    pub fn recipients(&self) -> &[UserRef] {
+    pub fn recipients(&self) -> &[Recipient] {
         &self.recipients
     }
 
-    pub fn add_recipient(&mut self, user: UserRef) {
-        if !self.has_recipient(user.id) {
-            self.recipients.push(user);
+    pub fn recipient_users(&self) -> impl Iterator<Item = &UserRef> {
+        self.recipients
+            .iter()
+            .filter_map(|recipient| match recipient {
+                Recipient::User(user) => Some(user),
+                Recipient::Group(_) => None,
+            })
+    }
+
+    pub fn add_recipient(&mut self, recipient: Recipient) {
+        if !self.has_recipient(recipient.id()) {
+            self.recipients.push(recipient);
+            self.recipients.sort_by_key(Pickable::kind);
         }
     }
 
-    pub fn remove_recipient(&mut self, id: UserId) {
-        self.recipients.retain(|user| user.id != id);
+    pub fn remove_recipient(&mut self, id: RecipientId) {
+        self.recipients.retain(|recipient| recipient.id() != id);
     }
 
-    pub fn has_recipient(&self, id: UserId) -> bool {
-        self.recipients.iter().any(|user| user.id == id)
+    pub fn toggle_recipient(&mut self, recipient: Recipient) {
+        if self.has_recipient(recipient.id()) {
+            self.remove_recipient(recipient.id());
+        } else {
+            self.add_recipient(recipient);
+        }
+    }
+
+    pub fn has_recipient(&self, id: RecipientId) -> bool {
+        self.recipients.iter().any(|recipient| recipient.id() == id)
     }
 
     pub fn candidates<'a>(&self, users: &'a [UserRef], query: &str) -> Vec<&'a UserRef> {
-        let query = query.trim().to_lowercase();
-        users
-            .iter()
-            .filter(|user| !self.has_recipient(user.id))
-            .filter(|user| user.username.to_lowercase().contains(&query))
+        matching(users, query)
+            .into_iter()
+            .filter(|user| !self.has_recipient(RecipientId::User(user.id)))
             .collect()
     }
 
@@ -295,15 +311,20 @@ impl ShareDraft {
             password: (self.audience == Audience::Link && self.editing_password())
                 .then(|| self.password.clone()),
             expires_at: self.expires_at(now),
-            recipients: self.recipient_ids(),
+            recipients: user_ids(self.recipient_ids()),
+            groups: group_ids(self.recipient_ids()),
         })
     }
 
-    fn recipient_ids(&self) -> Vec<UserId> {
-        match self.audience {
-            Audience::People => self.recipients.iter().map(|user| user.id).collect(),
-            Audience::Link => Vec::new(),
-        }
+    fn recipient_ids(&self) -> impl Iterator<Item = RecipientId> {
+        self.recipients
+            .iter()
+            .filter(|_| self.audience == Audience::People)
+            .map(Pickable::id)
+    }
+
+    fn saved_recipient_ids(&self) -> impl Iterator<Item = RecipientId> {
+        self.saved_recipients.iter().copied()
     }
 
     pub fn update_request(&self, now: OffsetDateTime) -> Result<UpdateShare, DraftError> {
@@ -317,15 +338,17 @@ impl ShareDraft {
         } else {
             Patch::Keep
         };
-        let ids = self.recipient_ids();
-        let recipients_changed = self.audience == Audience::People
-            && self.saved_recipients.as_ref().is_none_or(|saved| {
-                saved.len() != ids.len() || !ids.iter().all(|id| saved.contains(id))
-            });
         Ok(UpdateShare {
             password,
             expires_at: self.expiry_change(now),
-            recipients: recipients_changed.then_some(ids),
+            recipients: if_changed(
+                user_ids(self.saved_recipient_ids()),
+                user_ids(self.recipient_ids()),
+            ),
+            groups: if_changed(
+                group_ids(self.saved_recipient_ids()),
+                group_ids(self.recipient_ids()),
+            ),
         })
     }
 
@@ -335,6 +358,56 @@ impl ShareDraft {
             Some((_, saved)) if saved == expires_at => Patch::Keep,
             _ => Patch::to(expires_at),
         }
+    }
+}
+
+fn user_ids(recipients: impl Iterator<Item = RecipientId>) -> Vec<UserId> {
+    recipients
+        .filter_map(|id| match id {
+            RecipientId::User(user) => Some(user),
+            RecipientId::Group(_) => None,
+        })
+        .collect()
+}
+
+fn group_ids(recipients: impl Iterator<Item = RecipientId>) -> Vec<GroupId> {
+    recipients
+        .filter_map(|id| match id {
+            RecipientId::Group(group) => Some(group),
+            RecipientId::User(_) => None,
+        })
+        .collect()
+}
+
+fn if_changed<T: PartialEq>(saved: Vec<T>, current: Vec<T>) -> Option<Vec<T>> {
+    let same = saved.len() == current.len() && current.iter().all(|id| saved.contains(id));
+    (!same).then_some(current)
+}
+
+pub fn recipients_of(share: &Share) -> Vec<Recipient> {
+    let groups = share
+        .groups
+        .iter()
+        .map(|shared| Recipient::Group(shared.group.clone()));
+    let users = share
+        .recipients
+        .iter()
+        .map(|recipient| Recipient::User(recipient.user.clone()));
+    groups.chain(users).collect()
+}
+
+pub fn added_at(share: &Share, id: RecipientId) -> Option<OffsetDateTime> {
+    match id {
+        RecipientId::Group(group) => share
+            .groups
+            .iter()
+            .find(|shared| shared.group.id == group)
+            .map(|shared| shared.added_at),
+        RecipientId::User(user) => share
+            .recipients
+            .iter()
+            .find(|recipient| recipient.user.id == user)
+            .map(|recipient| recipient.added_at),
     }
 }
 
@@ -451,6 +524,7 @@ pub const EDIT_SHARE: &str = "Edit…";
 pub const OPEN_LINK: &str = "Open link";
 pub const NO_SHARES: &str =
     "You have not shared anything yet. Share files and folders from their menu.";
+pub const NO_ONE: &str = "No one";
 pub const NOTHING_SHARED: &str = "Items in the recycle bin";
 
 pub fn you(username: &str) -> String {
@@ -458,11 +532,11 @@ pub fn you(username: &str) -> String {
 }
 
 pub fn recipient_names(share: &Share) -> String {
-    let names: Vec<&str> = share
-        .recipients
-        .iter()
-        .map(|recipient| recipient.user.username.as_str())
-        .collect();
+    let recipients = recipients_of(share);
+    if recipients.is_empty() {
+        return NO_ONE.to_owned();
+    }
+    let names: Vec<&str> = recipients.iter().map(Pickable::name).collect();
     listed(&names)
 }
 
@@ -493,7 +567,7 @@ impl ShareExpiry {
 
 #[cfg(test)]
 mod tests {
-    use protocol::{SharePermission, ShareRecipient};
+    use protocol::{GroupRef, ShareGroup, SharePermission, ShareRecipient};
     use time::macros::{datetime, offset};
     use uuid::Uuid;
 
@@ -527,6 +601,25 @@ mod tests {
             expires_at,
             created_at: NOW,
             recipients: Vec::new(),
+            groups: Vec::new(),
+        }
+    }
+
+    fn group(name: &str) -> GroupRef {
+        GroupRef {
+            id: GroupId(Uuid::from_u128(name.bytes().map(u128::from).sum())),
+            name: name.to_owned(),
+        }
+    }
+
+    fn family_and_dana() -> Share {
+        Share {
+            groups: vec![ShareGroup {
+                group: group("Family"),
+                permission: SharePermission::Read,
+                added_at: NOW,
+            }],
+            ..people_share(vec![node("a", NodeKind::File)], &["dana"])
         }
     }
 
@@ -824,8 +917,8 @@ mod tests {
     #[test]
     fn a_share_with_people_sends_who_it_is_for() {
         let mut draft = ShareDraft::for_people();
-        draft.add_recipient(user("dana"));
-        draft.add_recipient(user("dana"));
+        draft.add_recipient(Recipient::User(user("dana")));
+        draft.add_recipient(Recipient::User(user("dana")));
         let request = draft.create_request(Vec::new(), NOW).expect("request");
         assert_eq!(request.recipients, vec![user("dana").id]);
         assert_eq!(request.password, None);
@@ -851,7 +944,7 @@ mod tests {
     fn removing_someone_sends_who_is_left() {
         let saved = people_share(vec![node("a", NodeKind::File)], &["dana", "alex"]);
         let mut draft = ShareDraft::of(&saved);
-        draft.remove_recipient(user("dana").id);
+        draft.remove_recipient(RecipientId::User(user("dana").id));
         let request = draft.update_request(NOW).expect("request");
         assert_eq!(request.recipients, Some(vec![user("alex").id]));
     }
@@ -860,15 +953,68 @@ mod tests {
     fn removing_everyone_is_refused() {
         let saved = people_share(vec![node("a", NodeKind::File)], &["dana"]);
         let mut draft = ShareDraft::of(&saved);
-        draft.remove_recipient(user("dana").id);
+        draft.remove_recipient(RecipientId::User(user("dana").id));
         assert_eq!(draft.update_request(NOW), Err(DraftError::NoRecipients));
+    }
+
+    #[test]
+    fn a_share_with_a_group_alone_is_for_someone() {
+        let mut draft = ShareDraft::for_people();
+        draft.add_recipient(Recipient::Group(group("Family")));
+        let request = draft.create_request(Vec::new(), NOW).expect("request");
+        assert_eq!(request.groups, vec![group("Family").id]);
+        assert!(request.recipients.is_empty());
+    }
+
+    #[test]
+    fn a_drafts_groups_come_before_its_users() {
+        let mut draft = ShareDraft::for_people();
+        draft.toggle_recipient(Recipient::User(user("dana")));
+        draft.toggle_recipient(Recipient::Group(group("Family")));
+        draft.toggle_recipient(Recipient::User(user("alex")));
+        draft.toggle_recipient(Recipient::User(user("dana")));
+        let names: Vec<&str> = draft.recipients().iter().map(Pickable::name).collect();
+        assert_eq!(names, ["Family", "alex"]);
+    }
+
+    #[test]
+    fn only_the_kind_of_recipient_that_changed_is_sent() {
+        let saved = family_and_dana();
+        assert_eq!(
+            ShareDraft::of(&saved).update_request(NOW),
+            Ok(UpdateShare::default())
+        );
+
+        let mut without_dana = ShareDraft::of(&saved);
+        without_dana.remove_recipient(RecipientId::User(user("dana").id));
+        let request = without_dana.update_request(NOW).expect("request");
+        assert_eq!(request.recipients, Some(Vec::new()));
+        assert_eq!(request.groups, None);
+
+        let mut without_family = ShareDraft::of(&saved);
+        without_family.remove_recipient(RecipientId::Group(group("Family").id));
+        let request = without_family.update_request(NOW).expect("request");
+        assert_eq!(request.recipients, None);
+        assert_eq!(request.groups, Some(Vec::new()));
+    }
+
+    #[test]
+    fn each_recipient_knows_when_it_was_added() {
+        let saved = family_and_dana();
+        let family = RecipientId::Group(group("Family").id);
+        assert_eq!(added_at(&saved, family), Some(NOW));
+        assert_eq!(
+            added_at(&saved, RecipientId::User(user("dana").id)),
+            Some(NOW)
+        );
+        assert_eq!(added_at(&saved, RecipientId::User(user("alex").id)), None);
     }
 
     #[test]
     fn candidates_leave_out_who_is_added_and_match_the_name() {
         let users = [user("dana"), user("alex"), user("Daniel")];
         let mut draft = ShareDraft::for_people();
-        draft.add_recipient(user("dana"));
+        draft.add_recipient(Recipient::User(user("dana")));
         let found: Vec<&str> = draft
             .candidates(&users, "DAN")
             .into_iter()
@@ -900,6 +1046,12 @@ mod tests {
     fn recipients_are_listed_by_name() {
         let shared = people_share(Vec::new(), &["dana", "alex", "kim", "lee", "max"]);
         assert_eq!(recipient_names(&shared), "dana, alex, kim and 2 more");
+        assert_eq!(recipient_names(&family_and_dana()), "Family and dana");
+    }
+
+    #[test]
+    fn a_share_left_without_recipients_says_so() {
+        assert_eq!(recipient_names(&people_share(Vec::new(), &[])), NO_ONE);
     }
 
     #[test]

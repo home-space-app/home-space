@@ -8,7 +8,7 @@ use client_core::{
 use protocol::{Device, DeviceVisibility, SetDeviceVisibility, UserRef};
 
 use crate::{
-    components::{ErrorAlert, Menu, UserPicker},
+    components::{ErrorAlert, Menu, PeoplePicker},
     icon::Icon,
     load,
     session::{self, Auth},
@@ -177,8 +177,8 @@ fn UserChips(
                 text=Signal::stored("Add user".to_owned())
                 align_start=true
             >
-                <UserPicker
-                    users
+                <PeoplePicker
+                    people=users
                     picked=Signal::derive(move || {
                         picked.read().iter().map(|user| user.id).collect()
                     })

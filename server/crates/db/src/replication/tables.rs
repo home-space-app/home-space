@@ -28,6 +28,7 @@ pub(crate) const REPLICATED: &[&str] = &[
     "share_items",
     "share_links",
     "share_users",
+    "share_groups",
     "transfers",
     "transfer_items",
     "vaults",

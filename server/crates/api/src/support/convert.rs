@@ -1,7 +1,7 @@
 use files::MoveBatch;
 use protocol::{
-    Account, AuthMethod, Conflict, MoveResponse, Node, PublicShare, ReceivedShare, Share,
-    ShareRecipient, SharedNode, StorageUsage, TransferItem, TransferSummary, UserRef,
+    Account, AuthMethod, Conflict, GroupRef, MoveResponse, Node, PublicShare, ReceivedShare, Share,
+    ShareGroup, ShareRecipient, SharedNode, StorageUsage, TransferItem, TransferSummary, UserRef,
     encoding::to_hex,
 };
 use shares::{LinkView, ReceivedDetails, ShareDetails};
@@ -114,6 +114,7 @@ pub(crate) fn owner_share(details: ShareDetails) -> Share {
         share,
         items,
         recipients,
+        groups,
     } = details;
     Share {
         id: share.id,
@@ -124,6 +125,7 @@ pub(crate) fn owner_share(details: ShareDetails) -> Share {
         expires_at: share.expires_at,
         created_at: share.created_at,
         recipients: recipients.into_iter().map(share_recipient).collect(),
+        groups: groups.into_iter().map(share_group).collect(),
     }
 }
 
@@ -150,6 +152,17 @@ pub(crate) fn received_share(details: ReceivedDetails) -> ReceivedShare {
         items: details.items.into_iter().map(shared_node).collect(),
         expires_at: share.expires_at,
         shared_at: share.shared_at,
+    }
+}
+
+fn share_group(shared: db::ShareGroup) -> ShareGroup {
+    ShareGroup {
+        group: GroupRef {
+            id: shared.group_id,
+            name: shared.name,
+        },
+        permission: shared.permission,
+        added_at: shared.created_at,
     }
 }
 

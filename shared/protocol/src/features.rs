@@ -20,6 +20,8 @@ pub const SERVER_ALERTS: &str = "server_alerts";
 
 pub const GROUPS: &str = "groups";
 
+pub const GROUP_SHARES: &str = "group_shares";
+
 pub const ALL: &[&str] = &[
     BROWSER_LOGIN,
     CLUSTER,
@@ -27,6 +29,7 @@ pub const ALL: &[&str] = &[
     DEVICE_UNLOCKERS,
     DISK_HEALTH,
     GROUPS,
+    GROUP_SHARES,
     PASSKEYS,
     PROTECTED_FOLDERS,
     REAUTHENTICATION,
@@ -41,6 +44,7 @@ const DISPLAY_NAMES: &[(&str, &str)] = &[
     (DEVICE_UNLOCKERS, "Phones as encryption keys"),
     (DISK_HEALTH, "Disk health on the administration page"),
     (GROUPS, "User groups on the administration page"),
+    (GROUP_SHARES, "Sharing with user groups"),
     (PASSKEYS, "Passkeys"),
     (PROTECTED_FOLDERS, "Protected folders"),
     (REAUTHENTICATION, "Confirming sensitive changes"),

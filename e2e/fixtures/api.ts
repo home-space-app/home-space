@@ -292,6 +292,14 @@ export class Session {
     return this.request('PUT', `/devices/${deviceId}/visibility`, { visibility, users });
   }
 
+  async createGroup(name: string, memberIds: string[]) {
+    const group = await this.request<{ id: string; name: string }>('POST', '/admin/groups', { name });
+    for (const memberId of memberIds) {
+      await this.request('PUT', `/admin/groups/${group.id}/members/${memberId}`);
+    }
+    return group;
+  }
+
   /** `GET /admin/users`; needs an administrator's session. */
   accounts() {
     return this.get<AdminAccount[]>('/admin/users');

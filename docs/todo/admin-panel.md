@@ -32,14 +32,12 @@ password, delayed deletion), and quotas are enforced (507 `quota_exceeded`). `Ac
 ## Groups
 
 Administrators create and delete groups and assign users on **Administration → Groups**
-(`/admin/groups`, `GroupService` in `server/crates/accounts`). A group belongs to one tenant. Groups
-have no effect on access yet. Still open:
+(`/admin/groups`, `GroupService` in `server/crates/accounts`). A group belongs to one tenant. Files
+and folders are shared with groups (`sharing.md`). Still open:
 
 - Rename a group: `PATCH /admin/groups/{id}`.
 - `GET /admin/users` lists each user's groups.
-- The share dialog's recipient picker needs groups too (`sharing.md`). Today it lists users from
-  `GET /users`. Extend that, or add `GET /directory?q=`, to return users and groups by name, ids
-  and names only.
+- Let a device be visible to groups, next to the users picked in `device_viewers`.
 - Optionally sync membership from the OIDC groups claim into groups marked `source = 'oidc'`,
   which then cannot be edited by hand.
 
@@ -59,10 +57,6 @@ Still open for the admin panel:
   `PUT /admin/sync/ignore`, used instead of the built-in defaults by users without rules of their
   own. It needs a feature in `shared/protocol/src/features.rs`; clients fall back on the
   built-in list on older servers.
-
-## Order
-
-Groups come before or together with group recipients in `sharing.md`.
 
 ## Open questions
 

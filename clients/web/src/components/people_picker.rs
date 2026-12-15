@@ -1,20 +1,23 @@
 use leptos::prelude::*;
 
-use client_core::{people::matching, shared_link::initial};
-use protocol::{UserId, UserRef};
+use client_core::people::{Pickable, matching};
 
-use crate::icon::Icon;
+use crate::icon::{Icon, person_icon};
 
 const SEARCH_PEOPLE: &str = "Search people";
 const NOBODY_MATCHES: &str = "Nobody else matches.";
-const SERVER_ONLY: &str = "Only accounts on this server are listed.";
+const SERVER_ONLY: &str = "Only people on this server are listed.";
 
 #[component]
-pub fn UserPicker(
-    #[prop(into)] users: Signal<Vec<UserRef>>,
-    #[prop(into)] picked: Signal<Vec<UserId>>,
-    toggle: Callback<UserRef>,
-) -> impl IntoView {
+pub fn PeoplePicker<P>(
+    #[prop(into)] people: Signal<Vec<P>>,
+    #[prop(into)] picked: Signal<Vec<P::Id>>,
+    toggle: Callback<P>,
+) -> impl IntoView
+where
+    P: Pickable + Send + Sync + 'static,
+    P::Id: Send + Sync + 'static,
+{
     let query = RwSignal::new(String::new());
     view! {
         <div class="user-picker">
@@ -31,8 +34,8 @@ pub fn UserPicker(
             </label>
             <ul class="user-picker__list">
                 {move || {
-                    let users = users.read();
-                    let shown = matching(&users, &query.read());
+                    let people = people.read();
+                    let shown = matching(&people, &query.read());
                     if shown.is_empty() {
                         return view! { <li class="user-picker__empty">{NOBODY_MATCHES}</li> }
                             .into_any();
@@ -40,23 +43,26 @@ pub fn UserPicker(
                     shown
                         .into_iter()
                         .cloned()
-                        .map(|user| {
-                            let user_id = user.id;
-                            let checked = move || picked.read().contains(&user_id);
-                            let name = user.username.clone();
+                        .map(|person| {
+                            let id = person.id();
+                            let checked = move || picked.read().contains(&id);
+                            let name = person.name().to_owned();
+                            let accessible_name = person.accessible_name();
+                            let icon = person_icon(person.kind());
                             view! {
                                 <li>
                                     <label class="user-picker__row">
                                         <input
                                             type="checkbox"
                                             class="user-picker__check"
+                                            aria-label=accessible_name
                                             prop:checked=checked
-                                            on:change=move |_| toggle.run(user.clone())
+                                            on:change=move |_| toggle.run(person.clone())
                                         />
                                         <span class="avatar avatar--small" aria-hidden="true">
-                                            {initial(&name)}
+                                            <Icon name=icon />
                                         </span>
-                                        {name.clone()}
+                                        {name}
                                     </label>
                                 </li>
                             }
@@ -67,34 +73,5 @@ pub fn UserPicker(
             </ul>
             <p class="user-picker__note">{SERVER_ONLY}</p>
         </div>
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use uuid::Uuid;
-
-    use super::*;
-
-    fn user(name: &str) -> UserRef {
-        UserRef {
-            id: UserId(Uuid::nil()),
-            username: name.to_owned(),
-        }
-    }
-
-    #[test]
-    fn the_picker_filters_by_name_ignoring_case() {
-        let users = [user("dana"), user("Alex"), user("maria")];
-        let names = |query| {
-            matching(&users, query)
-                .into_iter()
-                .map(|user| user.username.as_str())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(names(""), ["dana", "Alex", "maria"]);
-        assert_eq!(names("a"), ["dana", "Alex", "maria"]);
-        assert_eq!(names(" AL "), ["Alex"]);
-        assert_eq!(names("zed"), Vec::<&str>::new());
     }
 }

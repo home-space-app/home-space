@@ -1,8 +1,11 @@
 use leptos::prelude::*;
 
-use client_core::share::{
-    COPY_LINK, EDIT_SHARE, EXPIRED, NEVER_EXPIRES, NO_SHARES, OPEN_LINK, PASSWORD_PROTECTED,
-    STOP_SHARING, ShareExpiry, recipient_names, share_name, share_subtitle,
+use client_core::{
+    people::Pickable,
+    share::{
+        COPY_LINK, EDIT_SHARE, EXPIRED, NEVER_EXPIRES, NO_SHARES, OPEN_LINK, PASSWORD_PROTECTED,
+        STOP_SHARING, ShareExpiry, recipient_names, recipients_of, share_name, share_subtitle,
+    },
 };
 use protocol::Share;
 
@@ -78,10 +81,9 @@ pub fn SharesPage(auth: Auth) -> impl IntoView {
                                         share.id,
                                         share.has_password,
                                         share.expires_at,
-                                        share
-                                            .recipients
+                                        recipients_of(share)
                                             .iter()
-                                            .map(|recipient| recipient.user.id)
+                                            .map(Pickable::id)
                                             .collect::<Vec<_>>(),
                                         share
                                             .items

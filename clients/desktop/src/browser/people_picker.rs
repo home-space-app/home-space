@@ -3,8 +3,7 @@ use iced::{
     widget::{button, column, container, row, scrollable, space, text, text_input},
 };
 
-use client_core::{people::matching, shared_link::initial};
-use protocol::{UserId, UserRef};
+use client_core::people::{PersonKind, Pickable, matching};
 
 use super::parts::{self, SECOND_LINE_SIZE, divider};
 use crate::{
@@ -22,45 +21,35 @@ const ROW_PADDING: [f32; 2] = [0.0, 10.0];
 const NOTE_PADDING: [f32; 2] = [8.0, 10.0];
 const CHECKBOX: f32 = 18.0;
 const CHECK_MARK: f32 = 14.0;
-const AVATAR: f32 = 18.0;
-const AVATAR_TEXT: f32 = 11.0;
+const AVATAR: f32 = 22.0;
+const AVATAR_ICON: f32 = 14.0;
 const SEARCH_PEOPLE: &str = "Search people";
 const NOBODY_MATCHES: &str = "Nobody else matches.";
-const SERVER_ONLY: &str = "Only accounts on this server are listed.";
+const SERVER_ONLY: &str = "Only people on this server are listed.";
 
-pub struct Picker<'a, M> {
-    pub users: &'a [UserRef],
+pub struct Picker<'a, P, M> {
+    pub people: &'a [P],
     pub query: &'a str,
     pub search_id: &'static str,
     pub width: f32,
     pub on_query: fn(String) -> M,
-    pub on_toggle: fn(UserRef) -> M,
+    pub on_toggle: fn(P) -> M,
 }
 
-impl<'a, M: Clone + 'a> Picker<'a, M> {
-    pub fn view(self, picked: impl Fn(UserId) -> bool) -> Element<'a, M> {
-        let shown = matching(self.users, self.query);
+impl<'a, P: Pickable, M: Clone + 'a> Picker<'a, P, M> {
+    pub fn view(self, picked: impl Fn(P::Id) -> bool) -> Element<'a, M> {
+        let shown = matching(self.people, self.query);
         let rows: Element<'a, M> = if shown.is_empty() {
             container(text(NOBODY_MATCHES).style(theme::muted_text))
                 .padding(NOTE_PADDING)
                 .into()
         } else {
-            let rows = shown.into_iter().map(|user| {
-                button(
-                    row![
-                        checkbox(picked(user.id)),
-                        avatar(&user.username),
-                        text(user.username.as_str())
-                    ]
-                    .spacing(ROW_GAP)
-                    .align_y(Alignment::Center),
+            let rows = shown.into_iter().map(|person| {
+                person_row(
+                    person,
+                    picked(person.id()),
+                    (self.on_toggle)(person.clone()),
                 )
-                .padding(ROW_PADDING)
-                .width(Length::Fill)
-                .height(ROW_HEIGHT)
-                .style(theme::tool)
-                .on_press((self.on_toggle)(user.clone()))
-                .into()
             });
             scrollable(column(rows)).into()
         };
@@ -89,9 +78,36 @@ impl<'a, M: Clone + 'a> Picker<'a, M> {
     }
 }
 
-fn avatar<'a, M: 'a>(name: &str) -> Element<'a, M> {
-    container(text(initial(name)).size(AVATAR_TEXT).font(theme::BOLD))
-        .center(AVATAR)
+fn person_row<'a, P: Pickable, M: Clone + 'a>(
+    person: &'a P,
+    picked: bool,
+    on_press: M,
+) -> Element<'a, M> {
+    button(
+        row![
+            checkbox(picked),
+            avatar(person.kind(), AVATAR, AVATAR_ICON),
+            text(person.name())
+        ]
+        .spacing(ROW_GAP)
+        .height(Length::Fill)
+        .align_y(Alignment::Center),
+    )
+    .padding(ROW_PADDING)
+    .width(Length::Fill)
+    .height(ROW_HEIGHT)
+    .style(theme::tool)
+    .on_press(on_press)
+    .into()
+}
+
+pub fn avatar<'a, M: 'a>(kind: PersonKind, size: f32, icon_size: f32) -> Element<'a, M> {
+    let icon = match kind {
+        PersonKind::Group => Icon::Group,
+        PersonKind::User => Icon::Person,
+    };
+    container(icon.view(icon_size, Tint::Accent))
+        .center(size)
         .style(theme::avatar)
         .into()
 }
@@ -106,4 +122,26 @@ fn checkbox<'a, M: 'a>(checked: bool) -> Element<'a, M> {
         .center(CHECKBOX)
         .style(theme::checkbox(checked))
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use iced_test::simulator;
+    use protocol::{UserId, UserRef};
+    use uuid::Uuid;
+
+    use super::*;
+
+    const ROUNDING: f32 = 1.0;
+
+    #[test]
+    fn a_person_sits_in_the_middle_of_their_row() {
+        let ana = UserRef {
+            id: UserId(Uuid::from_u128(1)),
+            username: "ana".to_owned(),
+        };
+        let mut ui = simulator(person_row(&ana, false, ()));
+        let middle = ui.find("ana").unwrap().bounds().center_y();
+        assert!((middle - ROW_HEIGHT / 2.0).abs() <= ROUNDING, "{middle}");
+    }
 }
