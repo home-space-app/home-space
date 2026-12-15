@@ -17,7 +17,7 @@ WORKDIR /workspace/server
 RUN cargo build --release -p app -p ctl \
     && mkdir /out-data /out-db
 
-FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:4f076ea9e26eb05353ab8aa0af7c43f0f6086152a52dc30b212dbdd7147565c3 AS runtime
+FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:a6de5304f0918018c49bb04bc21f39e6ca8495b5dca2db3a4afe2ae85b466763 AS runtime
 COPY --from=server --chown=65532:65532 /out-data /data
 COPY --from=server --chown=65532:65532 /out-db /db
 COPY --from=server /workspace/server/target/release/homespace /usr/local/bin/homespace
