@@ -2,10 +2,11 @@ use std::collections::{HashMap, HashSet};
 
 use db::{Db, DbError, Node, NodeId, NodeKind, OnConflict, Tx, UserId};
 
+use super::rules::sharper_mime;
 use super::{
     MoveBatch, MoveOutcome, NodeUpdate, conflicts::plan_conflicts, guard, rules::FileMerge,
 };
-use crate::FilesError;
+use crate::{FilesError, content::resolve_mime};
 
 pub(crate) async fn update_node(
     db: &Db,
@@ -41,8 +42,9 @@ pub(crate) async fn update_node(
         Placer::new(&mut tx, &HashSet::new(), None, &mut effects)
             .place(placement)
             .await?
-            .unwrap_or(current)
+            .unwrap_or_else(|| current.clone())
     };
+    let node = retype_renamed(&mut tx, &current, node, &mut effects).await?;
     tx.commit().await?;
     Ok(MoveOutcome {
         node,
@@ -51,6 +53,32 @@ pub(crate) async fn update_node(
         content_changed: effects.content_changed,
         released_blobs: effects.released_blobs,
     })
+}
+
+/// A file stored with the fallback type gets the type its new name tells, e.g. "notes" renamed to
+/// "notes.txt". Names in protected folders are sealed and tell nothing.
+async fn retype_renamed(
+    tx: &mut Tx,
+    before: &Node,
+    node: Node,
+    effects: &mut Effects,
+) -> Result<Node, FilesError> {
+    if node.name == before.name {
+        return Ok(node);
+    }
+    let Some(mime) = sharper_mime(&node, &resolve_mime(None, &node.name)) else {
+        return Ok(node);
+    };
+    if tx.protected_folder_of(node.parent_id).await?.is_some() {
+        return Ok(node);
+    }
+    let node = tx.set_mime(node.id, &mime).await?;
+    for updated in &mut effects.updated {
+        if updated.id == node.id {
+            *updated = node.clone();
+        }
+    }
+    Ok(node)
 }
 
 pub(crate) async fn move_nodes(

@@ -115,7 +115,7 @@ impl ContentStore {
             }
         };
         let committed = match &outcome {
-            StoreOutcome::Unchanged(_) => {
+            StoreOutcome::Unchanged(_) | StoreOutcome::Retyped(_) => {
                 self.store.discard(staged).await;
                 return Ok(outcome);
             }

@@ -7,6 +7,7 @@ pub(crate) fn stored(outcome: StoreOutcome) -> (StatusCode, Json<Node>) {
     let status = match outcome {
         StoreOutcome::Created(_) => StatusCode::CREATED,
         StoreOutcome::Unchanged(_)
+        | StoreOutcome::Retyped(_)
         | StoreOutcome::Versioned { .. }
         | StoreOutcome::Archived { .. } => StatusCode::OK,
     };

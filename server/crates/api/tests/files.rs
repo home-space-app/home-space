@@ -129,6 +129,73 @@ async fn declared_content_type_is_stored_as_mime(db: Db) {
 }
 
 #[db::test]
+async fn renaming_a_file_without_a_type_guesses_it_from_the_new_name(db: Db) {
+    let app = setup(db).await;
+    let token = app.user_token("alice").await;
+    let created = app.upload(&token, "name=notes", "hello").await;
+    assert_eq!(created.json()["mime"], "application/octet-stream");
+
+    let renamed = app
+        .json(
+            Method::PATCH,
+            &format!("/api/v1/nodes/{}", id_of(&created)),
+            Some(&token),
+            json!({ "name": "notes.txt" }),
+        )
+        .await;
+
+    assert_eq!(renamed.status, StatusCode::OK);
+    assert_eq!(renamed.json()["mime"], "text/plain");
+}
+
+#[db::test]
+async fn renaming_keeps_a_declared_type(db: Db) {
+    let app = setup(db).await;
+    let token = app.user_token("alice").await;
+    let created = app
+        .upload_as(&token, "name=photo.bin", "x", "image/png")
+        .await;
+
+    let renamed = app
+        .json(
+            Method::PATCH,
+            &format!("/api/v1/nodes/{}", id_of(&created)),
+            Some(&token),
+            json!({ "name": "photo.txt" }),
+        )
+        .await;
+
+    assert_eq!(renamed.json()["mime"], "image/png");
+}
+
+#[db::test]
+async fn uploading_the_same_content_again_sets_a_missing_type(db: Db) {
+    let app = setup(db).await;
+    let token = app.user_token("alice").await;
+    let first = app
+        .upload_as(
+            &token,
+            "name=notes.zzzz",
+            "hello",
+            "application/octet-stream",
+        )
+        .await;
+    assert_eq!(first.json()["mime"], "application/octet-stream");
+
+    let again = app
+        .upload_as(&token, "name=notes.zzzz", "hello", "text/plain")
+        .await;
+    let fetched = app
+        .get(&format!("/api/v1/nodes/{}", id_of(&first)), &token)
+        .await;
+
+    assert_eq!(again.status, StatusCode::OK);
+    assert_eq!(again.json()["mime"], "text/plain");
+    assert_eq!(again.json()["version"], first.json()["version"]);
+    assert_eq!(fetched.json()["mime"], "text/plain");
+}
+
+#[db::test]
 async fn listing_returns_children_of_a_folder(db: Db) {
     let app = setup(db).await;
     let token = app.user_token("alice").await;
