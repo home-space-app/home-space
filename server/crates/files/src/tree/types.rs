@@ -18,8 +18,8 @@ pub struct NodeUpdate {
 pub enum StoreOutcome {
     Created(Node),
     Unchanged(Node),
-    /// The content was already stored, but the file only had the fallback type and the upload
-    /// told a sharper one, which the file now has.
+    /// The content was already stored, but the upload brought another known type, which the
+    /// file now has.
     Retyped(Node),
     Versioned {
         node: Node,

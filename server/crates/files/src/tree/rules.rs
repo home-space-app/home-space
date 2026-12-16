@@ -32,6 +32,14 @@ pub(crate) fn sharper_mime(file: &Node, candidate: &str) -> Option<String> {
         .then(|| candidate.to_owned())
 }
 
+/// The type to store when an upload repeats a file's content: the upload's type whenever it
+/// differs, e.g. text/plain re-uploaded as text/markdown. A fallback type tells nothing, so it
+/// never replaces a known one.
+pub(crate) fn uploaded_mime(file: &Node, uploaded: &str) -> Option<String> {
+    (file.kind == NodeKind::File && file.mime != uploaded && uploaded != FALLBACK_MIME)
+        .then(|| uploaded.to_owned())
+}
+
 pub(crate) fn same_content(file: &Node, size: i64, sha256: Option<&[u8]>) -> bool {
     file.size == size && file.sha256.as_deref() == sha256
 }
@@ -219,6 +227,18 @@ mod tests {
         assert_eq!(sharper_mime(&stored, FALLBACK_MIME), None);
         stored.mime = "text/markdown".to_owned();
         assert_eq!(sharper_mime(&stored, "text/plain"), None);
+    }
+
+    #[test]
+    fn a_repeated_upload_sets_any_known_type_it_brings() {
+        let mut stored = file(1, 1, OffsetDateTime::UNIX_EPOCH);
+        stored.mime = "text/plain".to_owned();
+        assert_eq!(
+            uploaded_mime(&stored, "text/markdown").as_deref(),
+            Some("text/markdown")
+        );
+        assert_eq!(uploaded_mime(&stored, "text/plain"), None);
+        assert_eq!(uploaded_mime(&stored, FALLBACK_MIME), None);
     }
 
     #[test]

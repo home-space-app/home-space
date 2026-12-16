@@ -4,7 +4,7 @@ use db::{Db, NewContent, Node, NodeId, NodeKind, Tx, UserId};
 
 use super::{
     StoreOptions, StoreOutcome, guard,
-    rules::{ContentFate, not_after, numbered_file_name, same_content, sharper_mime},
+    rules::{ContentFate, not_after, numbered_file_name, same_content, uploaded_mime},
 };
 use crate::FilesError;
 
@@ -88,7 +88,7 @@ async fn apply_content(
     content: &NewContent,
 ) -> Result<StoreOutcome, FilesError> {
     let outcome = match ContentFate::of(&file, content) {
-        ContentFate::Unchanged => match sharper_mime(&file, &content.mime) {
+        ContentFate::Unchanged => match uploaded_mime(&file, &content.mime) {
             Some(mime) => StoreOutcome::Retyped(tx.set_mime(file.id, &mime).await?),
             None => StoreOutcome::Unchanged(file),
         },

@@ -196,6 +196,26 @@ async fn uploading_the_same_content_again_sets_a_missing_type(db: Db) {
 }
 
 #[db::test]
+async fn uploading_the_same_content_again_replaces_a_known_type(db: Db) {
+    let app = setup(db).await;
+    let token = app.user_token("alice").await;
+    let first = app
+        .upload_as(&token, "name=notes.md", "# hi", "text/plain")
+        .await;
+
+    let again = app
+        .upload_as(&token, "name=notes.md", "# hi", "text/markdown")
+        .await;
+    let unknown = app
+        .upload_as(&token, "name=notes.md", "# hi", "application/octet-stream")
+        .await;
+
+    assert_eq!(first.json()["mime"], "text/plain");
+    assert_eq!(again.json()["mime"], "text/markdown");
+    assert_eq!(unknown.json()["mime"], "text/markdown");
+}
+
+#[db::test]
 async fn listing_returns_children_of_a_folder(db: Db) {
     let app = setup(db).await;
     let token = app.user_token("alice").await;
