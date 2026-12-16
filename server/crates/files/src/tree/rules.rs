@@ -1,6 +1,8 @@
-use db::{FileState, NewContent, Node};
+use db::{FileState, NewContent, Node, NodeKind};
 use protocol::rules::MAX_NODE_NAME_CHARS;
 use time::OffsetDateTime;
+
+use crate::content::FALLBACK_MIME;
 
 const MAX_NUMBERED_EXTENSION: usize = 32;
 
@@ -21,6 +23,21 @@ pub(crate) fn numbered_folder_name(name: &str, number: usize) -> String {
     } else {
         format!("{name} ({number})")
     }
+}
+
+/// The type to store instead of a file's current one, when the file only has the fallback type
+/// and `candidate` (declared by a new upload, or guessed from a new name) says more.
+pub(crate) fn sharper_mime(file: &Node, candidate: &str) -> Option<String> {
+    (file.kind == NodeKind::File && file.mime == FALLBACK_MIME && candidate != FALLBACK_MIME)
+        .then(|| candidate.to_owned())
+}
+
+/// The type to store when an upload repeats a file's content: the upload's type whenever it
+/// differs, e.g. text/plain re-uploaded as text/markdown. A fallback type tells nothing, so it
+/// never replaces a known one.
+pub(crate) fn uploaded_mime(file: &Node, uploaded: &str) -> Option<String> {
+    (file.kind == NodeKind::File && file.mime != uploaded && uploaded != FALLBACK_MIME)
+        .then(|| uploaded.to_owned())
 }
 
 pub(crate) fn same_content(file: &Node, size: i64, sha256: Option<&[u8]>) -> bool {
@@ -87,7 +104,7 @@ impl FileMerge {
 
 #[cfg(test)]
 mod tests {
-    use db::{NodeId, NodeKind, UserId};
+    use db::{NodeId, UserId};
     use time::Duration;
 
     use super::*;
@@ -197,5 +214,38 @@ mod tests {
         assert!(merge.identical);
         assert_eq!((merge.version_offset, merge.state.version), (2, 4));
         assert_eq!(merge.state.mime, dest.mime);
+    }
+
+    #[test]
+    fn only_a_fallback_type_is_replaced_by_a_sharper_one() {
+        let mut stored = file(1, 1, OffsetDateTime::UNIX_EPOCH);
+        stored.mime = FALLBACK_MIME.to_owned();
+        assert_eq!(
+            sharper_mime(&stored, "text/plain").as_deref(),
+            Some("text/plain")
+        );
+        assert_eq!(sharper_mime(&stored, FALLBACK_MIME), None);
+        stored.mime = "text/markdown".to_owned();
+        assert_eq!(sharper_mime(&stored, "text/plain"), None);
+    }
+
+    #[test]
+    fn a_repeated_upload_sets_any_known_type_it_brings() {
+        let mut stored = file(1, 1, OffsetDateTime::UNIX_EPOCH);
+        stored.mime = "text/plain".to_owned();
+        assert_eq!(
+            uploaded_mime(&stored, "text/markdown").as_deref(),
+            Some("text/markdown")
+        );
+        assert_eq!(uploaded_mime(&stored, "text/plain"), None);
+        assert_eq!(uploaded_mime(&stored, FALLBACK_MIME), None);
+    }
+
+    #[test]
+    fn folders_keep_their_type() {
+        let mut folder = file(1, 1, OffsetDateTime::UNIX_EPOCH);
+        folder.kind = NodeKind::Folder;
+        folder.mime = FALLBACK_MIME.to_owned();
+        assert_eq!(sharper_mime(&folder, "text/plain"), None);
     }
 }

@@ -13,7 +13,9 @@ pub(crate) fn stored(outcome: &StoreOutcome) -> Vec<DomainEvent> {
             },
             DomainEvent::NodeUpdated(node.clone()),
         ],
-        StoreOutcome::Archived { node, .. } => vec![DomainEvent::NodeUpdated(node.clone())],
+        StoreOutcome::Archived { node, .. } | StoreOutcome::Retyped(node) => {
+            vec![DomainEvent::NodeUpdated(node.clone())]
+        }
         StoreOutcome::Unchanged(_) => Vec::new(),
     }
 }

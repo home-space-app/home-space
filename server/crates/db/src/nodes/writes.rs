@@ -196,6 +196,22 @@ impl Tx {
         Ok(node)
     }
 
+    /// Changes only a file's media type, e.g. when a rename or a repeated upload tells more
+    /// about it than the type it was stored with. Its content and version stay as they are.
+    pub async fn set_mime(&mut self, file: NodeId, mime: &str) -> Result<Node, DbError> {
+        let node = on_backend!(self.conn.conn(), |conn| sqlx::query_as::<_, Node>(concat!(
+            "UPDATE nodes SET mime = $3 WHERE id = $1 AND owner_id = $2 RETURNING ",
+            node_columns!(),
+            ""
+        ))
+        .bind(file)
+        .bind(self.owner)
+        .bind(mime)
+        .fetch_one(conn)
+        .await)?;
+        Ok(node)
+    }
+
     pub async fn set_content(
         &mut self,
         file: NodeId,

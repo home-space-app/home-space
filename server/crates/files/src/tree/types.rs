@@ -18,8 +18,17 @@ pub struct NodeUpdate {
 pub enum StoreOutcome {
     Created(Node),
     Unchanged(Node),
-    Versioned { node: Node, archived: Uuid },
-    Archived { node: Node, archived: Uuid },
+    /// The content was already stored, but the upload brought another known type, which the
+    /// file now has.
+    Retyped(Node),
+    Versioned {
+        node: Node,
+        archived: Uuid,
+    },
+    Archived {
+        node: Node,
+        archived: Uuid,
+    },
 }
 
 impl StoreOutcome {
@@ -27,6 +36,7 @@ impl StoreOutcome {
         match self {
             Self::Created(node)
             | Self::Unchanged(node)
+            | Self::Retyped(node)
             | Self::Versioned { node, .. }
             | Self::Archived { node, .. } => node,
         }
