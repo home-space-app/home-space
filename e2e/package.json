@@ -21,7 +21,7 @@
     "appium": "4.0.2",
     "get-port": "7.2.0",
     "pg": "8.23.1",
-    "testcontainers": "12.2.2",
+    "testcontainers": "12.2.3",
     "typescript": "7.0.2",
     "webdriverio": "10.2.0"
   }
